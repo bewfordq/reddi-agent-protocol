@@ -11,6 +11,8 @@
     "hbr2Fee3ewDbm33wTDrdEF3e7byNCzNgQ57CwJWaPtt"
   ],
   "forbiddenAuthoritiesNote": "Incomplete until deploy: add the Squads multisig account (not the vault) and the mainnet deployer. The check refuses this record until both are listed.",
+  "pauseGuardian": null,
+  "pauseGuardianNote": "null until runbook \u00a73a names the guardian; the deploy pull request sets it. With the key present the deployment check reads the pause account.",
   "buildRun": "https://github.com/nissan/reddi-agent-protocol/actions/runs/45950055341",
   "image": "solanafoundation/solana-verifiable-build:4.2.2",
   "imageDigest": "sha256:16053d845922e798ab1852d3fe222faf5a23eeb1db3a13d30b70d6b6e82184ae",

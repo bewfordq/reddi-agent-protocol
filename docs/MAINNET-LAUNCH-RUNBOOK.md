@@ -109,6 +109,12 @@ funding.
      --max-len <size of record> --url <mainnet rpc>
    ```
 
+   There is SOL for one attempt, so when mainnet is busy add a priority fee to
+   `write-buffer` and `deploy`: `--with-compute-unit-price <micro-lamports>`,
+   set from the RPC's recent priority fees on the day (`getRecentPrioritizationFees`).
+   Rehearse with the same flag; write-buffer sends a few hundred small
+   transactions, so check the added cost against the §2 margin first.
+
    The deploy must report program id `DcfW3CxtZ6GnDU9xgA3sB7X4iFSvKRneYJ2Kvgdj5Ucu`.
    If the buffer check fails, close the buffer and stop.
 
@@ -122,8 +128,11 @@ funding.
 2. Hand upgrade authority to the Squads **vault** `5CsBuT…3Hxe`, never the
    multisig account. The vault cannot sign, so this needs
    `solana program set-upgrade-authority DcfW3CxtZ6GnDU9xgA3sB7X4iFSvKRneYJ2Kvgdj5Ucu
+   --upgrade-authority <deployer keypair path>
    --new-upgrade-authority 5CsBuTBFKu12JSs4CUbmv5MR218RYtNmAoQmLf5x3Hxe
-   --skip-new-upgrade-authority-signer-check --url mainnet-beta`. Paste the
+   --skip-new-upgrade-authority-signer-check
+   --keypair <deployer keypair path> --url <mainnet rpc>` (the same flags as the
+   rehearsal). Paste the
    address from this runbook; do not type it. First confirm it is the vault:
    `solana account 5CsBuTBFKu12JSs4CUbmv5MR218RYtNmAoQmLf5x3Hxe --url mainnet-beta`
    shows a system-owned account with 0 data bytes, and Squads shows it as vault 0
@@ -193,7 +202,7 @@ detail in `docs/EMERGENCY-PAUSE-RUNBOOK.md`.
    `pauseGuardian` in the release record to that address and run the
    deployment check of §3 step 3 again, without `--pause-optional`: the
    `pause account` and `pause state` lines must say `ok`. From then on the
-   weekly deployment watch fails, and alerts the owner, while the protocol is
+   hourly deployment watch fails, and alerts the owner, while the protocol is
    paused or if the guardian changes. Record the outputs on #1212.
 4. Drill once on mainnet before opening to buyers: the guardian pauses
    (`emergency-pause.mjs pause --keypair <guardian keypair>`), `status` says
@@ -374,16 +383,19 @@ sandbox run from a separate devnet deploy of the same code.
    vault never goes to zero lamports and its four token accounts are never
    closed, and run `node scripts/check-escrow-treasury.mjs --network mainnet` on a
    schedule that alerts the owner, before raising any cap.
-5. Turn on the weekly deployment watch: in the pull request that records the
+5. Turn on the hourly deployment watch: in the pull request that records the
    deploy, fill in `deployedSlot` and `deployer` in the mainnet release record
-   (the deployer must also be under `forbiddenAuthorities`), and make sure
+   (the deployer must also be under `forbiddenAuthorities`), set `pauseGuardian`
+   to the guardian address from §3a (the record carries `pauseGuardian: null`
+   until then, so the check always reads the pause account), and make sure
    `MAINNET_RECORD` in `.github/workflows/escrow-deployment-watch.yml` names that
    record. The owner adds a `MAINNET_RPC_URL` Actions secret (a keyed Helius URL;
    without it the public RPC is used, which may refuse the buffer scan and so
    alert as "could not decide"). Then run the workflow by hand once and see it
-   pass. From then on it runs every Tuesday 09:23 Sydney time (Monday 22:23 UTC)
-   and opens a `deployment-watch` issue assigned to the owner when the program is
-   not the build of record under the vault, or when the check cannot decide. A
+   pass. From then on it runs every hour at 23 minutes past and opens a
+   `deployment-watch` issue assigned to the owner when the program is not the
+   build of record under the vault, when the protocol is paused or the guardian
+   is not the recorded one, or when the check cannot decide. A
    FAIL on a hash or authority line is an incident: stop new locks and follow the
    incident runbook.
 6. Public copy changes from "planned" to "collected" for the fee only after

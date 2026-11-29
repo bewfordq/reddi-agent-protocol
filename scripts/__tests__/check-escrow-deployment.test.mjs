@@ -233,14 +233,17 @@ test('a record may name its deployer, which must be forbidden, and the CLI then 
   assert.match(run.stderr, /Could not read from 127\.0\.0\.1:9/);
 });
 
-test('the weekly watch points at a committed mainnet record of the V1 program', () => {
+test('the hourly watch points at a committed mainnet record of the V1 program and checks the pause', () => {
   const workflow = readFileSync(path.join(root, '.github/workflows/escrow-deployment-watch.yml'), 'utf8');
   const match = workflow.match(/^\s*MAINNET_RECORD:\s*(\S+)\s*$/m);
   assert.ok(match, 'MAINNET_RECORD is set in the workflow');
   const watched = JSON.parse(readFileSync(path.join(root, match[1]), 'utf8'));
   assert.equal(watched.network, 'mainnet');
   assert.equal(watched.programId, MAINNET_PROGRAM_ID);
-  assert.match(workflow, /cron: "\d+ \d+ \* \* \d"/, 'it runs weekly');
+  // A guardian pause lasts about 7 days; the owner must hear of it within the hour (audit S6-02).
+  assert.match(workflow, /cron: "\d+ \* \* \* \*"/, 'it runs hourly');
+  assert.ok(Object.hasOwn(watched, 'pauseGuardian'), 'the watched record has pauseGuardian, so the check reads the pause account');
+  assert.match(workflow, /watch-lines:/, 'a repeated verdict is not commented on every hour');
   assert.match(workflow, /--assignee "\$OWNER"/, 'a failure is assigned to the owner');
   // It reads a secret and can write issues: actions pinned by commit, and the public issue gets verdict lines only.
   for (const line of workflow.match(/uses: \S+/g)) assert.match(line, /@[0-9a-f]{40}$/, `${line} is pinned to a commit`);
