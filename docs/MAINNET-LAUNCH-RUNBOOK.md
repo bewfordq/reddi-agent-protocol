@@ -365,9 +365,12 @@ sandbox run from a separate devnet deploy of the same code.
 
 1. Launch scope (owner decision, 26 November 2026): mainnet opens Budgets;
    direct per-call payments stay on devnet. The launch-day verification is the
-   Budget run in #1214: a 5 USDC Budget with two RAP providers, a small SOL
-   Budget, close, payout after the window, and the provider, treasury and payer
-   amounts on chain checked against the receipts. If per-call payments open on
+   Budget run in #1214, on the deployed build of record (file sha256
+   `d6d8b91e…` per `config/releases/v1-mainnet-83045ee.json`): a 5 USDC Budget
+   with two RAP providers, close, payout after the window, and the provider,
+   treasury and payer amounts on chain checked against the receipts. Mainnet
+   Budgets hold USDC only (`BUDGET_NETWORK_TOKENS` in `lib/budget/network.ts`),
+   so there is no SOL or other-currency Budget on launch day. If per-call payments open on
    mainnet later, check one small metered call per currency the same way first.
 2. If rated escrows are opened to buyers at launch: one small rated call,
    settled by a provider that accepts them, with the rating account as the
