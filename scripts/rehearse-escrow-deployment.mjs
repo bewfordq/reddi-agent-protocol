@@ -24,7 +24,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
-  GENESIS, UPGRADEABLE_LOADER, base58Encode, checkDeployment, isAddress, readAccount, readDeployerBuffers, rpc, trimmedHash,
+  GENESIS, PAUSE_ADDRESS, UPGRADEABLE_LOADER, base58Encode, checkDeployment, isAddress, readAccount, readDeployerBuffers, rpc, trimmedHash,
 } from './check-escrow-deployment.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -136,8 +136,11 @@ async function check() {
     ? await readAccount(url, base58Encode(program.data.subarray(4, 36)))
     : null;
   const buffers = await readDeployerBuffers(url, deployer);
-  // The local validator has its own genesis; every other line is the real check.
-  const result = checkDeployment(rehearsal, { genesisHash: GENESIS[record.network], program, programData, buffers });
+  // The local validator has its own genesis; every other line is the real check. The vault creates the pause
+  // account (runbook §3a), which a local validator cannot stand in for, so it is reported, not failed.
+  const pause = rehearsal.pauseGuardian !== undefined ? await readAccount(url, PAUSE_ADDRESS) : undefined;
+  const slot = BigInt(await rpc(url, 'getSlot', [{ commitment: 'finalized' }]));
+  const result = checkDeployment(rehearsal, { genesisHash: GENESIS[record.network], program, programData, buffers, pause, slot, pauseOptional: true });
   result.items[0].detail = `local validator ${localGenesis.slice(0, 8)}… standing in for ${record.network} (rehearsal)`;
   console.log(`Rehearsal of the ${record.network} deployment check (RPC ${host}): ${programId}`);
   for (const item of result.items) console.log(`${item.ok ? 'ok  ' : 'FAIL'} ${item.name}: ${item.detail}`);
