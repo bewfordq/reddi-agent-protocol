@@ -33,6 +33,10 @@ for?** It does not judge answer quality in V1.
    be one of the bodies the spender signed (`budget_spender_uses`, purpose `call`).
 4. Of the receipts that count, the latest (most calls served) decides: the provider gets
    the smaller of its post and the receipt's `cumulativeCost`.
+   A provider signs one receipt per call. If it signed several different receipts for
+   that latest call, the one that makes the slice owe least decides, so a receipt signed
+   after the dispute cannot raise what the copy handed over at serve time allows. The
+   ruling records how many receipts disagreed and the operator is told.
 5. With no receipt that counts, the provider gets 0, as when nobody rules.
 6. Version 2 (owner decision, 29 November 2026): the receipt's `cumulativeCost` counts
    only up to what the provider's own listed price makes of the tokens that receipt

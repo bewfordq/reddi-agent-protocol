@@ -23,7 +23,8 @@
  * and the price is in the Budget's token. Otherwise the ruling is made without
  * a price and says why. When the reason is that the listing changed after the
  * Budget opened, the operator is told, so a provider cannot quietly escape the
- * check by editing its listing.
+ * check by editing its listing. The operator is also told when a provider
+ * signed different receipts for one call (the rule then counts the lowest).
  *
  * A held slice is never ruled automatically. Fails closed: a slice whose log
  * cannot be read is treated as held, evidence that cannot be read waits for
@@ -252,6 +253,9 @@ async function judgeSlice(found: Found, slot: bigint, deps: JudgeDeps): Promise<
   if (ruling.priceCheck?.status === "not_checked" && ruling.priceCheck.why === "terms_changed_after_budget_opened") {
     await tell(deps, slice, rows, "price_not_checked", "RAP judge: a provider's listing changed after the Budget opened", `${where}\nThe provider's listing changed after this Budget opened, so the judge cannot hold its receipts to the price the payer saw and rules on the receipts alone. Hold the slice if you want to rule it by hand.`);
   }
+  if (ruling.conflicting) {
+    await tell(deps, slice, rows, "receipts_conflict", "RAP judge: a provider signed conflicting receipts", `${where}\nThe provider signed ${ruling.conflicting + 1} different receipts for the same call with different totals. The judge counts the one that owes least. Hold the slice if you want to rule it by hand, and review this provider's listing.`);
+  }
   // A ruling short of the post waits for the provider's evidence until the evidence window ends.
   if (ruling.payout < reservation.finalAmount && slot < w.evidenceEnds) return { ...slice, status: "waiting_for_evidence", payout: ruling.payout.toString() };
 
@@ -264,7 +268,7 @@ async function judgeSlice(found: Found, slot: bigint, deps: JudgeDeps): Promise<
     ...slice,
     kind: "ruling",
     reason: ruling.reason,
-    detail: { by: "rule", rule: ruling.rule, basis: ruling.basis, posted: reservation.finalAmount.toString(), payout: ruling.payout.toString(), evidenceHash: ruling.evidenceHash, receipt: ruling.receipt ? { ...ruling.receipt, cumulativeCost: ruling.receipt.cumulativeCost.toString() } : null, priceCheck: ruling.priceCheck ? ("ceiling" in ruling.priceCheck ? { status: ruling.priceCheck.status, ceiling: ruling.priceCheck.ceiling.toString() } : ruling.priceCheck) : null, setAside: ruling.setAside, signature: sent.signature },
+    detail: { by: "rule", rule: ruling.rule, basis: ruling.basis, posted: reservation.finalAmount.toString(), payout: ruling.payout.toString(), evidenceHash: ruling.evidenceHash, receipt: ruling.receipt ? { ...ruling.receipt, cumulativeCost: ruling.receipt.cumulativeCost.toString() } : null, priceCheck: ruling.priceCheck ? ("ceiling" in ruling.priceCheck ? { status: ruling.priceCheck.status, ceiling: ruling.priceCheck.ceiling.toString() } : ruling.priceCheck) : null, conflicting: ruling.conflicting ?? 0, setAside: ruling.setAside, signature: sent.signature },
   });
   await deps.notify("RAP judge ruled a dispute", `${where}\nPaid to the provider: ${ruling.payout} (before the protocol fee). ${ruling.reason}\nTransaction: ${sent.signature}`).catch(() => false);
   return { ...slice, status: "ruled", payout: ruling.payout.toString(), signature: sent.signature };

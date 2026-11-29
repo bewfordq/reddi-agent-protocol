@@ -606,3 +606,56 @@ describe("RAP judge: the pass with a listed price", () => {
     expect(await (await handleHealth(withPrice)).json()).toMatchObject({ priceCheck: true });
   });
 });
+
+// Security finding S7-A-01 (934d6d0): a provider's later evidence receipt for the same call must not outbid the copy the relay kept.
+describe("RAP judge: several receipts for one call", () => {
+  it("does not let a provider's second receipt for the same call raise what the judge pays", async () => {
+    const w = await world({ posted: BigInt(1_000_000) });
+    w.call("b1");
+    // What the provider handed the relay (and the agent saw in x-rap-budget-slice-cost) when it served the one call.
+    await w.store.addReceipt(w.slice, "relay", await w.receipt({ sequence: 1, cumulativeCost: BigInt(1_000), body: "b1" }));
+    // After the payer disputes, the provider signs a second receipt for the same call and the same body, at the posted amount.
+    const ctx = context(w);
+    const inflated = await handleEvidence(post({ budget: w.slice.budget, payee: w.slice.payee, receipt: await w.receipt({ sequence: 1, cumulativeCost: BigInt(1_000_000), body: "b1" }) }), ctx);
+    expect(inflated.status).toBe(200);
+    // A ruling short of the post waits for the evidence window to end.
+    expect((await runJudgePass(w.deps)).slices[0]).toMatchObject({ status: "waiting_for_evidence", payout: "1000" });
+    w.setSlot(DISPUTED + JUDGE_SLOTS / BigInt(3));
+    const result = await runJudgePass(w.deps);
+    // Safe outcome: two signed receipts for one call with different costs are equivocation; at most the lower (1,000) is paid.
+    expect(result.slices[0]).toMatchObject({ status: "ruled" });
+    expect(BigInt(result.slices[0].payout!)).toBeLessThanOrEqual(BigInt(1_000));
+  });
+
+  it("counts the receipt that owes least whatever the order, tells the operator, and leaves one receipt per call as before", async () => {
+    const w = await world({ posted: BigInt(1_000_000) });
+    w.call("b1");
+    // The inflated receipt arrives first this time, and a third one sits between the two.
+    await w.store.addReceipt(w.slice, "provider", await w.receipt({ sequence: 1, cumulativeCost: BigInt(1_000_000), body: "b1" }));
+    await w.store.addReceipt(w.slice, "provider", await w.receipt({ sequence: 1, cumulativeCost: BigInt(5_000), body: "b1" }));
+    const relay = await w.receipt({ sequence: 1, cumulativeCost: BigInt(1_000), body: "b1" });
+    await w.store.addReceipt(w.slice, "relay", relay);
+    // The same receipt sent twice is not a conflict with itself.
+    await w.store.addReceipt(w.slice, "provider", relay);
+    w.setSlot(DISPUTED + JUDGE_SLOTS / BigInt(3));
+    const result = await runJudgePass(w.deps);
+    expect(result.slices[0]).toMatchObject({ status: "ruled", payout: "1000" });
+    expect(w.notes).toContain("RAP judge: a provider signed conflicting receipts");
+    const ruling = (await w.store.log(w.slice)).find((r) => r.kind === "ruling");
+    expect(ruling?.detail).toMatchObject({ conflicting: 2 });
+    expect(ruling?.reason).toContain("3 different receipts for call 1");
+  });
+
+  it("a later call's receipt still counts over an earlier call's, and one receipt per call is no conflict", async () => {
+    const w = await world({ posted: BigInt(1_000_000) });
+    w.call("b1");
+    w.call("b2");
+    await w.store.addReceipt(w.slice, "relay", await w.receipt({ sequence: 1, cumulativeCost: BigInt(1_000), body: "b1" }));
+    await w.store.addReceipt(w.slice, "relay", await w.receipt({ sequence: 2, cumulativeCost: BigInt(2_500), body: "b2" }));
+    w.setSlot(DISPUTED + JUDGE_SLOTS / BigInt(3));
+    const result = await runJudgePass(w.deps);
+    expect(result.slices[0]).toMatchObject({ status: "ruled", payout: "2500" });
+    expect(w.notes).not.toContain("RAP judge: a provider signed conflicting receipts");
+    expect((await w.store.log(w.slice)).find((r) => r.kind === "ruling")?.detail).toMatchObject({ conflicting: 0 });
+  });
+});
