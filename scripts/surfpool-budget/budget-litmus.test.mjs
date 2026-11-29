@@ -213,6 +213,20 @@ async function startSurfnet() {
   if (so) {
     surfnet.deploy({ programId: PROGRAM.toBase58(), soPath: so });
     surfnet.fundSol(TREASURY.toBase58(), 10_000_000);
+    // A pause-aware build (the mainnet build since 83045ee) refuses every open
+    // until `init_pause` has run (3012). Its admin is the Squads vault, which
+    // cannot sign here, so the account is written as `init_pause` leaves it:
+    // not paused, a throwaway guardian (audit 934d6d0 S7-B).
+    const pause = PublicKey.findProgramAddressSync([Buffer.from('pause')], PROGRAM)[0];
+    const guardian = Keypair.generate().publicKey.toBuffer();
+    const data = Buffer.concat([
+      createHash('sha256').update('account:PauseState').digest().subarray(0, 8),
+      guardian,
+      Buffer.alloc(16),
+      guardian,
+      Buffer.from([255]),
+    ]);
+    surfnet.setAccount(pause.toBase58(), 1_510_320, data, PROGRAM.toBase58());
   }
   c = new Connection(surfnet.rpcUrl, 'processed');
   const program = await c.getAccountInfo(PROGRAM);
