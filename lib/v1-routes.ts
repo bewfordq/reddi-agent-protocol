@@ -59,6 +59,9 @@ export const V1_EXCLUDED_PREFIXES = ["/agents/candidates"] as const;
 /** Markdown aliases and agent files served from `public/` or by rewrite. */
 const FILE_LIKE = /\.[a-z0-9]+$/i;
 
+/** Route handlers in `app/` whose paths end in a file extension; nothing under them is in `public/`. */
+const FILE_LIKE_EXCLUDED_PREFIXES = ["/app", "/.well-known"] as const;
+
 function under(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}/`);
 }
@@ -76,6 +79,8 @@ export function isV1Path(pathname: string): boolean {
   if (path.startsWith("/api/")) return V1_API_PREFIXES.some((prefix) => under(path, prefix));
   if (V1_EXCLUDED_PREFIXES.some((prefix) => under(path, prefix))) return false;
   if (V1_PAGE_PREFIXES.some((prefix) => under(path, prefix))) return true;
+  // Route handlers under these look like files but are not V1 (old fixture manifests).
+  if (FILE_LIKE_EXCLUDED_PREFIXES.some((prefix) => under(path, prefix))) return false;
   // Files in public/ (llms.txt, skill.md, images) and the ".md" page aliases.
   return FILE_LIKE.test(path);
 }

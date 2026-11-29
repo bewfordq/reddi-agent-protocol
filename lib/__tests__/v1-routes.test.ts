@@ -26,6 +26,8 @@ describe("V1 launch surface (#1149)", () => {
 
   it("serves agent files and markdown aliases", () => {
     for (const path of ["/llms.txt", "/llms-full.txt", "/skill.md", "/provider.md", "/pricing.md", "/adl.md", "/register.md", "/agent-setup.md"]) expect(isV1Path(path)).toBe(true);
+    // Route handlers that only look like files are not served (stale fixture manifests).
+    for (const path of ["/app/runs/x.json", "/.well-known/ai-catalog.json", "/.well-known/app-agent.json"]) expect([path, isV1Path(path)]).toEqual([path, false]);
   });
 
   it("refuses every legacy page", () => {
