@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
+## Unreleased
+
+### Fixed
+
+- `rap-provider register` (and its dry run) no longer refuses a provider whose input tokens are free (`inputPerMillion: "0"`), such as media desks that charge only for output. The listing sends `priceInputPerMillionBaseUnits: "0"`; the output price must still be above zero.
+
 ## 0.4.2 — 2026-11-27
 
 ### Added

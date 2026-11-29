@@ -37,7 +37,8 @@ export function listingBody(config: ProviderConfig): ListingResult<{ body: Listi
   if (url.protocol !== "https:" || !url.hostname.includes(".")) return { ok: false, message: "publicUrl must be a public https address before you list. Buyers and the app's health check call it." };
   const decimals = directPaymentCurrency(terms.price.currency)!.decimals;
   // The app stores whole base units per million tokens.
-  const input = decimalToBaseUnits(terms.price.inputPerMillion, decimals);
+  // Input tokens may be free (media desks charge for output only); the output price must be positive.
+  const input = /^0+(\.0+)?$/.test(String(terms.price.inputPerMillion).trim()) ? 0n : decimalToBaseUnits(terms.price.inputPerMillion, decimals);
   const output = decimalToBaseUnits(terms.price.outputPerMillion, decimals);
   if (input === undefined || output === undefined || input === null || output === null) return { ok: false, message: "price: could not be expressed in base units per million tokens." };
   const adl = providerAdlText(config);
