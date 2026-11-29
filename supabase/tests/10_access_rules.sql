@@ -73,6 +73,15 @@ do $$ declare before timestamptz; after timestamptz; begin
   select updated_at into after from public.providers where wallet = '3mL7kbtz3eK24vJ6wftjnLvhZrf93B71UEjB2DBDAddr';
   if after = before then raise exception 'updated_at did not change'; end if;
 end $$;
+-- A new row cannot be written with an adl_changed_at in the past (S5-934-03).
+do $$ declare w text := 'AdLstampNewRow1111111111111111111111111111'; stamped timestamptz; begin
+  insert into public.providers (wallet, owner_user_id, display_name, endpoint_url, price_per_call_base_units, price_mint, network, status, adl_changed_at)
+    select w, owner_user_id, 'Backdated', endpoint_url, price_per_call_base_units, price_mint, network, status, '2000-01-01T00:00:00Z'
+    from public.providers where wallet = '3mL7kbtz3eK24vJ6wftjnLvhZrf93B71UEjB2DBDAddr';
+  select adl_changed_at into stamped from public.providers where wallet = w;
+  delete from public.providers where wallet = w;
+  if stamped < now() - interval '1 minute' then raise exception 'a new row kept a backdated adl_changed_at'; end if;
+end $$;
 -- adl_changed_at moves when the terms change, not on other edits (the health sweep's included), and a caller cannot set it.
 do $$ declare w text := '3mL7kbtz3eK24vJ6wftjnLvhZrf93B71UEjB2DBDAddr'; before timestamptz; after timestamptz; begin
   select adl_changed_at into before from public.providers where wallet = w;
