@@ -1,6 +1,6 @@
 {
-  "labCommit": "8559a2c",
-  "schemaSha256": "07ef5112a2efeb7db746897fab209e91de18d78a31ed8756f534a64ac21df9e0",
+  "labCommit": "3119e50",
+  "schemaSha256": "a51264d4b3853371a5c1e6655b9409e0c0df5fbf5e03418efd2d9e4709d7d694",
   "reports": {
     "invalid/adl-v0.3-charge-missing-pay-to.yaml": {
       "status": "fail",

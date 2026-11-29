@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://reddiagent.dev/schemas/adl-v0.2.schema.json",
+  "$id": "https://reddiagent.dev/schemas/adl-v0.3.schema.json",
   "title": "ReddiAgent ADL v0.3",
   "type": "object",
   "additionalProperties": false,
