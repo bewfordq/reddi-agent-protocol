@@ -46,6 +46,9 @@ function baseUnits(decimal: string, decimals: number): string | undefined {
   return units === undefined || units === null ? undefined : units.toString();
 }
 
+/** Input tokens may be free (media desks charge for output only), so a zero input price reads as "0". */
+const inputBaseUnits = (decimal: string, decimals: number) => (/^0+(\.0+)?$/.test(decimal.trim()) ? "0" : baseUnits(decimal, decimals));
+
 /** Where a provider's ADL and its listing disagree, one line each. */
 function mismatches(input: ListingInput, terms: ReturnType<typeof providerTermsFromAdl> & { ok: true }, owner: { wallet: string; network: ListingNetwork }): string[] {
   const t = terms.terms;
@@ -57,7 +60,7 @@ function mismatches(input: ListingInput, terms: ReturnType<typeof providerTermsF
   const decimals = directPaymentCurrency(t.currency)?.decimals;
   if (decimals === undefined) problems.push(`${t.currency} is not a currency the protocol takes`);
   else if (t.price.per === "token") {
-    if (baseUnits(t.price.inputPerMillion, decimals) !== input.priceInputPerMillionBaseUnits || baseUnits(t.price.outputPerMillion, decimals) !== input.priceOutputPerMillionBaseUnits) problems.push("the ADL per-token price is not the listing's price");
+    if (inputBaseUnits(t.price.inputPerMillion, decimals) !== input.priceInputPerMillionBaseUnits || baseUnits(t.price.outputPerMillion, decimals) !== input.priceOutputPerMillionBaseUnits) problems.push("the ADL per-token price is not the listing's price");
     if (input.pricePerCallBaseUnits !== "0") problems.push("a listing priced per token in its ADL cannot also set a price per job");
   } else {
     if (baseUnits(t.price.amount, decimals) !== input.pricePerCallBaseUnits) problems.push("the ADL price per call is not the listing's price per job");
