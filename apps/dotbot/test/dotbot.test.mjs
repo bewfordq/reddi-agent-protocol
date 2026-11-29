@@ -6,7 +6,7 @@ import { buildProviderAdl } from "@redditech/agent-protocol/adl";
 import { candidatesFrom, checkAdl, checkOffer, DEVNET_GENESIS, DEVNET_USDC, readAdl } from "../src/discover.mjs";
 import { createDesk } from "../src/desk.mjs";
 import { renderLedger, splitPayout, totals } from "../src/ledger.mjs";
-import { callCost, planSlices, sliceFor, usdc } from "../src/plan.mjs";
+import { callCost, planSlices, sliceFor, usdc, usdcBaseUnits } from "../src/plan.mjs";
 import { parseScript } from "../src/script.mjs";
 
 const JUDGE = "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576";
@@ -129,6 +129,14 @@ test("an offer must be a devnet USDC Budget offer paying the listed wallet with 
   }
 });
 
+test("a receipt's decimal USDC cost reads as base units, and anything else is refused", () => {
+  assert.equal(usdcBaseUnits("0.0864"), 86_400n);
+  assert.equal(usdcBaseUnits("1.5189"), 1_518_900n);
+  assert.equal(usdcBaseUnits("0"), 0n);
+  assert.equal(usdcBaseUnits("2"), 2_000_000n);
+  for (const bad of ["-1", "0.0000001", "1e3", "", "abc"]) assert.throws(() => usdcBaseUnits(bad), /not a USDC amount/, bad);
+});
+
 test("a desk reserves its planned slice once, retries busy answers on the same call number, and checks receipts", async () => {
   const spender = Keypair.generate();
   const budget = Keypair.generate().publicKey;
@@ -144,7 +152,7 @@ test("a desk reserves its planned slice once, retries busy answers on the same c
     if (n === 1) return Response.json({ error: { code: "budget_reservation_required" }, budget: offer }, { status: 402 });
     if (n === 2) return new Response("busy", { status: 409, headers: { "retry-after": "1" } });
     const content = JSON.stringify({ task: "t_abcdefghijklmnop1234", kind: "speech", status: "queued" });
-    const text = JSON.stringify({ choices: [{ message: { content } }], reddi: { metered: { outputTokens: 0, budget: { cost: "0" } } } });
+    const text = JSON.stringify({ choices: [{ message: { content } }], reddi: { metered: { outputTokens: 216, budget: { cost: "0.0864" } } } });
     return new Response(text, { status: 200, headers: { "x-reddi-provider-receipt": receipt(text) } });
   };
   const desk = createDesk({ role: "voice", listing: l, budget, createdSlot: 7n, spender, slice: 700_000n, blockhash: async () => Keypair.generate().publicKey.toBase58(), fetchImpl, wait: async () => {}, verifyReceipt: () => ({ ok: true }) });
@@ -152,6 +160,8 @@ test("a desk reserves its planned slice once, retries busy answers on the same c
   // Asked for a reserve, sent it, got "busy", sent the same call number again.
   assert.deepEqual(seen, [{ sequence: 1, reserve: false }, { sequence: 1, reserve: true }, { sequence: 1, reserve: false }]);
   assert.equal(desk.calls.length, 1);
+  // The kit writes a receipt's cost as decimal USDC; the desk keeps it in base units, so earnings sum as BigInt.
+  assert.equal(desk.calls[0].cost, "86400");
 
   const bad = createDesk({ role: "voice", listing: l, budget, createdSlot: 7n, spender, slice: 10_000n, blockhash: async () => Keypair.generate().publicKey.toBase58(), fetchImpl: async () => Response.json({ error: { code: "budget_reservation_required" }, budget: offer }, { status: 402 }), wait: async () => {}, verifyReceipt: () => ({ ok: true }) });
   await assert.rejects(bad.start({}), /above its planned slice/);
