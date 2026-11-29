@@ -21,6 +21,8 @@ export interface JudgeChain {
   sendAndConfirm(tx: Transaction): Promise<string>;
   /** The genesis hash, to check the RPC serves the network the judge was set up for. */
   genesisHash(): Promise<string>;
+  /** The time of the block at `slot`, in seconds, or null when the RPC does not have it. Optional: without it no price is checked. */
+  blockTime?(slot: bigint): Promise<number | null>;
 }
 
 /** The byte at which a reservation's state is stored (`decodeReservation`). */
@@ -64,6 +66,10 @@ export function judgeChainFor(connection: Connection, programId: PublicKey): Jud
     },
     async genesisHash() {
       return connection.getGenesisHash();
+    },
+    async blockTime(slot) {
+      if (slot > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+      return connection.getBlockTime(Number(slot));
     },
   };
 }
