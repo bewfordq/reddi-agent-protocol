@@ -1,5 +1,5 @@
-// Grokbot's own thinking: qwen3 on rtwin1 through an OpenAI-compatible chat endpoint on the local network
-// (Ollama's /v1), never a public one. Every answer it gives is checked before Grokbot acts on it.
+// Dotbot's own thinking: qwen3 on rtwin1 through an OpenAI-compatible chat endpoint on the local network
+// (Ollama's /v1), never a public one. Every answer it gives is checked before Dotbot acts on it.
 
 /** The first JSON object in a model answer (qwen3 may wrap it in a think block or a code fence). */
 export function firstJson(text) {
@@ -57,7 +57,7 @@ export async function chooseTeam(brain, brief, candidates) {
   const menu = Object.fromEntries(
     Object.entries(candidates).map(([role, list]) => [role, list.map((c) => ({ wallet: c.wallet, name: c.displayName, price_per_million_output: c.priceOutputPerMillionBaseUnits, health: c.healthStatus }))]),
   );
-  const system = "You are Grokbot, a buyer agent that hires providers on Reddi Agent Protocol. Pick one provider per role for the job. Prefer healthy providers, then the lowest price. Answer with JSON only: {\"script\": \"<wallet>\", \"voice\": \"<wallet>\", \"video\": \"<wallet>\", \"stitch\": \"<wallet>\", \"why\": \"<one sentence>\"}.";
+  const system = "You are Dotbot, a buyer agent that hires providers on Reddi Agent Protocol. Pick one provider per role for the job. Prefer healthy providers, then the lowest price. Answer with JSON only: {\"script\": \"<wallet>\", \"voice\": \"<wallet>\", \"video\": \"<wallet>\", \"stitch\": \"<wallet>\", \"why\": \"<one sentence>\"}.";
   const answer = await brain.json(system, `Job: ${brief}\n\nCandidates by role:\n${JSON.stringify(menu, null, 2)}`);
   const team = {};
   for (const [role, list] of Object.entries(candidates)) {
@@ -71,7 +71,7 @@ export async function chooseTeam(brain, brief, candidates) {
 /** Asks the brain for the Script desk's prompt from the brief. */
 export async function scriptPrompt(brain, brief) {
   const answer = await brain.json(
-    "You are Grokbot. Turn a marketing brief into one clear instruction for a scriptwriter. Answer with JSON only: {\"prompt\": \"<the instruction, at most 900 characters>\"}.",
+    "You are Dotbot. Turn a marketing brief into one clear instruction for a scriptwriter. Answer with JSON only: {\"prompt\": \"<the instruction, at most 900 characters>\"}.",
     brief,
   );
   if (typeof answer.prompt !== "string" || !answer.prompt.trim()) throw new Error("the brain gave no script prompt");

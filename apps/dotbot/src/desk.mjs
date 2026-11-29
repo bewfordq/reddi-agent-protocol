@@ -1,4 +1,4 @@
-// One hired provider, paid from the Budget: numbered calls signed by Grokbot's spender key, one reserve
+// One hired provider, paid from the Budget: numbered calls signed by Dotbot's spender key, one reserve
 // of the planned slice on the first call, and every answer's provider receipt checked before it is used.
 import { createHash, createPrivateKey, sign as edSign } from "node:crypto";
 import { PublicKey } from "@solana/web3.js";

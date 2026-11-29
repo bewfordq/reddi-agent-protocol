@@ -43,7 +43,7 @@ export function renderLedger(ledger) {
     .join("\n");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Grokbot run ledger</title>
+<title>Dotbot run ledger</title>
 <style>
 :root{--bg:#fbfaf7;--fg:#1d1d1b;--muted:#6b6a65;--line:#e4e1d8;--accent:#0f766e;--card:#fff}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#151514;--fg:#ecebe6;--muted:#a19f97;--line:#2e2d2a;--accent:#5eead4;--card:#1d1d1b}}
@@ -60,13 +60,13 @@ th,td{border-bottom:1px solid var(--line);padding:8px;text-align:left;vertical-a
 .n{text-align:right;font-variant-numeric:tabular-nums}.paid{color:var(--accent);font-weight:600}
 code{font-size:12px}blockquote{margin:0;padding:8px 12px;border-left:3px solid var(--accent);background:var(--card)}
 </style></head><body><main>
-<h1>Grokbot hired four providers from one Budget</h1>
+<h1>Dotbot hired four providers from one Budget</h1>
 <p class="muted">Devnet · test USDC · ${esc(ledger.finishedAt)} · Budget <a href="${accountLink(ledger.budget)}">${esc(short(ledger.budget))}</a></p>
 <div class="tiles">
 <div class="tile"><span class="muted">Budget</span><b>${usdc(ledger.total)}</b></div>
 <div class="tile"><span class="muted">Paid to providers</span><b>${usdc(t.provider)}</b></div>
 <div class="tile"><span class="muted">Protocol fee</span><b>${usdc(t.fee)}</b></div>
-<div class="tile"><span class="muted">Back to Grokbot</span><b>${usdc(t.refund)}</b></div>
+<div class="tile"><span class="muted">Back to Dotbot</span><b>${usdc(t.refund)}</b></div>
 </div>
 <h2>The brief</h2><blockquote>${esc(ledger.brief)}</blockquote>
 <p class="muted">Team picked by ${esc(ledger.brain)}: ${esc(ledger.why)}</p>
@@ -74,7 +74,7 @@ code{font-size:12px}blockquote{margin:0;padding:8px 12px;border-left:3px solid v
 <div class="scroll"><table><thead><tr><th>Provider</th><th class="n">Reserved</th><th class="n">Earned</th><th class="n">Paid</th><th class="n">Fee</th><th class="n">Returned</th><th></th></tr></thead><tbody>
 ${rows}
 </tbody></table></div>
-<p class="muted">Earned is the total each provider posted from its own metered calls. The slice was paid at once because Grokbot's spender waived the dispute window after checking each file on delivery. Budget <a href="${explorer(ledger.open.signature)}">opened</a> · <a href="${explorer(ledger.close.signature)}">closed</a> (${usdc(ledger.close.refund)} unreserved returned).</p>
+<p class="muted">Earned is the total each provider posted from its own metered calls. The slice was paid at once because Dotbot's spender waived the dispute window after checking each file on delivery. Budget <a href="${explorer(ledger.open.signature)}">opened</a> · <a href="${explorer(ledger.close.signature)}">closed</a> (${usdc(ledger.close.refund)} unreserved returned).</p>
 <h2>What was made</h2>
 <p><strong>${esc(ledger.script.title)}</strong></p><blockquote>${esc(ledger.script.voiceover)}</blockquote>
 <ul>${files}</ul>
@@ -82,7 +82,7 @@ ${rows}
 <div class="scroll"><table><thead><tr><th>Desk</th><th class="n">#</th><th>Action</th><th>Task</th><th class="n">Billed</th></tr></thead><tbody>
 ${calls}
 </tbody></table></div>
-<p class="muted">Each answer carried a provider-signed receipt naming this Budget; Grokbot checked every one.</p>
+<p class="muted">Each answer carried a provider-signed receipt naming this Budget; Dotbot checked every one.</p>
 </main></body></html>
 `;
 }
