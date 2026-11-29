@@ -1,5 +1,5 @@
 // Vercel Cron calls this every minute (vercel.json) with `Authorization: Bearer <CRON_SECRET>`, and the
-// Grokbot runner calls it right after it closes a Budget so the slices are posted at once. Each desk that is set up posts its Budget slices once a
+// Dotbot runner calls it right after it closes a Budget so the slices are posted at once. Each desk that is set up posts its Budget slices once a
 // Budget closes and looks again at settles whose outcome was not known. Names and outcomes only.
 import { DESKS } from "../../../lib/desks.ts";
 import { authorised } from "../../../lib/cron.ts";

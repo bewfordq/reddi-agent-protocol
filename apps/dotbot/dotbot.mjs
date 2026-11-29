@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Grokbot: a buyer agent that makes a short marketing video by hiring providers on Reddi Agent Protocol.
+ * Dotbot: a buyer agent that makes a short marketing video by hiring providers on Reddi Agent Protocol.
  *
- *   node grokbot.mjs plan  [brief.md]   find the team and plan the Budget; signs and sends nothing
- *   node grokbot.mjs run   [brief.md]   open the Budget, make the video, close, waive, pay out, write the ledger
- *   node grokbot.mjs recover <budget>   close a Budget a failed run left open and pay out what was posted
+ *   node dotbot.mjs plan  [brief.md]   find the team and plan the Budget; signs and sends nothing
+ *   node dotbot.mjs run   [brief.md]   open the Budget, make the video, close, waive, pay out, write the ledger
+ *   node dotbot.mjs recover <budget>   close a Budget a failed run left open and pay out what was posted
  *
- * Devnet only, test USDC. Its thinking is qwen3 on rtwin1 over the local network (GROKBOT_BRAIN_URL); its
+ * Devnet only, test USDC. Its thinking is qwen3 on rtwin1 over the local network (DOTBOT_BRAIN_URL); its
  * providers are whoever the app lists for each role. See README.md for the settings.
  */
 import { createHash } from "node:crypto";
@@ -25,13 +25,13 @@ import { checkScript, parseScript, SCRIPT_SYSTEM } from "./src/script.mjs";
 const env = process.env;
 const DEVNET_JUDGE = "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576";
 const settings = {
-  appUrl: env.GROKBOT_APP_URL || "https://app.agent-protocol.reddi.tech",
+  appUrl: env.DOTBOT_APP_URL || "https://app.agent-protocol.reddi.tech",
   rpcUrl: env.SOLANA_RPC_URL || "https://api.devnet.solana.com",
-  brainUrl: env.GROKBOT_BRAIN_URL || "",
-  brainModel: env.GROKBOT_BRAIN_MODEL || "qwen3.8:27b",
-  judge: env.GROKBOT_JUDGE || DEVNET_JUDGE,
-  total: BigInt(Math.round(Number(env.GROKBOT_BUDGET_USDC || "5") * 1_000_000)),
-  out: env.GROKBOT_OUT || join(process.cwd(), "out", new Date().toISOString().replace(/[:.]/g, "-")),
+  brainUrl: env.DOTBOT_BRAIN_URL || "",
+  brainModel: env.DOTBOT_BRAIN_MODEL || "qwen3.8:27b",
+  judge: env.DOTBOT_JUDGE || DEVNET_JUDGE,
+  total: BigInt(Math.round(Number(env.DOTBOT_BUDGET_USDC || "5") * 1_000_000)),
+  out: env.DOTBOT_OUT || join(process.cwd(), "out", new Date().toISOString().replace(/[:.]/g, "-")),
   sweepUrl: env.STUDIO_SWEEP_URL || "",
   cronSecret: env.STUDIO_CRON_SECRET || "",
 };
@@ -41,13 +41,13 @@ const log = (event) => console.log(JSON.stringify({ t: Math.round((Date.now() - 
 const say = (text) => console.log(`\n▶ ${text}`);
 
 function payerKey() {
-  const path = (env.GROKBOT_PAYER_KEYPAIR_PATH || "").replace(/^~(?=\/)/, homedir());
-  if (!path) throw new Error("Set GROKBOT_PAYER_KEYPAIR_PATH to Grokbot's devnet wallet keypair file.");
+  const path = (env.DOTBOT_PAYER_KEYPAIR_PATH || "").replace(/^~(?=\/)/, homedir());
+  if (!path) throw new Error("Set DOTBOT_PAYER_KEYPAIR_PATH to Dotbot's devnet wallet keypair file.");
   return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(path, "utf8"))));
 }
 
 function brain() {
-  if (!settings.brainUrl) throw new Error("Set GROKBOT_BRAIN_URL to qwen3's OpenAI-compatible address on rtwin1, such as http://rtwin1:11434/v1.");
+  if (!settings.brainUrl) throw new Error("Set DOTBOT_BRAIN_URL to qwen3's OpenAI-compatible address on rtwin1, such as http://rtwin1:11434/v1.");
   return createBrain({ url: settings.brainUrl, model: settings.brainModel, log });
 }
 
@@ -178,7 +178,7 @@ async function run(briefPath) {
   const connection = await connect(settings.rpcUrl);
   const chain = createBudgetChain({ connection, payer, spender, programId: plan.programId, log });
   const balance = await chain.usdcBalance();
-  if (balance < settings.total) throw new Error(`Grokbot's wallet has ${usdc(balance)} devnet USDC; the Budget needs ${usdc(settings.total)}`);
+  if (balance < settings.total) throw new Error(`Dotbot's wallet has ${usdc(balance)} devnet USDC; the Budget needs ${usdc(settings.total)}`);
   mkdirSync(settings.out, { recursive: true });
 
   say(`Opening a ${usdc(settings.total)} USDC Budget: these four providers only, judge ${settings.judge.slice(0, 4)}…, spender may waive`);
@@ -224,12 +224,12 @@ async function run(briefPath) {
   const t = totals(ledger);
   writeFileSync(join(settings.out, "ledger.json"), JSON.stringify(ledger, null, 2));
   writeFileSync(join(settings.out, "ledger.html"), renderLedger(ledger));
-  say(`Done. Providers ${usdc(t.provider)}, protocol fee ${usdc(t.fee)}, back to Grokbot ${usdc(t.refund)} of ${usdc(settings.total)} USDC. Ledger and files in ${settings.out}`);
+  say(`Done. Providers ${usdc(t.provider)}, protocol fee ${usdc(t.fee)}, back to Dotbot ${usdc(t.refund)} of ${usdc(settings.total)} USDC. Ledger and files in ${settings.out}`);
   if (!made) process.exitCode = 1;
 }
 
 async function recover(budgetText) {
-  if (!budgetText) throw new Error("Usage: node grokbot.mjs recover <budget address>");
+  if (!budgetText) throw new Error("Usage: node dotbot.mjs recover <budget address>");
   const payer = payerKey();
   const connection = await connect(settings.rpcUrl);
   const budget = new PublicKey(budgetText);
@@ -237,7 +237,7 @@ async function recover(budgetText) {
   if (!info) throw new Error("no such Budget");
   const chain = createBudgetChain({ connection, payer, spender: payer, programId: info.owner, log });
   const b = await chain.readBudget(budget);
-  if (!b.payer.equals(payer.publicKey)) throw new Error("this Budget is not Grokbot's");
+  if (!b.payer.equals(payer.publicKey)) throw new Error("this Budget is not Dotbot's");
   if (!b.closed) log({ event: "closed", signature: await chain.close({ budget, createdSlot: b.createdSlot }) });
   for (const payee of b.allowlist) {
     const r = await chain.readReservation(budget, payee);
@@ -254,7 +254,7 @@ try {
   } else if (command === "run") await run(arg);
   else if (command === "recover") await recover(arg);
   else {
-    console.error("Usage: node grokbot.mjs plan|run [brief.md] | recover <budget>");
+    console.error("Usage: node dotbot.mjs plan|run [brief.md] | recover <budget>");
     process.exitCode = 2;
   }
 } catch (error) {

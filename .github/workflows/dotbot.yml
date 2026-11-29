@@ -1,36 +1,36 @@
-name: Grokbot
+name: Dotbot
 
-# Tests apps/grokbot, the devnet buyer agent for the studio demo. Offline: no
+# Tests apps/dotbot, the devnet buyer agent for the studio demo. Offline: no
 # keys, no RPC, no model and no providers are reached.
 
 on:
   pull_request:
     paths:
-      - "apps/grokbot/**"
+      - "apps/dotbot/**"
       - "packages/x402-solana/**"
       - "packages/agent-protocol/**"
-      - ".github/workflows/grokbot.yml"
+      - ".github/workflows/dotbot.yml"
   push:
     branches: [main]
     paths:
-      - "apps/grokbot/**"
-      - ".github/workflows/grokbot.yml"
+      - "apps/dotbot/**"
+      - ".github/workflows/dotbot.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: grokbot-${{ github.event.pull_request.number || github.ref }}
+  group: dotbot-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  grokbot:
+  dotbot:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: apps/grokbot
+        working-directory: apps/dotbot
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -49,7 +49,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Syntax
-        run: node --check grokbot.mjs && for f in src/*.mjs; do node --check "$f"; done
+        run: node --check dotbot.mjs && for f in src/*.mjs; do node --check "$f"; done
 
       - name: Tests
         run: npm test

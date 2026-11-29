@@ -1,4 +1,4 @@
-// What Grokbot knows before it starts: the four roles a short video needs, how many charged calls each
+// What Dotbot knows before it starts: the four roles a short video needs, how many charged calls each
 // takes and the most each may cost, so the Budget slices are planned from the listed prices, not guessed.
 
 /** The roles, the listing task type that marks a provider for each, and the most each charged call may bill. */

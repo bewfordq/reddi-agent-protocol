@@ -1,13 +1,13 @@
 {
-  "name": "rap-grokbot",
+  "name": "rap-dotbot",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Grokbot: a buyer agent that hires the RAP Studio desks from one devnet Budget and shows everyone paid.",
+  "description": "Dotbot: a buyer agent that hires the RAP Studio desks from one devnet Budget and shows everyone paid.",
   "scripts": {
     "build:kit": "cd ../../packages/x402-solana && npm ci && npm run build && cd ../agent-protocol && npm ci --omit=dev",
-    "plan": "node grokbot.mjs plan",
-    "run": "node grokbot.mjs run",
+    "plan": "node dotbot.mjs plan",
+    "run": "node dotbot.mjs run",
     "test": "node --test test/*.test.mjs"
   },
   "engines": { "node": ">=22" },

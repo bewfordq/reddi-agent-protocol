@@ -1,4 +1,4 @@
-// The script format Grokbot asks the Script desk for, and the parser that turns it into the voiceover and
+// The script format Dotbot asks the Script desk for, and the parser that turns it into the voiceover and
 // the three shots. A script that does not parse is handed to the brain to restructure.
 
 export const SCRIPT_SYSTEM = [
