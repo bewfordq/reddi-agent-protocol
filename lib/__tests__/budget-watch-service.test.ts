@@ -2,7 +2,7 @@ import { PublicKey } from "@solana/web3.js";
 import type { AlertSender } from "@/lib/budget/alerts";
 import { GENESIS_HASH, MemoryBudgetCustodyStore, SupabaseBudgetCustodyStore, type SpenderRecord } from "@/lib/budget/store";
 import type { BudgetChainReader } from "@/lib/budget/watch";
-import { WATCH_ALERT_PROMISE_MS, handleWatchCron, handleWatchHealth, watcherNetwork, watcherProblem, type WatcherContext } from "@/lib/budget/watch-service";
+import { WATCH_ALERT_PROMISE_MS, handleWatchCron, handleWatchHealth, watcherNetwork, watcherProblem, watcherStoreConfig, type WatcherContext } from "@/lib/budget/watch-service";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore the Worker is plain JavaScript
 import worker from "@/ops/budget-watch-worker/worker.js";
@@ -111,6 +111,103 @@ describe("Budget watcher as its own deployment (#1208)", () => {
     patched = [{ id: 1 }];
     expect(await store.markWatched("2026-11-27T00:10:00.000Z")).toBe(true);
     expect(calls.at(-1)!.path).toBe("budget_controls?id=eq.1");
+  });
+});
+
+// Security round at 934d6d0 (S5-934-01, S6-01, S7-A-02): the mainnet watcher read devnet's store.
+describe("the mainnet watcher reads the mainnet custody schema as its own role", () => {
+  const roleToken = (role: string) => `${Buffer.from(JSON.stringify({ alg: "ES256" })).toString("base64url")}.${Buffer.from(JSON.stringify({ role })).toString("base64url")}.sig`;
+  const BASE = {
+    ...ENV,
+    BUDGET_WATCH_NETWORK: "solana-mainnet-beta",
+    BUDGET_WATCH_PROGRAM_ID: PROGRAM.toBase58(),
+    BUDGET_WATCH_RPC_URL: "https://rpc.example.com",
+    NEXT_PUBLIC_SUPABASE_URL: "https://project.supabase.co",
+  };
+  const MAINNET = { ...BASE, BUDGET_CUSTODY_SCHEMA: "budget_mainnet", BUDGET_CUSTODY_ROLE_TOKEN: roleToken("budget_mainnet_watch"), NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon" };
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  // The context is cached per module, as in a deployment: each case loads its own.
+  function freshContext(env: Record<string, string>): WatcherContext {
+    let made: WatcherContext | undefined;
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      made = require("@/lib/budget/watch-service").watcherContext(env);
+    });
+    return made!;
+  }
+  function recordCalls() {
+    const seen: { url: string; method: string; headers: Record<string, string>; body?: string }[] = [];
+    global.fetch = (async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
+      seen.push({ url: String(url), method: init.method, headers: init.headers, body: init.body });
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    return seen;
+  }
+
+  it("gets a store from the mainnet settings, and every request names budget_mainnet and the watcher's token", async () => {
+    const seen = recordCalls();
+    const c = freshContext(MAINNET);
+    expect(c.store).toBeDefined();
+    expect(watcherProblem(c)).toBeUndefined();
+    await c.store!.withStatus(["open", "frozen", "closing"]);
+    await c.store!.watchedAt("solana-mainnet-beta");
+    expect(seen.length).toBe(2);
+    for (const call of seen) {
+      expect(call.headers["accept-profile"]).toBe("budget_mainnet");
+      expect(call.headers.authorization).toBe(`Bearer ${MAINNET.BUDGET_CUSTODY_ROLE_TOKEN}`);
+      expect(call.headers.apikey).toBe("anon");
+    }
+    expect(seen[1].url).toContain("budget_watch_passes?network=eq.solana-mainnet-beta");
+  });
+
+  it("never reads mainnet records from the devnet public tables with the service role key", async () => {
+    const seen = recordCalls();
+    const documentedBefore = freshContext({ ...BASE, SUPABASE_SERVICE_ROLE_KEY: "service-role-key" });
+    expect(documentedBefore.store).toBeUndefined();
+    expect(watcherProblem(documentedBefore)).toMatch(/BUDGET_CUSTODY_SCHEMA|SUPABASE_SERVICE_ROLE_KEY/);
+    // Even next to the right mainnet settings, the service role key is refused outright.
+    const both = freshContext({ ...MAINNET, SUPABASE_SERVICE_ROLE_KEY: "service-role-key" });
+    expect(both.store).toBeUndefined();
+    expect(watcherProblem(both)).toMatch(/SUPABASE_SERVICE_ROLE_KEY must not be set/);
+    expect(watcherProblem(both)).not.toContain("service-role-key");
+    const health = await handleWatchHealth(both);
+    expect(health.status).toBe(503);
+    const pass = await handleWatchCron(new Request("https://watch.example.com/api/cron/watch", { headers: { authorization: `Bearer ${SECRET}` } }), both);
+    expect(pass.status).toBe(503);
+    expect(await pass.json()).toMatchObject({ ok: false, code: "not_configured" });
+    expect(seen).toEqual([]);
+  });
+
+  it("refuses another project's role token, and a devnet watcher refuses the mainnet settings", () => {
+    for (const role of ["budget_mainnet_app", "budget_mainnet_signer", "budget_mainnet_judge", "service_role"]) {
+      const read = watcherStoreConfig({ ...MAINNET, BUDGET_CUSTODY_ROLE_TOKEN: roleToken(role) }, "solana-mainnet-beta");
+      expect(read).toEqual({ ok: false, problem: "BUDGET_CUSTODY_ROLE_TOKEN must be a token for budget_mainnet_watch" });
+    }
+    expect(freshContext({ ...MAINNET, BUDGET_CUSTODY_ROLE_TOKEN: roleToken("budget_mainnet_app") }).store).toBeUndefined();
+    expect(watcherStoreConfig({ ...MAINNET, BUDGET_CUSTODY_SCHEMA: "public" }, "solana-mainnet-beta").ok).toBe(false);
+    expect(watcherStoreConfig(MAINNET, "solana-devnet").ok).toBe(false);
+    // Devnet is as before: the public tables with the service role key.
+    const devnet = watcherStoreConfig({ NEXT_PUBLIC_SUPABASE_URL: BASE.NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: "k" }, "solana-devnet");
+    expect(devnet).toEqual({ ok: true, config: { url: "https://project.supabase.co", serviceKey: "k" } });
+  });
+
+  it("as the watcher's role, a record update sends only the columns that role may change", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fetchImpl = async (_url: string, init: { method: string; body?: string }) => {
+      if (init.body) bodies.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => [{}] } as never;
+    };
+    const record = { id: "a".repeat(32), spender: "S", spenderKey: "02" + "0".repeat(64), payer: "P", budget: "B", network: "solana-mainnet-beta", status: "open", version: 2 } as unknown as SpenderRecord;
+    const watcher = new SupabaseBudgetCustodyStore({ url: "https://x.supabase.co", schema: "budget_mainnet", apiKey: "anon", roleToken: roleToken("budget_mainnet_watch"), fetchImpl: fetchImpl as never });
+    expect((await watcher.update(record)).ok).toBe(true);
+    expect(Object.keys(bodies[0]).sort()).toEqual(["record", "status", "updated_at", "version"]);
+    const app = new SupabaseBudgetCustodyStore({ url: "https://x.supabase.co", schema: "budget_mainnet", apiKey: "anon", roleToken: roleToken("budget_mainnet_app"), fetchImpl: fetchImpl as never });
+    expect((await app.update(record)).ok).toBe(true);
+    expect(Object.keys(bodies[1])).toEqual(expect.arrayContaining(["id", "spender", "spender_key", "payer", "budget", "network", "status", "record", "version"]));
   });
 });
 

@@ -398,6 +398,11 @@ function toRow(record: SpenderRecord) {
   };
 }
 
+/** The columns the mainnet watcher's role may update (`supabase/migrations/20261130090000_budget_mainnet_watch.sql`). */
+function watcherColumns(row: ReturnType<typeof toRow>) {
+  return { status: row.status, record: row.record, version: row.version, updated_at: row.updated_at };
+}
+
 /**
  * How the store reaches its tables. Devnet: the `public` schema with the
  * service role key. Mainnet (#1205): a schema of its own, as a database role
@@ -410,7 +415,11 @@ export type CustodyStoreConfig =
 
 /** The custody tables through Supabase's REST API. */
 export class SupabaseBudgetCustodyStore implements BudgetCustodyStore {
-  constructor(private readonly config: CustodyStoreConfig) {}
+  /** The mainnet watcher's role may change only a record's status, body, version and time, so only those are sent. */
+  private readonly watcherOnly: boolean;
+  constructor(private readonly config: CustodyStoreConfig) {
+    this.watcherOnly = "roleToken" in config && tokenRole(config.roleToken) === MAINNET_WATCH_ROLE;
+  }
 
   private headers(extra: Record<string, string> = {}): Record<string, string> {
     if ("serviceKey" in this.config) return { apikey: this.config.serviceKey, authorization: `Bearer ${this.config.serviceKey}`, "content-type": "application/json", ...extra };
@@ -464,7 +473,7 @@ export class SupabaseBudgetCustodyStore implements BudgetCustodyStore {
       const response = await this.fetch(`budget_spenders?id=eq.${next.id}&version=eq.${next.version - 1}`, {
         method: "PATCH",
         headers: this.headers({ prefer: "return=representation" }),
-        body: JSON.stringify(toRow(next)),
+        body: JSON.stringify(this.watcherOnly ? watcherColumns(toRow(next)) : toRow(next)),
       });
       if (!response.ok) return { ok: false, code: "store_unavailable" };
       const rows = (await response.json()) as Row[];
@@ -598,6 +607,8 @@ export class SupabaseBudgetCustodyStore implements BudgetCustodyStore {
 export const MAINNET_CUSTODY_SCHEMA = "budget_mainnet";
 /** The database roles that may reach it: the mainnet signer's and the mainnet app's. */
 export const MAINNET_CUSTODY_ROLES = ["budget_mainnet_signer", "budget_mainnet_app"] as const;
+/** The mainnet watcher project's own role (`apps/budget-watch`): only `watcherStoreConfig` in `watch-service.ts` asks for it. */
+export const MAINNET_WATCH_ROLE = "budget_mainnet_watch";
 
 /** The `role` a token names, read without checking its signature (the database checks that). */
 export function tokenRole(token: string): string | undefined {
@@ -618,12 +629,17 @@ export function tokenRole(token: string): string | undefined {
  *
  * - Devnet: `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
  * - Mainnet: `BUDGET_CUSTODY_SCHEMA=budget_mainnet`, `BUDGET_CUSTODY_ROLE_TOKEN`
- *   (a token for `budget_mainnet_signer` or `budget_mainnet_app`) and the
+ *   (a token for one of `roles`: `budget_mainnet_signer` or
+ *   `budget_mainnet_app` unless the caller names others) and the
  *   public `NEXT_PUBLIC_SUPABASE_ANON_KEY`. The service role key is never
  *   used for mainnet, even when it is set: a deployment holding only devnet
  *   credentials gets no mainnet store.
  */
-export function custodyStoreConfig(env: Record<string, string | undefined>, network: BudgetNetwork): { ok: true; config: CustodyStoreConfig } | { ok: false; problem: string } {
+export function custodyStoreConfig(
+  env: Record<string, string | undefined>,
+  network: BudgetNetwork,
+  roles: readonly string[] = MAINNET_CUSTODY_ROLES,
+): { ok: true; config: CustodyStoreConfig } | { ok: false; problem: string } {
   const url = supabaseOrigin(env.NEXT_PUBLIC_SUPABASE_URL);
   if (!url) return { ok: false, problem: "NEXT_PUBLIC_SUPABASE_URL is not set" };
   const schema = env.BUDGET_CUSTODY_SCHEMA?.trim();
@@ -638,8 +654,8 @@ export function custodyStoreConfig(env: Record<string, string | undefined>, netw
   if (!roleToken) return { ok: false, problem: "BUDGET_CUSTODY_ROLE_TOKEN is not set" };
   if (!apiKey) return { ok: false, problem: "NEXT_PUBLIC_SUPABASE_ANON_KEY is not set" };
   const role = tokenRole(roleToken);
-  if (!role || !(MAINNET_CUSTODY_ROLES as readonly string[]).includes(role)) {
-    return { ok: false, problem: `BUDGET_CUSTODY_ROLE_TOKEN must be a token for ${MAINNET_CUSTODY_ROLES.join(" or ")}` };
+  if (!role || !roles.includes(role)) {
+    return { ok: false, problem: `BUDGET_CUSTODY_ROLE_TOKEN must be a token for ${roles.join(" or ")}` };
   }
   return { ok: true, config: { url, schema, apiKey, roleToken } };
 }

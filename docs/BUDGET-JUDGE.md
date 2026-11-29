@@ -89,12 +89,20 @@ release a dispute.
 | `BUDGET_JUDGE_NETWORK` | `solana-devnet` (default) or `solana-mainnet-beta`, one project and one key per network |
 | `BUDGET_JUDGE_SECRET_KEY` | The judge's keypair as `solana-keygen` writes it (a JSON array of 64 bytes). Sensitive, Production only, set by Nissan; never stored anywhere else but 1Password |
 | `BUDGET_JUDGE_ADDRESS` | The key's public address; the key must derive it, and every signature is checked against it |
-| `BUDGET_JUDGE_PROGRAM_ID`, `BUDGET_JUDGE_RPC_URL` | Required on mainnet; devnet defaults to `config/networks/devnet.json` and the public RPC |
+| `BUDGET_JUDGE_RPC_URL` | Required on mainnet, https only; devnet defaults to the public RPC. Every pass first checks that the RPC serves the judge's own network (503 `wrong_cluster` otherwise) |
+| `BUDGET_JUDGE_PROGRAM_ID` | Devnet only (default: `config/networks/devnet.json`). A mainnet judge always rules for the program of the release record (`config/releases/v1-mainnet-83045ee.json`) and refuses to run when this names another |
 | `BUDGET_JUDGE_CRON_SECRET` | The pass; also the repository secret of the same name, with variable `BUDGET_JUDGE_ORIGIN` (`.github/workflows/budget-judge-pass.yml`) |
 | `BUDGET_JUDGE_OPS_SECRET` | The override, at least 32 characters; saved in 1Password |
 | `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Devnet: the call log, receipts and the judge's log (tables in `public`) |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `BUDGET_JUDGE_ROLE_TOKEN` | Mainnet: the same, in schema `budget_mainnet`, as role `budget_mainnet_judge`. Sensitive token; no service role key on the mainnet judge |
 | `RESEND_API_KEY`, `BUDGET_ALERT_FROM`, `BUDGET_OPS_EMAIL` | Operator email |
+
+A mainnet judge refuses to run (`judgeProblems` in `lib/budget/judge/runtime.ts`; health and
+every route answer `settings_refused`, and health lists the reasons by setting name) unless
+`BUDGET_JUDGE_ROLE_TOKEN` is the `budget_mainnet_judge` token, neither
+`BUDGET_CUSTODY_ROLE_TOKEN` (the app's or the signer's role) nor `SUPABASE_SERVICE_ROLE_KEY`
+is set, its RPC is https, `BUDGET_JUDGE_PROGRAM_ID` is unset or the release record's program,
+and `BUDGET_JUDGE_ADDRESS` is not the devnet judge's.
 
 - Mainnet evidence lives with the mainnet records (`supabase/migrations/20261127100000_budget_mainnet_judge.sql`,
   #1210). The mainnet app holds no service role key, so its relay saves each call's receipt

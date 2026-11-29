@@ -148,6 +148,12 @@ export type WatchDeps = {
    * before, and the operator is told once per post.
    */
   release?: (input: { id: string; payee: string }) => Promise<ReleaseAnswer>;
+  /**
+   * `false` when this caller's database role may not take the queue of
+   * undelivered operator alerts (the mainnet app, which could otherwise drop
+   * the signer's alerts): the pass leaves the queue to the watcher project.
+   */
+  operatorQueue?: boolean;
 };
 
 export type WatchReport = { budget: string; alerts: string[]; status: string; error?: string; warning?: string; closedAsGone?: boolean };
@@ -570,7 +576,7 @@ export async function watchBudgets(deps: WatchDeps): Promise<WatchReport[] & { c
   const expiredPending = await purgeExpiredPending(deps, nowMs).catch(() => 0);
   // Operator alerts no channel took, from anywhere in the relay (freeze, ceiling, refused signs, this pass's own...),
   // go again last. A pass is good only when they all got through.
-  const operatorLeft = await resendOperatorAlerts(deps).catch(() => -1);
+  const operatorLeft = deps.operatorQueue === false ? 0 : await resendOperatorAlerts(deps).catch(() => -1);
   const operatorAlertsUndelivered = operatorLeft !== 0;
   if (complete && !operatorAlertsUndelivered && reports.every((r) => !r.error)) await deps.store.markWatched(new Date(nowMs).toISOString(), deps.network);
   return Object.assign(reports, { complete, operatorAlertsUndelivered, expiredPending });

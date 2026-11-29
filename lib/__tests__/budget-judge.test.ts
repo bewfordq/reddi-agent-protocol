@@ -11,6 +11,8 @@ import { judgeWindows, MEMO_PROGRAM_ID, ruleByHand, runJudgePass, type JudgeDeps
 import { readSliceReceipt, type SliceExpectation } from "@/lib/budget/judge/receipts";
 import { decideRuling, JUDGE_RULE_VERSION } from "@/lib/budget/judge/rule";
 import { handleCron, handleEvidence, handleHealth, handleOps, type JudgeContext } from "@/lib/budget/judge/service";
+import { DEVNET_JUDGE_ADDRESS, judgeProblems } from "@/lib/budget/judge/runtime";
+import mainnetRelease from "@/config/releases/v1-mainnet-83045ee.json";
 import { appendOverride, heldBy, MemoryJudgeStore, type SliceKey } from "@/lib/budget/judge/store";
 
 const PROGRAM = Keypair.generate().publicKey;
@@ -397,6 +399,82 @@ describe("RAP judge: routes", () => {
     expect(body).toMatchObject({ ok: true, judge: w.judge.address.toBase58(), network: "solana-devnet", rule: JUDGE_RULE_VERSION, opsOverride: true });
     const without = await (await handleHealth({ ...context(w), signer: undefined })).json();
     expect(without).toMatchObject({ ok: false, problem: "key_not_configured", judge: w.judge.address.toBase58() });
+  });
+
+  // Security round at 934d6d0, S7-A-08: on another cluster the judge would see no disputes and every slice would refund.
+  it("a pass refuses to run when its RPC serves another cluster or cannot say", async () => {
+    const w = await world();
+    const call = (ctx: JudgeContext) => handleCron(new Request("https://judge.example/api/cron/judge", { headers: { authorization: "Bearer cron-secret" } }), ctx);
+    const mainnetRpc = await call({ ...context(w), chain: { ...w.chain, genesisHash: async () => "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d" } });
+    expect(mainnetRpc.status).toBe(503);
+    expect(await mainnetRpc.json()).toEqual({ ok: false, code: "wrong_cluster", network: "solana-devnet" });
+    const down = await call({ ...context(w), chain: { ...w.chain, genesisHash: async () => Promise.reject(new Error("down")) } });
+    expect(await down.json()).toEqual({ ok: false, code: "rpc_unavailable", network: "solana-devnet" });
+    expect(await w.store.log(w.slice)).toEqual([]);
+  });
+
+  // Security round at 934d6d0, S6-03: the mainnet judge runs only on its own settings.
+  describe("mainnet judge settings fail closed", () => {
+    const token = (role: string) => `h.${Buffer.from(JSON.stringify({ role })).toString("base64url")}.s`;
+    const judgeKey = Keypair.generate();
+    const MAINNET = {
+      BUDGET_JUDGE_NETWORK: "solana-mainnet-beta",
+      BUDGET_JUDGE_RPC_URL: "https://rpc.example.com",
+      BUDGET_JUDGE_ROLE_TOKEN: token("budget_mainnet_judge"),
+      BUDGET_JUDGE_ADDRESS: judgeKey.publicKey.toBase58(),
+      BUDGET_JUDGE_SECRET_KEY: JSON.stringify(Array.from(judgeKey.secretKey)),
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co",
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon",
+    };
+    function fresh(env: Record<string, string | undefined>): JudgeContext {
+      let made: JudgeContext | undefined;
+      jest.isolateModules(() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        made = require("@/lib/budget/judge/runtime").judgeContext(env);
+      });
+      return made!;
+    }
+
+    it("a correctly set mainnet judge may run, for the program of the release record", () => {
+      expect(judgeProblems(MAINNET)).toEqual([]);
+      expect(judgeProblems({ ...MAINNET, BUDGET_JUDGE_PROGRAM_ID: mainnetRelease.programId })).toEqual([]);
+      const ctx = fresh(MAINNET);
+      expect(ctx.programId?.toBase58()).toBe(mainnetRelease.programId);
+      expect(ctx.store && ctx.signer && ctx.chain).toBeTruthy();
+      expect(judgeProblems({})).toEqual([]);
+    });
+
+    it.each([
+      ["no judge token", { BUDGET_JUDGE_ROLE_TOKEN: undefined }, /BUDGET_JUDGE_ROLE_TOKEN/],
+      ["the app's role in the judge token", { BUDGET_JUDGE_ROLE_TOKEN: token("budget_mainnet_app") }, /BUDGET_JUDGE_ROLE_TOKEN/],
+      ["the app's token as a fallback", { BUDGET_JUDGE_ROLE_TOKEN: undefined, BUDGET_CUSTODY_ROLE_TOKEN: token("budget_mainnet_app") }, /BUDGET_CUSTODY_ROLE_TOKEN must not be set/],
+      ["the app's token next to its own", { BUDGET_CUSTODY_ROLE_TOKEN: token("budget_mainnet_app") }, /BUDGET_CUSTODY_ROLE_TOKEN must not be set/],
+      ["the service role key", { SUPABASE_SERVICE_ROLE_KEY: "service-role-key" }, /SUPABASE_SERVICE_ROLE_KEY must not be set/],
+      ["an http RPC", { BUDGET_JUDGE_RPC_URL: "http://rpc.example.com" }, /BUDGET_JUDGE_RPC_URL/],
+      ["no RPC", { BUDGET_JUDGE_RPC_URL: undefined }, /BUDGET_JUDGE_RPC_URL/],
+      ["another program id", { BUDGET_JUDGE_PROGRAM_ID: Keypair.generate().publicKey.toBase58() }, /BUDGET_JUDGE_PROGRAM_ID/],
+      ["the devnet judge's address", { BUDGET_JUDGE_ADDRESS: DEVNET_JUDGE_ADDRESS }, /devnet judge/],
+    ])("refuses %s, and then nothing can rule or keep evidence", async (_name, change, problem) => {
+      const env = { ...MAINNET, ...change };
+      const problems = judgeProblems(env);
+      expect(problems.some((p) => problem.test(p))).toBe(true);
+      for (const p of problems) for (const value of Object.values(env)) if (value && value.length > 12) expect(p).not.toContain(value);
+      const ctx = fresh({ ...env, BUDGET_JUDGE_CRON_SECRET: "cron-secret", BUDGET_JUDGE_OPS_SECRET: OPS });
+      expect(ctx.store).toBeUndefined();
+      expect(ctx.signer).toBeUndefined();
+      expect(ctx.chain).toBeUndefined();
+      const health = await (await handleHealth(ctx)).json();
+      expect(health).toMatchObject({ ok: false, problem: "settings_refused", problems });
+      const pass = await handleCron(new Request("https://judge.example/api/cron/judge", { headers: { authorization: "Bearer cron-secret" } }), ctx);
+      expect(pass.status).toBe(503);
+      expect(await pass.json()).toEqual({ ok: false, code: "settings_refused" });
+      expect((await handleOps(post({ action: "hold", budget: MAINNET.BUDGET_JUDGE_ADDRESS, payee: MAINNET.BUDGET_JUDGE_ADDRESS, reason: "x" }, OPS), ctx)).status).toBe(503);
+    });
+
+    it("a mainnet judge never takes its program from a setting", () => {
+      const other = Keypair.generate().publicKey.toBase58();
+      expect(fresh({ ...MAINNET, BUDGET_JUDGE_PROGRAM_ID: other }).programId?.toBase58()).toBe(mainnetRelease.programId);
+    });
   });
 
   it("the pass and the override answer only their own secrets", async () => {

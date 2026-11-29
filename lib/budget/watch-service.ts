@@ -22,7 +22,7 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import devnetProfile from "@/config/networks/devnet.json";
 import { bearerMatchesSecret } from "@/lib/http/cron-auth";
 import { defaultAlertSender, type AlertSender } from "./alerts";
-import { GENESIS_HASH, budgetCustodyStore, type BudgetCustodyStore, type BudgetNetwork } from "./store";
+import { GENESIS_HASH, MAINNET_WATCH_ROLE, SupabaseBudgetCustodyStore, custodyStoreConfig, type BudgetCustodyStore, type BudgetNetwork, type CustodyStoreConfig } from "./store";
 import { budgetChainReader, budgetLinkOrigin, watchBudgets, type BudgetChainReader } from "./watch";
 import { releaseViaSigner } from "./signer-client";
 
@@ -41,6 +41,8 @@ export type WatcherContext = {
   programId: PublicKey | undefined;
   chain: BudgetChainReader | undefined;
   store: BudgetCustodyStore | undefined;
+  /** Why there is no store, by setting name. */
+  storeProblem?: string;
   sender: AlertSender;
   origin: string;
   env: Record<string, string | undefined>;
@@ -74,6 +76,25 @@ function rpcFor(network: BudgetNetwork | undefined, env: Record<string, string |
   }
 }
 
+/**
+ * How this watcher reaches the custody records of its own network, or why it
+ * cannot (by setting name, never a value).
+ *
+ * - Devnet: the `public` tables with `SUPABASE_SERVICE_ROLE_KEY`.
+ * - Mainnet: schema `budget_mainnet` as the watcher's own database role
+ *   (`BUDGET_CUSTODY_SCHEMA=budget_mainnet`, a `budget_mainnet_watch` token in
+ *   `BUDGET_CUSTODY_ROLE_TOKEN`, and the public anon key). A mainnet watcher
+ *   that holds the service role key, or the app's or the signer's token,
+ *   refuses to watch: the first would be read as devnet's records, the others
+ *   are another project's rights (security round at 934d6d0, S5-934-01).
+ */
+export function watcherStoreConfig(env: Record<string, string | undefined>, network: BudgetNetwork): { ok: true; config: CustodyStoreConfig } | { ok: false; problem: string } {
+  if (network === "solana-mainnet-beta" && env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
+    return { ok: false, problem: "SUPABASE_SERVICE_ROLE_KEY must not be set on a mainnet watcher: it reads mainnet records as budget_mainnet_watch only" };
+  }
+  return custodyStoreConfig(env, network, [MAINNET_WATCH_ROLE]);
+}
+
 let context: WatcherContext | undefined;
 
 export function watcherContext(env: Record<string, string | undefined> = process.env): WatcherContext {
@@ -81,11 +102,14 @@ export function watcherContext(env: Record<string, string | undefined> = process
   const network = watcherNetwork(env);
   const programId = programFor(network, env);
   const rpc = rpcFor(network, env);
+  // The store of this watcher's own network, never devnet's by default.
+  const store = network ? watcherStoreConfig(env, network) : undefined;
   context = {
     network,
     programId,
     chain: programId && rpc ? budgetChainReader(new Connection(rpc, "confirmed") as never, programId) : undefined,
-    store: budgetCustodyStore(env),
+    store: store?.ok ? new SupabaseBudgetCustodyStore(store.config) : undefined,
+    ...(store && !store.ok ? { storeProblem: store.problem } : {}),
     sender: defaultAlertSender(env),
     origin: budgetLinkOrigin(env),
     env,
@@ -98,7 +122,7 @@ export function watcherProblem(ctx: WatcherContext): string | undefined {
   if (!ctx.network) return "BUDGET_WATCH_NETWORK is not solana-devnet or solana-mainnet-beta";
   if (!ctx.programId) return "BUDGET_WATCH_PROGRAM_ID is not set or not an address";
   if (!ctx.chain) return "BUDGET_WATCH_RPC_URL is not set or not an https URL";
-  if (!ctx.store) return "NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not set";
+  if (!ctx.store) return ctx.storeProblem ?? "NEXT_PUBLIC_SUPABASE_URL or the custody store's settings are not set";
   if (!ctx.env.RESEND_API_KEY?.trim() || !ctx.env.BUDGET_ALERT_FROM?.trim()) return "RESEND_API_KEY or BUDGET_ALERT_FROM is not set: no payer could be told anything";
   if (!ctx.env.BUDGET_OPS_EMAIL?.trim()) return "BUDGET_OPS_EMAIL is not set: the operator could not be told anything";
   return undefined;

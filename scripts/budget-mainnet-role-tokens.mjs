@@ -26,7 +26,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const SCHEMA = "budget_mainnet";
-export const DEFAULT_ROLES = ["budget_mainnet_signer", "budget_mainnet_app", "budget_mainnet_judge"];
+export const DEFAULT_ROLES = ["budget_mainnet_signer", "budget_mainnet_app", "budget_mainnet_judge", "budget_mainnet_watch"];
 const ROLE = /^budget_mainnet_[a-z_]{1,40}$/;
 
 const b64url = (value) => Buffer.from(value).toString("base64url");

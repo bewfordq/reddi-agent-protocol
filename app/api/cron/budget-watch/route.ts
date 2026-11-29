@@ -34,11 +34,14 @@ export async function GET(req: Request) {
   if (!cluster.ok) return NextResponse.json({ ok: false, error: cluster.code }, { status: 503 });
   // Release on completion for no-judge Budgets, when this app may ask the signer for it.
   const release = releaseConfigured(process.env) ? (input: { id: string; payee: string }) => releaseViaSigner(input) : undefined;
-  const reports = await watchBudgets({ ...deps, chain, programId: BUDGET_PROGRAM_ID, origin: budgetLinkOrigin(), ...(release ? { release } : {}) });
+  // On mainnet the queue of undelivered operator alerts is the watcher project's to take and send again
+  // (docs/BUDGET-WATCHER.md): the app's database role cannot take it, so it could not drop the signer's alerts.
+  const operatorQueue = BUDGET_NETWORK !== "solana-mainnet-beta";
+  const reports = await watchBudgets({ ...deps, chain, programId: BUDGET_PROGRAM_ID, origin: budgetLinkOrigin(), operatorQueue, ...(release ? { release } : {}) });
   const errors = reports.filter((r) => r.error);
   const ok = reports.complete !== false && errors.length === 0 && !reports.operatorAlertsUndelivered;
   return NextResponse.json(
-    { ok, complete: reports.complete !== false, operatorAlertsUndelivered: reports.operatorAlertsUndelivered === true, budgets: reports.length, errors: errors.length, alerts: reports.reduce((n, r) => n + r.alerts.length, 0), reports },
+    { ok, complete: reports.complete !== false, operatorQueue: operatorQueue ? "this_pass" : "watcher_project", operatorAlertsUndelivered: reports.operatorAlertsUndelivered === true, budgets: reports.length, errors: errors.length, alerts: reports.reduce((n, r) => n + r.alerts.length, 0), reports },
     { status: ok ? 200 : 503 },
   );
 }
