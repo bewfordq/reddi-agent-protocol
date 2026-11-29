@@ -19,7 +19,7 @@ export function ed25519Signer(keypair) {
 /**
  * @param {object} o
  * @param {string} o.role
- * @param {{ endpointUrl: string, wallet: string, displayName: string }} o.listing
+ * @param {{ endpointUrl: string, wallet: string, displayName: string, declaredModel?: string }} o.listing the listing, with the model its ADL declares
  * @param {import("@solana/web3.js").PublicKey} o.budget
  * @param {bigint} o.createdSlot
  * @param {import("@solana/web3.js").Keypair} o.spender
@@ -65,7 +65,8 @@ export function createDesk({ role, listing, budget, createdSlot, spender, slice,
       if (response.status === 200 && extra["x402-budget-reserve"]) reserved = true;
       if (response.status !== 200) throw new Error(`${listing.displayName} call ${sequence} failed (${response.status}): ${text.slice(0, 300)}`);
       const signed = JSON.parse(Buffer.from(response.headers.get("x-reddi-provider-receipt") ?? "", "base64url").toString("utf8") || "null");
-      const check = verifyReceipt(signed, { providerId: listing.wallet, requestHash: sha(body), responseHash: sha(text) });
+      // The model on the receipt must be the one the provider's ADL declares.
+      const check = verifyReceipt(signed, { providerId: listing.wallet, requestHash: sha(body), responseHash: sha(text), ...(listing.declaredModel ? { declaredModel: listing.declaredModel } : {}) });
       if (!check.ok) throw new Error(`the receipt of ${listing.displayName} call ${sequence} did not verify: ${JSON.stringify(check.errors)}`);
       if (signed.receipt.budget?.address !== budget.toBase58()) throw new Error(`the receipt of ${listing.displayName} call ${sequence} names another Budget`);
       const parsed = JSON.parse(text);

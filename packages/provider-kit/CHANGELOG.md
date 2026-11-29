@@ -2,7 +2,11 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
-## Unreleased
+## 0.5.0 — 2026-11-29
+
+### Added
+
+- The provider's ADL now states what it could not before (ADL v0.3 media units and Budget terms, `@redditech/agent-protocol` 0.4.0). With `budgets.enabled`, the ADL's charge intent carries `budget: { acceptedJudges, minReservation }`, so a buyer's agent can tell from the document alone that the provider takes pooled Budgets and which judges it accepts. New optional `price.outputUnit: { unit, tokensPerUnit }` for a provider that sells seconds, images, characters or pages and counts them as output tokens: it goes into the ADL's price, so a buyer reads a price per unit. `/.well-known/reddi-agent.json` carries the same (`pricing.outputUnit`, `budgets`). Neither changes how a call is metered, settled or receipted. Run `rap-provider register` again after upgrading so the listing holds the new document.
 
 ### Fixed
 

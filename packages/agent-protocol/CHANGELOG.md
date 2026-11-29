@@ -2,6 +2,16 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
+## 0.4.0 — 2026-11-29
+
+### Added
+
+- ADL v0.3 media units and pooled Budget terms (nissan/reddiagent-lab#457; owner approval to extend the spec, 29 November 2026). A per-token price may state `outputUnit: { unit, tokensPerUnit }`, so a provider that sells seconds, images, characters or pages says what one unit costs; `adlPricePerUnit` works that price out exactly. A charge intent may state `budget: { acceptedJudges, minReservation? }`, so a provider that takes pooled Budgets names the judges it accepts. `buildProviderAdl` takes both (`price.outputUnit`, `budget`) and `providerTermsFromAdl` returns them. Level 3 refuses `budget` without a per-token price settled by `metered-escrow`, or on a spend or refund intent. Documents without these fields check exactly as before.
+
+### Changed
+
+- The schema copy's `$id` says v0.3 (it said v0.2; nissan/reddiagent-lab#456).
+
 ## 0.3.0 — 2026-11-26
 
 ### Added

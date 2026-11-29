@@ -326,6 +326,55 @@ side. It must declare:
 An `authority` block is optional on a charge; one that is declared must agree
 with the intent.
 
+#### Priced by what is made: `outputUnit`
+
+A provider that sells seconds of video or audio, images, characters or pages
+still settles through metered escrow, so it counts what it delivered in output
+tokens at a fixed rate. A per-token price may say so:
+
+```yaml
+price:
+  per: token
+  inputPerMillion: '0'
+  outputPerMillion: '100'
+  maxPerCall: '0.6'
+  outputUnit:
+    unit: second          # second, image, character, or page
+    tokensPerUnit: '1000' # output tokens the provider counts for one unit
+```
+
+The price of one unit is `outputPerMillion * tokensPerUnit / 1000000`: here
+0.10 of the asset a second. `unit` is one of the units a `reddi.receipt.v2`
+receipt can state (`payment.metered.unit`), so a buyer can check the units on
+a receipt against the tokens it was charged for. `inputPerMillion` may be `'0'`.
+Without `outputUnit`, output tokens are model tokens.
+
+#### Pooled Budgets: `budget`
+
+A charge intent may declare that the provider can be paid from a pooled
+Budget, an escrow one payer opens for several providers and an agent spends
+with a Budget key:
+
+```yaml
+budget:
+  acceptedJudges:
+  - 9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576
+  minReservation: '0.10'
+```
+
+- `acceptedJudges` (required): the judges, by address, the provider accepts
+  on a Budget. A Budget that names a judge outside the list is refused. A
+  Budget with no judge is always accepted, so an empty list means "Budgets
+  with no judge only".
+- `minReservation` (optional): the smallest slice of a Budget the provider
+  reserves, as a decimal in the intent's asset.
+
+Budget calls are priced per token like any other call, so `budget` needs a
+per-token price settled by `metered-escrow` and is only for a charge intent;
+anything else fails Level 3. A charge intent without `budget` takes no
+Budgets. The provider's signed receipts name the Budget and the slice
+(`receipt.budget`), and a judge rules on a disputed slice from those receipts.
+
 ### Protocol fee
 
 `extensions.x402.protocolFee` declares the fee the protocol takes:

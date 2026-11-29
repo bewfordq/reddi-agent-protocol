@@ -6,6 +6,7 @@
  * Parsing fails closed: anything missing or malformed is an error that names
  * the field, and the provider does not start.
  */
+import { ADL_V03_OUTPUT_UNITS, type AdlOutputUnit } from "@redditech/agent-protocol/adl";
 import { PublicKey } from "@solana/web3.js";
 import { directPaymentCurrency, ESCROW_DEVNET_MINTS, ESCROW_MAINNET_MINTS, providerMeteredTerms, type MeteredTerms } from "@redditech/x402-solana";
 import type { ClaudeEffort, ClaudeThinking } from "./upstream.js";
@@ -62,6 +63,15 @@ export interface ProviderConfigFile {
     inputPerMillion: string;
     outputPerMillion: string;
     maxOutputTokens?: number;
+    /**
+     * For a provider that sells what it makes rather than model tokens: the
+     * unit (`second`, `image`, `character` or `page`) and how many output
+     * tokens it counts for one, for example `{ "unit": "second",
+     * "tokensPerUnit": 1000 }` for a millisecond a token. It goes into the
+     * provider's ADL and its public metadata, so buyers can read a price per
+     * unit; it does not change how calls are metered or settled.
+     */
+    outputUnit?: { unit: string; tokensPerUnit: number };
   };
   /** A system prompt placed before every request. Optional. */
   systemPrompt?: string;
@@ -154,6 +164,8 @@ export interface ProviderConfig {
   model: string;
   upstream: { provider: "openai-compatible" | "anthropic"; baseUrl?: string; model: string; apiKey?: string; apiKeyEnv: string; mock: boolean; timeoutMs: number; effort?: ClaudeEffort; thinking?: ClaudeThinking };
   terms: MeteredTerms;
+  /** What one output unit is, when the provider counts output in units of what it makes. */
+  outputUnit?: AdlOutputUnit;
   /** True while the price currency is in the paused list: no new locks are taken. */
   paused: boolean;
   pausedCurrencies: string[];
@@ -347,6 +359,15 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
   const port = portRaw ? Number(portRaw) : DEFAULT_PORT;
   if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) errors.push("port: must be between 1 and 65535");
 
+  let outputUnit: AdlOutputUnit | undefined;
+  if (priceRaw.outputUnit !== undefined) {
+    const unitRaw = isRecord(priceRaw.outputUnit) ? priceRaw.outputUnit : {};
+    const tokensPerUnit = Number(unitRaw.tokensPerUnit);
+    if (!(ADL_V03_OUTPUT_UNITS as readonly unknown[]).includes(unitRaw.unit)) errors.push(`price.outputUnit.unit: must be one of ${ADL_V03_OUTPUT_UNITS.join(", ")}`);
+    else if (!Number.isSafeInteger(tokensPerUnit) || tokensPerUnit < 1 || tokensPerUnit > 999_999_999) errors.push("price.outputUnit.tokensPerUnit: must be a whole number from 1 to 999999999");
+    else outputUnit = { unit: unitRaw.unit as AdlOutputUnit["unit"], tokensPerUnit: String(tokensPerUnit) };
+  }
+
   let terms: MeteredTerms | undefined;
   if (errors.length === 0) {
     try {
@@ -420,6 +441,7 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
         ...(thinking ? { thinking: thinking as ClaudeThinking } : {}),
       },
       terms,
+      ...(outputUnit ? { outputUnit } : {}),
       paused: pausedCurrencies.includes(currency),
       pausedCurrencies,
       refundAccountsPerDay,

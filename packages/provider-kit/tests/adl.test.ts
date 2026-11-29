@@ -68,3 +68,37 @@ test("rap-provider adl prints the document, or the report with --json", async ()
   assert.equal(await runCli(["adl", "--config", path, "--json"], io), 0);
   assert.equal(JSON.parse(out[1]).achievedLevel, 3);
 });
+
+test("a media provider that takes Budgets says its unit, its judges and its least slice in its ADL and metadata", () => {
+  const judge = "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576";
+  const c = config({
+    price: { currency: "USDC", inputPerMillion: "0", outputPerMillion: "100", maxOutputTokens: 6000, outputUnit: { unit: "second", tokensPerUnit: 1000 } },
+    budgets: { enabled: true, acceptedJudges: [judge], minReservation: "0.25" },
+  });
+  const { text, report } = providerAdlText(c);
+  assert.equal(report.status, "pass", JSON.stringify(report));
+  const parsed = parseAdlDocument(text);
+  assert.ok(parsed.ok);
+  const read = providerTermsFromAdl(parsed.document);
+  assert.ok(read.ok);
+  assert.deepEqual(read.terms.price, { per: "token", inputPerMillion: "0", outputPerMillion: "100", maxPerCall: maxPerCall(c), outputUnit: { unit: "second", tokensPerUnit: "1000" } });
+  assert.deepEqual(read.terms.budget, { acceptedJudges: [judge], minReservation: "0.25" });
+  const metadata = providerMetadata(c) as { pricing: { outputUnit?: unknown }; budgets?: unknown };
+  assert.deepEqual(metadata.pricing.outputUnit, { unit: "second", tokensPerUnit: "1000" });
+  assert.deepEqual(metadata.budgets, { acceptedJudges: [judge], minReservation: "0.25" });
+});
+
+test("a provider with Budgets off, or no unit, says nothing about them", () => {
+  const c = config();
+  const read = providerTermsFromAdl(providerAdl(c));
+  assert.ok(read.ok && read.terms.budget === undefined && read.terms.price.per === "token" && read.terms.price.outputUnit === undefined);
+  const metadata = providerMetadata(c) as { pricing: Record<string, unknown>; budgets?: unknown };
+  assert.equal(metadata.budgets, undefined);
+  assert.equal("outputUnit" in metadata.pricing, false);
+});
+
+test("a bad output unit is refused when the config is read", () => {
+  for (const outputUnit of [{ unit: "minute", tokensPerUnit: 1000 }, { unit: "second", tokensPerUnit: 0 }, { unit: "second", tokensPerUnit: 1.5 }, { unit: "second" }]) {
+    assert.throws(() => config({ price: { currency: "USDC", inputPerMillion: "0", outputPerMillion: "100", outputUnit: outputUnit as never } }), /price\.outputUnit/);
+  }
+});

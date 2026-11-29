@@ -17,7 +17,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { chooseTeam, createBrain, restructure, scriptPrompt } from "./src/brain.mjs";
 import { connect, createBudgetChain, explorer } from "./src/chain.mjs";
 import { createDesk } from "./src/desk.mjs";
-import { listCandidates, readOffer } from "./src/discover.mjs";
+import { listCandidates, readAdl, readOffer } from "./src/discover.mjs";
 import { renderLedger, splitPayout, totals } from "./src/ledger.mjs";
 import { JOBS, planSlices, ROLES, ROLE_NAMES, usdc } from "./src/plan.mjs";
 import { checkScript, parseScript, SCRIPT_SYSTEM } from "./src/script.mjs";
@@ -67,6 +67,11 @@ async function planTeam(mind, brief) {
   const offers = {};
   const prices = {};
   for (const role of ROLE_NAMES) {
+    // What the provider declares (its ADL), then what it offers right now: both must match the listing.
+    const adl = await readAdl(team[role], settings.appUrl, settings.judge);
+    log({ event: "adl", role, provider: team[role].displayName, declared_model: adl.declaredModel ?? null, budget_terms: adl.budget, output_unit: adl.outputUnit });
+    if (!adl.budget) say(`${team[role].displayName}'s ADL states no Budget terms yet; going by its offer.`);
+    team[role] = { ...team[role], declaredModel: adl.declaredModel };
     const { offer, outputPerMillion } = await readOffer(team[role], settings.judge);
     offers[role] = offer;
     prices[role] = outputPerMillion;

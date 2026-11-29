@@ -16,7 +16,8 @@
     "currency": "USDC",
     "inputPerMillion": "0",
     "outputPerMillion": "100",
-    "maxOutputTokens": 6000
+    "maxOutputTokens": 6000,
+    "outputUnit": { "unit": "second", "tokensPerUnit": 1000 }
   },
   "capacity": {
     "requestsPerMinute": 60,

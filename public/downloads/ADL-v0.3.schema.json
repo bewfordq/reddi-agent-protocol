@@ -2646,6 +2646,29 @@
                 "maxPerCall": {
                   "type": "string",
                   "pattern": "^[0-9]+(\\.[0-9]+)?$"
+                },
+                "outputUnit": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "unit",
+                    "tokensPerUnit"
+                  ],
+                  "properties": {
+                    "unit": {
+                      "type": "string",
+                      "enum": [
+                        "second",
+                        "image",
+                        "character",
+                        "page"
+                      ]
+                    },
+                    "tokensPerUnit": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,8}$"
+                    }
+                  }
                 }
               }
             }
@@ -2662,6 +2685,28 @@
             "escrow",
             "metered-escrow"
           ]
+        },
+        "budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "acceptedJudges"
+          ],
+          "properties": {
+            "acceptedJudges": {
+              "type": "array",
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"
+              }
+            },
+            "minReservation": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?$"
+            }
+          }
         }
       },
       "allOf": [

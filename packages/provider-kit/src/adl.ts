@@ -5,7 +5,7 @@
  * different things, and the app refuses a listing whose ADL does not pass
  * Level 3 or does not match it.
  */
-import { ADL_V03_LAUNCH_RATE, ADL_V03_PROTOCOL_FEE_BPS, buildProviderAdl, checkAdlConformance, formatAdlDocument, type AdlConformanceReport, type AdlDocument } from "@redditech/agent-protocol/adl";
+import { ADL_V03_LAUNCH_RATE, ADL_V03_PROTOCOL_FEE_BPS, buildProviderAdl, checkAdlConformance, formatAdlDocument, type AdlBudgetTerms, type AdlConformanceReport, type AdlDocument } from "@redditech/agent-protocol/adl";
 import { baseUnitsToDecimal, directPaymentCurrency, inputTokenBound, LAUNCH_PROTOCOL_FEE_BPS, LAUNCH_RATE_ENDS_AT_MS, PROTOCOL_FEE_BPS, tokenCostBaseUnits } from "@redditech/x402-solana";
 import { MAX_BODY_BYTES, type ProviderConfig } from "./config.js";
 
@@ -30,9 +30,23 @@ export function maxPerCall(config: ProviderConfig): string {
   return baseUnitsToDecimal(units, directPaymentCurrency(terms.price.currency)!.decimals);
 }
 
+/**
+ * The provider's pooled Budget terms as its ADL states them, or undefined when
+ * it takes no Budgets: the judges it accepts (none listed: Budgets with no
+ * judge only) and the least slice it reserves.
+ */
+export function budgetTerms(config: ProviderConfig): AdlBudgetTerms | undefined {
+  if (!config.budgets.enabled) return undefined;
+  return {
+    acceptedJudges: config.budgets.acceptedJudges.map((j) => j.toBase58()),
+    minReservation: baseUnitsToDecimal(config.budgets.minReservationBaseUnits, directPaymentCurrency(config.terms.price.currency)!.decimals),
+  };
+}
+
 /** The provider's ADL v0.3 document. */
 export function providerAdl(config: ProviderConfig): AdlDocument {
   const { terms } = config;
+  const budget = budgetTerms(config);
   return buildProviderAdl({
     name: config.name,
     ...(config.description ? { description: config.description } : {}),
@@ -41,8 +55,9 @@ export function providerAdl(config: ProviderConfig): AdlDocument {
     currency: terms.price.currency,
     mint: terms.mint.toBase58(),
     payTo: config.wallet,
-    price: { per: "token", inputPerMillion: terms.price.inputPerMillion, outputPerMillion: terms.price.outputPerMillion, maxPerCall: maxPerCall(config) },
+    price: { per: "token", inputPerMillion: terms.price.inputPerMillion, outputPerMillion: terms.price.outputPerMillion, maxPerCall: maxPerCall(config), ...(config.outputUnit ? { outputUnit: config.outputUnit } : {}) },
     endpointUrl: config.publicUrl,
+    ...(budget ? { budget } : {}),
   });
 }
 
