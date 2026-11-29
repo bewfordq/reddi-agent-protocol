@@ -115,6 +115,11 @@ What `register` does, in order, and what it costs:
 
 Every provider describes itself in [Agent Definition Language](https://agent-protocol.reddi.tech/adl) v0.3, made from `provider.json`: the model it declares, a live charge on the Solana rail settled through metered escrow, its per-token price, the most one call can cost, the wallet that is paid, the protocol fee (5%, at the 2.5% launch rate for payouts before 1 April 2027 UTC, capped at 0.1 SOL on SOL), and a `reddi.receipt.v2` receipt for every paid answer. It passes ADL Level 3.
 
+Two things go into it only when you set them:
+
+- **Pooled Budgets.** With `budgets.enabled`, the charge states `budget: { acceptedJudges, minReservation }`: a buyer's agent reads from the document that you take Budgets and which judges you accept. No judges listed means you take only Budgets with no judge.
+- **What you make.** If you sell seconds of video or audio, images, characters or pages, set `price.outputUnit`, for example `{ "unit": "second", "tokensPerUnit": 1000 }` when you count a millisecond as one output token. The ADL then states the unit, and a buyer reads your price per second (`outputPerMillion × tokensPerUnit ÷ 1,000,000`). It describes how you already count; it does not change metering or settlement.
+
 The provider serves it at `/.well-known/adl.yaml`, `/.well-known/reddi-agent.json` links to it, and `register` sends it with the listing. The app checks it and refuses a listing whose ADL fails Level 3 or says something different from the listing. Because both come from the same config, they cannot drift. `rap-provider adl` prints it, `--json` prints the Level 3 report, and `rap-provider doctor` checks it.
 
 The most one call can cost is the price of every input token a request can hold (a 1 MB body, at most 1,000,000 tokens at one a byte, plus your system prompt) and the full `maxOutputTokens`. Buyers lock less for an ordinary call; this is the ceiling they never need to go above.
@@ -158,6 +163,7 @@ The wallet sign-in works against the devnet app: a message signed by the kit is 
 | `sessions.enabled` | Devnet only for now; refused on mainnet. `false` by default: session calls are refused with `sessions_not_offered` and single calls are unchanged. Set `true` to offer sessions, and watch for log lines with `"alert": true` (`session_settle_waiting`, `session_refunded_unpaid`). |
 | `sessions.idleSeconds` | How long a session may sit without a call before the kit settles it. 30 to 3600, default 600. |
 | `sessions.file` | Where open sessions are remembered. Default `.rap-provider/sessions.jsonl`. Keep it on a disk that survives restarts. |
+| `price.outputUnit` | Optional. `{ "unit": "second" \| "image" \| "character" \| "page", "tokensPerUnit": <whole number> }`: what one output unit is when you sell what you make rather than model tokens. Stated in your ADL and public metadata. |
 | `budgets.enabled` | `false` by default. Set `true` to take calls paid from pooled budgets, on devnet or mainnet. See "Pooled budgets". |
 | `budgets.minReservation` | The smallest slice you will reserve, in your price currency. Default `0.10`. The program also refuses a slice below 1% of the budget. |
 | `budgets.reserveCalls` | How many worst-case calls a slice is sized for. 1 to 1000, default 10. |

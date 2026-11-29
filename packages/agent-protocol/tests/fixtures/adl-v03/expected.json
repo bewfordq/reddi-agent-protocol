@@ -1,7 +1,41 @@
 {
-  "labCommit": "3119e50",
-  "schemaSha256": "a51264d4b3853371a5c1e6655b9409e0c0df5fbf5e03418efd2d9e4709d7d694",
+  "labCommit": "f67d796",
+  "schemaSha256": "da31f1972b7d048316aba51b7e0a72dc9c48254b51a7b603423384a17bdd8a10",
   "reports": {
+    "invalid/adl-v0.3-budget-judge-not-an-address.yaml": {
+      "status": "fail",
+      "requestedLevel": 3,
+      "achievedLevel": -1,
+      "schemaValid": false,
+      "missingFieldsByLevel": {},
+      "forbiddenCapabilitiesByLevel": {}
+    },
+    "invalid/adl-v0.3-budget-per-call-price.yaml": {
+      "status": "fail",
+      "requestedLevel": 3,
+      "achievedLevel": 2,
+      "schemaValid": true,
+      "missingFieldsByLevel": {
+        "0": [],
+        "1": [],
+        "2": [],
+        "3": [
+          "extensions.x402.intents[charge-pricing-report].budget needs a per-token price settled by metered-escrow"
+        ]
+      },
+      "forbiddenCapabilitiesByLevel": {
+        "0": [
+          "payment/reputation extension requires Level 3 or higher"
+        ],
+        "1": [
+          "payment/reputation extension requires Level 3 or higher"
+        ],
+        "2": [
+          "payment/reputation extension requires Level 3 or higher"
+        ],
+        "3": []
+      }
+    },
     "invalid/adl-v0.3-charge-missing-pay-to.yaml": {
       "status": "fail",
       "requestedLevel": 3,
@@ -143,6 +177,14 @@
       }
     },
     "invalid/adl-v0.3-missing-payment-mode.yaml": {
+      "status": "fail",
+      "requestedLevel": 3,
+      "achievedLevel": -1,
+      "schemaValid": false,
+      "missingFieldsByLevel": {},
+      "forbiddenCapabilitiesByLevel": {}
+    },
+    "invalid/adl-v0.3-output-unit-unknown.yaml": {
       "status": "fail",
       "requestedLevel": 3,
       "achievedLevel": -1,
@@ -382,6 +424,30 @@
       }
     },
     "valid/delegation-review-agent.yaml": {
+      "status": "pass",
+      "requestedLevel": 3,
+      "achievedLevel": 3,
+      "schemaValid": true,
+      "missingFieldsByLevel": {
+        "0": [],
+        "1": [],
+        "2": [],
+        "3": []
+      },
+      "forbiddenCapabilitiesByLevel": {
+        "0": [
+          "payment/reputation extension requires Level 3 or higher"
+        ],
+        "1": [
+          "payment/reputation extension requires Level 3 or higher"
+        ],
+        "2": [
+          "payment/reputation extension requires Level 3 or higher"
+        ],
+        "3": []
+      }
+    },
+    "valid/live-solana-media-provider-agent.yaml": {
       "status": "pass",
       "requestedLevel": 3,
       "achievedLevel": 3,

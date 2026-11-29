@@ -61,16 +61,45 @@ export declare function checkAdlConformance(doc: AdlDocument, options?: {
 /** Every problem in a report, one line each, schema problems first. */
 export declare function adlProblems(report: AdlConformanceReport): string[];
 export type AdlNetwork = "solana-devnet" | "solana-mainnet-beta";
+/** Units a provider can sell besides model tokens: the units a reddi.receipt.v2 receipt can state. */
+export declare const ADL_V03_OUTPUT_UNITS: readonly ["second", "image", "character", "page"];
+export type AdlOutputUnitName = (typeof ADL_V03_OUTPUT_UNITS)[number];
+/**
+ * What a provider that sells seconds of video or audio, images, characters or
+ * pages counts as output: `tokensPerUnit` output tokens for each unit it
+ * delivers (a whole number, as a string).
+ */
+export type AdlOutputUnit = {
+    unit: AdlOutputUnitName;
+    tokensPerUnit: string;
+};
 /** A listed price as ADL writes it: decimal strings in the asset. */
 export type AdlPrice = {
     per: "token";
     inputPerMillion: string;
     outputPerMillion: string; /** The most one call can cost; what a buyer authorises at most. */
-    maxPerCall: string;
+    maxPerCall: string; /** Present when output is counted in units of what the provider makes. */
+    outputUnit?: AdlOutputUnit;
 } | {
     per: "call";
     amount: string;
 };
+/**
+ * A provider's pooled Budget terms: the judges it accepts on a Budget (a
+ * Budget with no judge is always accepted, so an empty list means "no judge
+ * only") and, optionally, the smallest slice it reserves, as a decimal in the
+ * asset.
+ */
+export type AdlBudgetTerms = {
+    acceptedJudges: string[];
+    minReservation?: string;
+};
+/**
+ * The price of one output unit, as a decimal string in the asset
+ * (`outputPerMillion * tokensPerUnit / 1,000,000`, exact), or undefined for a
+ * price that is not counted in units.
+ */
+export declare function adlPricePerUnit(price: AdlPrice): string | undefined;
 export interface ProviderAdlInput {
     /** Listing name, 1 to 80 characters. Becomes `metadata.name` as a slug. */
     name: string;
@@ -89,6 +118,8 @@ export interface ProviderAdlInput {
     mode?: "live" | "dry-run";
     /** Where buyers reach the provider. Recorded under `extensions.identity`. */
     endpointUrl?: string;
+    /** Pooled Budget terms, for a per-token provider that takes Budgets. Left out: the provider takes none. */
+    budget?: AdlBudgetTerms;
 }
 /**
  * The schema's provider family for a model id: providers speak the
@@ -120,6 +151,8 @@ export interface ProviderAdlTerms {
     mint: string;
     payTo: string;
     price: AdlPrice;
+    /** `extensions.x402.intents[].budget`, when the provider takes pooled Budgets. */
+    budget?: AdlBudgetTerms;
 }
 /**
  * A provider's listing terms from its ADL: the document must pass Level 3 and
@@ -136,6 +169,6 @@ export declare function providerTermsFromAdl(doc: AdlDocument): {
     report: AdlConformanceReport;
 };
 /** SHA-256 of the lab's ADL v0.3 JSON Schema this copy was made from. */
-export declare const ADL_V03_SCHEMA_SHA256 = "a51264d4b3853371a5c1e6655b9409e0c0df5fbf5e03418efd2d9e4709d7d694";
+export declare const ADL_V03_SCHEMA_SHA256 = "da31f1972b7d048316aba51b7e0a72dc9c48254b51a7b603423384a17bdd8a10";
 /** The ADL v0.3 JSON Schema (draft 2020-12). */
 export declare const ADL_V03_SCHEMA: Record<string, unknown>;

@@ -9,6 +9,7 @@ import {
   ADL_V03_MAINNET_MINTS,
   ADL_V03_SCHEMA_SHA256,
   adlNameSlug,
+  adlPricePerUnit,
   adlProblems,
   buildProviderAdl,
   checkAdlConformance,
@@ -153,6 +154,41 @@ describe('providerTermsFromAdl', () => {
     assert.ok(read.ok);
     assert.equal(read.terms.currency, 'AUDD');
     assert.deepEqual(read.terms.price, { per: 'token', inputPerMillion: '0.90', outputPerMillion: '3.60', maxPerCall: '0.05' });
+  });
+  it('builds and reads back a media provider that takes Budgets', () => {
+    const judge = '9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576';
+    const media: ProviderAdlInput = { ...provider, price: { per: 'token', inputPerMillion: '0', outputPerMillion: '100', maxPerCall: '0.6', outputUnit: { unit: 'second', tokensPerUnit: '1000' } }, budget: { acceptedJudges: [judge], minReservation: '0.10' } };
+    const doc = buildProviderAdl(media);
+    assert.equal(checkAdlConformance(doc, { requestedLevel: 3 }).status, 'pass');
+    const parsed = parseAdlDocument(formatAdlDocument(doc));
+    assert.ok(parsed.ok);
+    const read = providerTermsFromAdl(parsed.document);
+    assert.ok(read.ok);
+    assert.deepEqual(read.terms.price, media.price);
+    assert.deepEqual(read.terms.budget, media.budget);
+    assert.equal(adlPricePerUnit(read.terms.price), '0.1');
+    // A provider that takes no Budgets says nothing; one that takes only judge-free Budgets says so.
+    const plain = providerTermsFromAdl(buildProviderAdl(provider));
+    assert.ok(plain.ok && plain.terms.budget === undefined && adlPricePerUnit(plain.terms.price) === undefined);
+    const judgeFree = providerTermsFromAdl(buildProviderAdl({ ...provider, budget: { acceptedJudges: [] } }));
+    assert.ok(judgeFree.ok);
+    assert.deepEqual(judgeFree.terms.budget, { acceptedJudges: [] });
+  });
+  it('works out the price of one unit exactly', () => {
+    const price = (outputPerMillion: string, tokensPerUnit: string) => adlPricePerUnit({ per: 'token', inputPerMillion: '0', outputPerMillion, maxPerCall: '1', outputUnit: { unit: 'second', tokensPerUnit } });
+    assert.equal(price('100', '1000'), '0.1');
+    assert.equal(price('0.5', '1'), '0.0000005');
+    assert.equal(price('2000000', '1'), '2');
+    assert.equal(price('12.5', '4000'), '0.05');
+    assert.equal(adlPricePerUnit({ per: 'call', amount: '1' }), undefined);
+  });
+  it('reads the lab media provider example, and refuses Budget terms on a fixed price', () => {
+    const read = providerTermsFromAdl(load('valid/live-solana-media-provider-agent.yaml'));
+    assert.ok(read.ok);
+    assert.equal(read.terms.budget?.minReservation, '0.10');
+    assert.ok(read.terms.price.per === 'token' && read.terms.price.outputUnit?.unit === 'second');
+    const fixed = buildProviderAdl({ ...provider, price: { per: 'call', amount: '1' }, budget: { acceptedJudges: [] } });
+    assert.ok(adlProblems(checkAdlConformance(fixed, { requestedLevel: 3 })).some((p) => p.includes('budget needs a per-token price settled by metered-escrow')));
   });
   it('refuses a document that fails Level 3, or settles directly', () => {
     const bad = providerTermsFromAdl(load('invalid/adl-v0.3-wrong-protocol-fee.yaml'));

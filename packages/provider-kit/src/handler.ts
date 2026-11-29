@@ -75,7 +75,7 @@ import {
 import type { ProviderChain } from "./chain.js";
 import { MemoryPendingSettleStore, type PendingCallSettle, type PendingSettleStore } from "./pending.js";
 import { MAX_BODY_BYTES, type ProviderConfig } from "./config.js";
-import { ADL_PATH, providerAdlText } from "./adl.js";
+import { ADL_PATH, budgetTerms, providerAdlText } from "./adl.js";
 import { UpstreamError, type Upstream, type UpstreamMessage } from "./upstream.js";
 import { BUSY_MESSAGES, Capacity, type CapacityCheck } from "./capacity.js";
 import { MemoryHeldAnswerStore, MemoryLockLease, type HeldAnswerStore, type HeldCall, type LockLease } from "./state.js";
@@ -214,6 +214,7 @@ function readMessages(value: unknown): UpstreamMessage[] | undefined {
 /** What the listing and buyers read about this provider. No secrets. */
 export function providerMetadata(config: ProviderConfig): Record<string, unknown> {
   const { terms } = config;
+  const budget = budgetTerms(config);
   return {
     protocol: "reddi-agent-protocol",
     adl: `${config.publicUrl}${ADL_PATH}`,
@@ -232,7 +233,10 @@ export function providerMetadata(config: ProviderConfig): Record<string, unknown
       outputPerMillion: terms.price.outputPerMillion,
       maxOutputTokens: terms.maxOutputTokens,
       escrowProgramId: terms.programId.toBase58(),
+      ...(config.outputUnit ? { outputUnit: config.outputUnit } : {}),
     },
+    // Pooled Budget terms, as the ADL states them. Absent: this provider takes no Budgets.
+    ...(budget ? { budgets: budget } : {}),
   };
 }
 

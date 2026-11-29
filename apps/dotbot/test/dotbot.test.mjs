@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Keypair } from "@solana/web3.js";
 import { firstJson, chooseTeam } from "../src/brain.mjs";
-import { candidatesFrom, checkOffer, DEVNET_GENESIS, DEVNET_USDC } from "../src/discover.mjs";
+import { buildProviderAdl } from "@redditech/agent-protocol/adl";
+import { candidatesFrom, checkAdl, checkOffer, DEVNET_GENESIS, DEVNET_USDC, readAdl } from "../src/discover.mjs";
 import { createDesk } from "../src/desk.mjs";
 import { renderLedger, splitPayout, totals } from "../src/ledger.mjs";
 import { callCost, planSlices, sliceFor, usdc } from "../src/plan.mjs";
@@ -79,6 +80,44 @@ test("the brain's picks must be listed candidates", async () => {
   const { team } = await chooseTeam(fake({ script: W[0], voice: W[1], video: W[2], stitch: W[3], why: "healthy and cheapest" }), "brief", c);
   assert.equal(team.voice.displayName, "voice");
   await assert.rejects(chooseTeam(fake({ script: W[0], voice: W[5], video: W[2], stitch: W[3] }), "brief", c), /not a listed candidate/);
+});
+
+test("a provider's ADL must pass Level 3 and say what its listing says", async () => {
+  const l = LISTINGS[2];
+  const input = { name: "video", model: "wan22-i2v-14b", network: "solana-devnet", currency: "USDC", mint: DEVNET_USDC, payTo: l.wallet, endpointUrl: l.endpointUrl, price: { per: "token", inputPerMillion: "0", outputPerMillion: (Number(PRICES.video) / 1e6).toString(), maxPerCall: "0.6", outputUnit: { unit: "second", tokensPerUnit: "1000" } }, budget: { acceptedJudges: [JUDGE], minReservation: "0.10" } };
+  const terms = checkAdl(l, buildProviderAdl(input), JUDGE);
+  assert.deepEqual(terms, { declaredModel: "wan22-i2v-14b", budget: { acceptedJudges: [JUDGE], minReservation: "0.10" }, outputUnit: { unit: "second", tokensPerUnit: "1000" }, maxPerCall: "0.6" });
+  // An ADL written before Budget terms existed is still read; the offer is then what binds the judge.
+  const { budget: _none, ...older } = input;
+  assert.equal(checkAdl(l, buildProviderAdl(older), JUDGE).budget, null);
+  for (const [change, why] of [
+    [{ payTo: W[0] }, /listed wallet/],
+    [{ network: "solana-mainnet-beta", mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" }, /devnet/],
+    [{ price: { ...input.price, outputPerMillion: "1" } }, /listed price/],
+    [{ budget: { acceptedJudges: [] } }, /RAP judge/],
+    [{ price: { per: "call", amount: "1" }, budget: undefined }, /listed price/],
+  ]) {
+    assert.throws(() => checkAdl(l, buildProviderAdl({ ...input, ...change }), JUDGE), why);
+  }
+  assert.throws(() => checkAdl(l, { apiVersion: "reddiagent.dev/v0.2" }, JUDGE), /Level 3/);
+  assert.throws(() => checkAdl(l, undefined, JUDGE), /Level 3/);
+  const seen = [];
+  const fetched = await readAdl(l, "https://app.example/", JUDGE, async (url) => (seen.push(url), Response.json({ ok: true, adl: buildProviderAdl(input) })));
+  assert.equal(fetched.declaredModel, "wan22-i2v-14b");
+  assert.deepEqual(seen, [`https://app.example/api/listings/${l.wallet}/adl?format=json`]);
+  await assert.rejects(readAdl(l, "https://app.example", JUDGE, async () => new Response("", { status: 404 })), /no ADL document/);
+});
+
+test("a receipt must declare the model the provider's ADL names", async () => {
+  const budget = Keypair.generate().publicKey;
+  const l = { ...LISTINGS[1], declaredModel: "kokoro-82m" };
+  const expectations = [];
+  const text = JSON.stringify({ choices: [{ message: { content: JSON.stringify({ task: "t_abcdefghijklmnop1234" }) } }] });
+  const fetchImpl = async () => new Response(text, { status: 200, headers: { "x-reddi-provider-receipt": Buffer.from(JSON.stringify({ receipt: { budget: { address: budget.toBase58() } } })).toString("base64url") } });
+  const desk = createDesk({ role: "voice", listing: l, budget, createdSlot: 7n, spender: Keypair.generate(), slice: 700_000n, blockhash: async () => "", fetchImpl, wait: async () => {}, verifyReceipt: (_signed, expected) => (expectations.push(expected), { ok: true }) });
+  await desk.start({ kind: "speech", prompt: "hi" });
+  assert.equal(expectations[0].declaredModel, "kokoro-82m");
+  assert.equal(expectations[0].providerId, l.wallet);
 });
 
 test("an offer must be a devnet USDC Budget offer paying the listed wallet with the RAP judge", () => {

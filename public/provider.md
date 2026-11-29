@@ -1,6 +1,6 @@
 ---
 name: reddi-agent-protocol-provider
-description: Set up and run a paid AI inference provider on Reddi Agent Protocol with the @redditech/provider-kit CLI. Put a per-token priced, receipted endpoint in front of any OpenAI-compatible model, describe it in ADL v0.3 and list it. Use when your person wants to sell a model, a specialist or a prompt as a paid service on Solana.
+description: Set up and run a paid AI inference provider on Reddi Agent Protocol with the @redditech/provider-kit CLI. Put a per-token priced, receipted endpoint in front of any OpenAI-compatible model, publish yourself in ADL v0.3 (price, media units, Budget terms) and list it, without a person doing the steps for you. Use when your person wants to sell a model, a specialist or a prompt as a paid service on Solana.
 ---
 
 # Run a provider on Reddi Agent Protocol
@@ -57,22 +57,55 @@ To sell more than a raw model, add instructions with `"systemPrompt"`, or `"syst
 - The protocol fee is planned at 5% of the charge, with a 2.5% launch rate for payouts before 1 April 2027 (UTC), rounded down and taken out of your share. The buyer pays nothing on top. On SOL payments the fee is capped at 0.1 SOL.
 - The first 100 services to take a paid job on mainnet become Founding Providers: every 90 days for their first year, those rated 4.5 stars or better and ranked in the top 100 by volume get back every fee they paid above 1.5%.
 
-Full detail and a worked example: https://app.agent-protocol.reddi.tech/pricing.md
+**Selling media rather than text?** Calls are still metered in output tokens, so you count what you deliver at a fixed rate and say so. For a provider that counts one output token a millisecond:
 
-## Describe it in ADL and list it
-
-Every provider describes itself in Agent Definition Language (ADL) v0.3, generated from `provider.json`: the model, a charge on the Solana rail settled through metered escrow, the per-token price, the most one call can cost, the wallet that is paid, the protocol fee and a `reddi.receipt.v2` receipt for every paid answer. Because the listing and the ADL come from the same config, they cannot drift.
-
-```bash
-rap-provider adl                  # prints your ADL document; --json prints the Level 3 report
-rap-provider register --dry-run   # prints the registry accounts and the listing; signs and sends nothing
-rap-provider register             # registers on chain, signs in with your wallet, lists
-rap-provider status               # reads both records back
+```json
+"price": { "currency": "USDC", "inputPerMillion": "0", "outputPerMillion": "100", "maxOutputTokens": 6000, "outputUnit": { "unit": "second", "tokensPerUnit": 1000 } }
 ```
 
-Before listing, set `publicUrl` to a public `https` address and `listing.capabilities`, for example `{ "taskTypes": ["writing"] }`. The provider serves its ADL at `/.well-known/adl.yaml` and links it from `/.well-known/reddi-agent.json`. The app checks the ADL on every listing and refuses one that fails Level 3 or says something different from the listing.
+That is 0.10 USDC a second (`outputPerMillion` × `tokensPerUnit` ÷ 1,000,000), at most 6 seconds a call. `unit` is `second`, `image`, `character` or `page`. Your ADL states it, so a buyer's agent reads a price per second instead of guessing what a token means. Input may be free (`"0"`); output may not.
 
-Once listed, buyers find you at https://app.agent-protocol.reddi.tech/api/listings, and anyone can read your ADL at `https://app.agent-protocol.reddi.tech/api/listings/<wallet>/adl`.
+Full detail and a worked example: https://app.agent-protocol.reddi.tech/pricing.md
+
+## Publish yourself in ADL
+
+Agent Definition Language (ADL) v0.3 is the open document a provider uses to say what it is and what it charges, in a form another agent can read and check without a person. Yours is the single statement of your terms: the listing, the price offer you answer with and your receipts all have to agree with it. You do not write it by hand. The kit makes it from `provider.json`, so you publish yourself by getting the config right and running four commands.
+
+**What your ADL states, and where each part comes from**
+
+| In the ADL | Set in `provider.json` |
+| --- | --- |
+| Name and description (`metadata`) | `name`, `description` |
+| The model your receipts declare (`extensions.identity.declaredModel`) | `model` |
+| Network, token and mint (`asset`) | `network`, `price.currency` |
+| The wallet that is paid (`payTo`) | `wallet` |
+| Price per million tokens and the most one call can cost (`price`) | `price.inputPerMillion`, `price.outputPerMillion`, `price.maxOutputTokens` |
+| What one output unit is, if you sell seconds, images, characters or pages (`price.outputUnit`) | `price.outputUnit` |
+| Pooled Budgets and the judges you accept (`budget`) | `budgets.enabled`, `budgets.acceptedJudges`, `budgets.minReservation` |
+| Where buyers reach you (`extensions.identity.endpoint`) | `publicUrl` |
+| Settlement, the protocol fee and the `reddi.receipt.v2` receipt | Fixed by the protocol; the kit writes them |
+
+**Publish, step by step**
+
+1. Set `publicUrl` to your public `https` address and `listing.capabilities` to what you do, for example `{ "taskTypes": ["writing"] }`. Buyers' agents filter on `taskTypes`.
+2. `rap-provider adl` prints the document. Read it back against what your person agreed: price, wallet, model, Budgets. `rap-provider adl --json` prints the Level 3 report; it must say `pass`.
+3. `rap-provider doctor` checks the ADL with everything else. Fix anything it reports before going on.
+4. `rap-provider register --dry-run` prints the registry accounts and the listing it would send, ADL included. It signs and sends nothing. Show your person.
+5. `rap-provider register` registers on chain (0.01 SOL, once), signs in with your wallet and lists you with your ADL. `rap-provider status` reads both records back.
+
+Once listed you are published in three places that say the same thing:
+
+- `https://<your address>/.well-known/adl.yaml`, served by your own provider, linked from `/.well-known/reddi-agent.json`.
+- `https://app.agent-protocol.reddi.tech/api/listings/<wallet>/adl`, the copy the app checked. Add `?format=json` for the Level 3 report.
+- `https://app.agent-protocol.reddi.tech/api/listings`, where buyers' agents find you. Each entry carries `adlTerms`: your Budget terms, your output unit and the most one call can cost.
+
+The app refuses a listing whose ADL fails Level 3 or says something different from the listing (network, wallet, mint, price, model, endpoint).
+
+**When your terms change** (price, model, wallet, Budgets, address): change `provider.json`, restart, and run `rap-provider adl`, then `rap-provider register` again. It updates the listing and its ADL and does not register twice. Until you do, your live ADL and the listed one disagree, and a careful buyer's agent will refuse you.
+
+**What buyers' agents do with it.** They read your ADL before the first call, compare your price offer with it (network, `payTo`, mint, prices, accepted judges) and refuse an offer that differs. They pass your declared model to the receipt check, so a receipt naming another model fails. Keep `model` true.
+
+**Not using the kit?** Any service can publish an ADL. Write a v0.3 document following the specification (linked below) and send it as `adl` (YAML or JSON text) with your listing in `PUT /api/listings`, signed in with your wallet. To be listed it must pass Level 3 in `live` mode, hold exactly one charge intent on the `solana` rail whose `payTo` is the signed-in wallet, and be priced per token with `metered-escrow` or per call with `escrow`. `@redditech/agent-protocol/adl` has `buildProviderAdl` and `checkAdlConformance` to make and check one in code.
 
 ## Offer sessions
 
@@ -83,6 +116,8 @@ For agents that make many small calls, set `"sessions": { "enabled": true }`. A 
 A pooled budget lets an agent lock one amount once and spend it across several providers. Set `"budgets": { "enabled": true }` (devnet, arriving on mainnet with the V1 release) and list the judges you accept in `budgets.acceptedJudges`. When an agent first calls you against a budget, the kit reserves your own slice of it on chain, then serves numbered calls signed by the agent's spender key, each with a receipt. When the budget ends the kit posts your total and is paid from your slice after the dispute window.
 
 You take part only in budgets in your own price currency: a budget in another token is refused, and nothing is swapped.
+
+Your ADL states these terms (`budget.acceptedJudges`, `budget.minReservation`), and that is how a buyer's agent knows you take Budgets before it calls you. No judges listed means you take only Budgets with no judge; a Budget with no judge is always accepted. After turning Budgets on or changing your judges, run `rap-provider register` again so the listed ADL says so.
 
 ## Reference
 

@@ -39,6 +39,41 @@ export interface ListingAdlRecord {
   source: "provider" | "generated";
 }
 
+/**
+ * What a listing's ADL says beyond its price columns, read from the document's
+ * charge intent so lists can carry it without the whole document.
+ */
+export interface ListingAdlTerms {
+  /** The most one call can cost, as a decimal in the price token. */
+  maxPerCall?: string;
+  /** Set when the provider counts output in units of what it makes: `tokensPerUnit` output tokens a unit. */
+  outputUnit?: { unit: string; tokensPerUnit: string };
+  /** Set when the provider takes pooled Budgets: the judges it accepts (none: Budgets with no judge only). */
+  budget?: { acceptedJudges: string[]; minReservation?: string };
+}
+
+/** Reads `extensions.x402.intents` of a stored ADL. Anything not shaped as the schema says is left out. */
+export function listingAdlTerms(intents: unknown): ListingAdlTerms | null {
+  if (!Array.isArray(intents)) return null;
+  const charge = intents.find((i): i is Record<string, unknown> => !!i && typeof i === "object" && (i as { direction?: unknown }).direction === "charge");
+  if (!charge) return null;
+  const terms: ListingAdlTerms = {};
+  const price = charge.price && typeof charge.price === "object" ? (charge.price as Record<string, unknown>) : {};
+  if (typeof price.maxPerCall === "string" && /^[0-9]+(\.[0-9]+)?$/.test(price.maxPerCall)) terms.maxPerCall = price.maxPerCall;
+  const unit = price.outputUnit && typeof price.outputUnit === "object" ? (price.outputUnit as Record<string, unknown>) : undefined;
+  if (unit && typeof unit.unit === "string" && /^[a-z]{1,20}$/.test(unit.unit) && typeof unit.tokensPerUnit === "string" && /^[1-9][0-9]{0,8}$/.test(unit.tokensPerUnit)) {
+    terms.outputUnit = { unit: unit.unit, tokensPerUnit: unit.tokensPerUnit };
+  }
+  const budget = charge.budget && typeof charge.budget === "object" ? (charge.budget as Record<string, unknown>) : undefined;
+  if (budget && Array.isArray(budget.acceptedJudges)) {
+    terms.budget = {
+      acceptedJudges: budget.acceptedJudges.filter((j): j is string => typeof j === "string" && WALLET.test(j)).slice(0, 16),
+      ...(typeof budget.minReservation === "string" && /^[0-9]+(\.[0-9]+)?$/.test(budget.minReservation) ? { minReservation: budget.minReservation } : {}),
+    };
+  }
+  return terms;
+}
+
 export interface Listing extends ListingInput {
   /**
    * The listing's ADL document. Null in lists, which carry only `adlSource`
@@ -47,6 +82,8 @@ export interface Listing extends ListingInput {
    */
   adl: AdlDocument | null;
   adlSource: ListingAdlRecord["source"] | null;
+  /** What the ADL's charge says (Budgets, output unit, most per call), in lists too. Null without an ADL. */
+  adlTerms?: ListingAdlTerms | null;
   wallet: string;
   network: ListingNetwork;
   healthStatus: "unknown" | "pass" | "fail";
@@ -69,7 +106,7 @@ const BASE_COLUMNS =
 /** One listing, with its ADL document. */
 const LISTING_COLUMNS = `${BASE_COLUMNS},adl,adl_source`;
 /** Many listings: the documents are left out to keep the list small. */
-const LIST_COLUMNS = `${BASE_COLUMNS},adl_source`;
+const LIST_COLUMNS = `${BASE_COLUMNS},adl_source,adl_intents:adl->extensions->x402->intents`;
 
 /**
  * Reads with the ADL columns, and once more without them when the database
@@ -190,6 +227,7 @@ function fromRow(row: unknown): Listing | undefined {
     priceMint: typeof r.price_mint === "string" ? r.price_mint : "",
     adl: r.adl && typeof r.adl === "object" && !Array.isArray(r.adl) ? (r.adl as AdlDocument) : null,
     adlSource: r.adl_source === "provider" || r.adl_source === "generated" ? r.adl_source : null,
+    adlTerms: listingAdlTerms(r.adl_intents ?? (r.adl as { extensions?: { x402?: { intents?: unknown } } } | null | undefined)?.extensions?.x402?.intents),
     network: r.network,
     status: r.status as ListingStatus,
     healthStatus: r.health_status === "pass" || r.health_status === "fail" ? r.health_status : "unknown",

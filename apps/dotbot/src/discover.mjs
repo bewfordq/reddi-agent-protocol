@@ -1,5 +1,7 @@
 // Finding the team: the app's public listings on devnet, filtered by the task type each role needs, then
-// each candidate's own price offer (the 402 its paid endpoint answers with), checked against the listing.
+// each pick's ADL document (what it declares: wallet, token, price, model, Budget terms), checked against
+// the listing, and its own price offer (the 402 its paid endpoint answers with), checked against both.
+import { providerTermsFromAdl } from "@redditech/agent-protocol/adl";
 import { ROLES, ROLE_NAMES } from "./plan.mjs";
 
 export const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
@@ -49,4 +51,37 @@ export function checkOffer(listing, quote, judge) {
   if (!Array.isArray(offer.acceptedJudges) || !offer.acceptedJudges.includes(judge)) throw new Error(`${name} does not accept the RAP judge`);
   // The slices are planned from the listed price; the slice is also the most a provider can take.
   return { offer, outputPerMillion: BigInt(listing.priceOutputPerMillionBaseUnits) };
+}
+
+/**
+ * The provider's ADL v0.3 document as the app holds it, checked: it passes Level 3 and says what the
+ * listing says. Returns its terms: the model its receipts must declare and, when it states them, its
+ * Budget terms and what one output unit is.
+ */
+export async function readAdl(listing, appUrl, judge, fetchImpl = fetch) {
+  const response = await fetchImpl(`${appUrl.replace(/\/+$/, "")}/api/listings/${listing.wallet}/adl?format=json`, { signal: AbortSignal.timeout(20_000) });
+  if (!response.ok) throw new Error(`${listing.displayName} has no ADL document on the app (${response.status})`);
+  const body = await response.json();
+  return checkAdl(listing, body?.adl, judge);
+}
+
+const units = (decimal) => {
+  const [whole, fraction = ""] = String(decimal).split(".");
+  if (!/^[0-9]+$/.test(whole) || !/^[0-9]*$/.test(fraction) || fraction.length > 6) return undefined;
+  return BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0") || "0");
+};
+
+export function checkAdl(listing, adl, judge) {
+  const name = listing.displayName;
+  const read = providerTermsFromAdl(adl ?? {});
+  if (!read.ok) throw new Error(`${name}'s ADL does not pass Level 3: ${read.problems.slice(0, 3).join("; ")}`);
+  const t = read.terms;
+  if (t.mode !== "live" || t.network !== "solana-devnet") throw new Error(`${name}'s ADL is not for live devnet payments`);
+  if (t.payTo !== listing.wallet) throw new Error(`${name}'s ADL pays ${t.payTo}, not its listed wallet`);
+  if (t.mint !== DEVNET_USDC) throw new Error(`${name}'s ADL is not priced in devnet USDC`);
+  if (t.price.per !== "token" || units(t.price.outputPerMillion) !== BigInt(listing.priceOutputPerMillionBaseUnits)) throw new Error(`${name}'s ADL price is not its listed price`);
+  // A provider that states Budget terms must accept the judge there too. One that states none yet (listed
+  // before ADL carried them) is still held to its offer, which checkOffer reads.
+  if (t.budget && !t.budget.acceptedJudges.includes(judge)) throw new Error(`${name}'s ADL does not accept the RAP judge`);
+  return { declaredModel: t.declaredModel, budget: t.budget ?? null, outputUnit: t.price.outputUnit ?? null, maxPerCall: t.price.maxPerCall };
 }

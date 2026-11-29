@@ -298,6 +298,25 @@ describe("listing routes (#740)", () => {
     expect(urls).toHaveLength(2);
   });
 
+  it("lists what each ADL says about Budgets, the output unit and the most one call can cost", async () => {
+    const judge = "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576";
+    const adl = buildProviderAdl({ name: "Video desk", network: "solana-devnet", currency: "USDC", mint: MINT, payTo: WALLET, price: { per: "token", inputPerMillion: "0", outputPerMillion: "100", maxPerCall: "0.6", outputUnit: { unit: "second", tokensPerUnit: "1000" } }, budget: { acceptedJudges: [judge], minReservation: "0.10" } });
+    const intents = (adl.extensions as { x402: { intents: unknown[] } }).x402.intents;
+    // The list asks the database for the charge intents only, not the whole document.
+    const calls = mockServices({ listed: [row({ adl_source: "provider", adl_intents: intents }), row({ adl_source: "generated", adl_intents: [{ direction: "charge", price: { per: "call", amount: "1" } }] }), row()] });
+    const { GET } = await import("@/app/api/listings/route");
+    const body = await (await GET()).json();
+    expect(calls[0].url).toContain("adl_intents:adl->extensions->x402->intents");
+    expect(body.listings[0].adlTerms).toEqual({ maxPerCall: "0.6", outputUnit: { unit: "second", tokensPerUnit: "1000" }, budget: { acceptedJudges: [judge], minReservation: "0.10" } });
+    expect(body.listings[1].adlTerms).toEqual({});
+    expect(body.listings[2].adlTerms).toBeNull();
+    // Anything not shaped as the schema says is left out, never passed on.
+    const { listingAdlTerms } = await import("@/lib/listings/listing-store");
+    expect(listingAdlTerms([{ direction: "charge", price: { maxPerCall: "<b>", outputUnit: { unit: "second", tokensPerUnit: "0" } }, budget: { acceptedJudges: ["not-an-address", judge, 7], minReservation: "lots" } }])).toEqual({ budget: { acceptedJudges: [judge] } });
+    expect(listingAdlTerms([{ direction: "spend" }])).toBeNull();
+    expect(listingAdlTerms("x")).toBeNull();
+  });
+
   it("serves a listed provider's ADL as YAML, or as JSON with its Level 3 report", async () => {
     const adl = buildProviderAdl({ name: "Scene writer", network: "solana-devnet", currency: "USDC", mint: MINT, payTo: WALLET, price: { per: "call", amount: "0.0025" } });
     const calls = mockServices({ listed: [row({ adl, adl_source: "generated" })] });

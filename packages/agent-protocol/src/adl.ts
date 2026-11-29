@@ -233,6 +233,9 @@ function paymentSemanticDiagnostics(doc: AdlDocument): string[] {
       const metered = intent.settlement === "metered-escrow";
       if (perToken && !metered) problems.push(`extensions.x402.intents[${id}].settlement must be metered-escrow for a per-token price`);
       else if (metered && !perToken) problems.push(`extensions.x402.intents[${id}].settlement=metered-escrow needs a per-token price`);
+      if (isObj(intent.budget) && !(perToken && metered)) problems.push(`extensions.x402.intents[${id}].budget needs a per-token price settled by metered-escrow`);
+    } else if ("budget" in intent) {
+      problems.push(`extensions.x402.intents[${id}].budget is for a charge intent`);
     }
     if (mode === "live") {
       if (intent.rail !== ADL_V03_LIVE_RAIL) problems.push(`extensions.x402.intents[${id}].rail=${String(intent.rail ?? "None")} is an unsupported live payment rail`);
@@ -390,10 +393,46 @@ export function adlProblems(report: AdlConformanceReport): string[] {
 
 export type AdlNetwork = "solana-devnet" | "solana-mainnet-beta";
 
+/** Units a provider can sell besides model tokens: the units a reddi.receipt.v2 receipt can state. */
+export const ADL_V03_OUTPUT_UNITS = ["second", "image", "character", "page"] as const;
+export type AdlOutputUnitName = (typeof ADL_V03_OUTPUT_UNITS)[number];
+
+/**
+ * What a provider that sells seconds of video or audio, images, characters or
+ * pages counts as output: `tokensPerUnit` output tokens for each unit it
+ * delivers (a whole number, as a string).
+ */
+export type AdlOutputUnit = { unit: AdlOutputUnitName; tokensPerUnit: string };
+
 /** A listed price as ADL writes it: decimal strings in the asset. */
 export type AdlPrice =
-  | { per: "token"; inputPerMillion: string; outputPerMillion: string; /** The most one call can cost; what a buyer authorises at most. */ maxPerCall: string }
+  | { per: "token"; inputPerMillion: string; outputPerMillion: string; /** The most one call can cost; what a buyer authorises at most. */ maxPerCall: string; /** Present when output is counted in units of what the provider makes. */ outputUnit?: AdlOutputUnit }
   | { per: "call"; amount: string };
+
+/**
+ * A provider's pooled Budget terms: the judges it accepts on a Budget (a
+ * Budget with no judge is always accepted, so an empty list means "no judge
+ * only") and, optionally, the smallest slice it reserves, as a decimal in the
+ * asset.
+ */
+export type AdlBudgetTerms = { acceptedJudges: string[]; minReservation?: string };
+
+/**
+ * The price of one output unit, as a decimal string in the asset
+ * (`outputPerMillion * tokensPerUnit / 1,000,000`, exact), or undefined for a
+ * price that is not counted in units.
+ */
+export function adlPricePerUnit(price: AdlPrice): string | undefined {
+  if (price.per !== "token" || !price.outputUnit) return undefined;
+  const m = /^([0-9]+)(?:\.([0-9]+))?$/.exec(price.outputPerMillion);
+  if (!m || !/^[1-9][0-9]{0,8}$/.test(price.outputUnit.tokensPerUnit)) return undefined;
+  const fraction = m[2] ?? "";
+  const scaled = BigInt(m[1] + fraction) * BigInt(price.outputUnit.tokensPerUnit);
+  const digits = scaled.toString().padStart(fraction.length + 7, "0");
+  const whole = digits.slice(0, digits.length - fraction.length - 6);
+  const rest = digits.slice(digits.length - fraction.length - 6).replace(/0+$/, "");
+  return rest ? `${whole}.${rest}` : whole;
+}
 
 export interface ProviderAdlInput {
   /** Listing name, 1 to 80 characters. Becomes `metadata.name` as a slug. */
@@ -413,6 +452,8 @@ export interface ProviderAdlInput {
   mode?: "live" | "dry-run";
   /** Where buyers reach the provider. Recorded under `extensions.identity`. */
   endpointUrl?: string;
+  /** Pooled Budget terms, for a per-token provider that takes Budgets. Left out: the provider takes none. */
+  budget?: AdlBudgetTerms;
 }
 
 const INTENT_ID = "charge-inference";
@@ -544,10 +585,11 @@ export function buildProviderAdl(input: ProviderAdlInput): AdlDocument {
             receiptRef: RECEIPT_ID,
             policyRefs: [POLICY_ID],
             price: input.price.per === "token"
-              ? { per: "token", inputPerMillion: input.price.inputPerMillion, outputPerMillion: input.price.outputPerMillion, maxPerCall: input.price.maxPerCall }
+              ? { per: "token", inputPerMillion: input.price.inputPerMillion, outputPerMillion: input.price.outputPerMillion, maxPerCall: input.price.maxPerCall, ...(input.price.outputUnit ? { outputUnit: { unit: input.price.outputUnit.unit, tokensPerUnit: input.price.outputUnit.tokensPerUnit } } : {}) }
               : { per: "call", amount: input.price.amount },
             payTo: input.payTo,
             settlement: perToken ? "metered-escrow" : "escrow",
+            ...(input.budget ? { budget: { acceptedJudges: [...input.budget.acceptedJudges], ...(input.budget.minReservation !== undefined ? { minReservation: input.budget.minReservation } : {}) } } : {}),
           },
         ],
       },
@@ -571,6 +613,8 @@ export interface ProviderAdlTerms {
   mint: string;
   payTo: string;
   price: AdlPrice;
+  /** `extensions.x402.intents[].budget`, when the provider takes pooled Budgets. */
+  budget?: AdlBudgetTerms;
 }
 
 /**
@@ -589,7 +633,7 @@ export function providerTermsFromAdl(doc: AdlDocument): { ok: true; terms: Provi
   if (intent.rail !== ADL_V03_LIVE_RAIL) return { ok: false, problems: ["the charge intent must use the solana rail"], report };
   if (typeof asset.mint !== "string" || (asset.network !== "solana-devnet" && asset.network !== "solana-mainnet-beta")) return { ok: false, problems: ["the charge intent must pay in a token on solana-devnet or solana-mainnet-beta"], report };
   let listed: AdlPrice;
-  if (price.per === "token" && intent.settlement === "metered-escrow") listed = { per: "token", inputPerMillion: String(price.inputPerMillion), outputPerMillion: String(price.outputPerMillion), maxPerCall: String(price.maxPerCall) };
+  if (price.per === "token" && intent.settlement === "metered-escrow") listed = { per: "token", inputPerMillion: String(price.inputPerMillion), outputPerMillion: String(price.outputPerMillion), maxPerCall: String(price.maxPerCall), ...(isObj(price.outputUnit) ? { outputUnit: { unit: price.outputUnit.unit as AdlOutputUnitName, tokensPerUnit: String(price.outputUnit.tokensPerUnit) } } : {}) };
   else if (price.per === "call" && intent.settlement === "escrow") listed = { per: "call", amount: String(price.amount) };
   else return { ok: false, problems: ["the charge intent must be priced per token and settled by metered-escrow, or priced per call and settled by escrow"], report };
   const metadata = obj(doc.metadata);
@@ -608,16 +652,17 @@ export function providerTermsFromAdl(doc: AdlDocument): { ok: true; terms: Provi
       mint: asset.mint,
       payTo: String(intent.payTo),
       price: listed,
+      ...(isObj(intent.budget) ? { budget: { acceptedJudges: (intent.budget.acceptedJudges as unknown[]).map(String), ...(typeof intent.budget.minReservation === "string" ? { minReservation: intent.budget.minReservation } : {}) } } : {}),
     },
   };
 }
 
 // BEGIN GENERATED ADL v0.3 SCHEMA
 // Generated by scripts/sync-adl-v03.mjs from nissan/reddiagent-lab
-// specs/ADL-v0.3.schema.json (sha256 a51264d4b3853371a5c1e6655b9409e0c0df5fbf5e03418efd2d9e4709d7d694). Do not edit by hand.
+// specs/ADL-v0.3.schema.json (sha256 da31f1972b7d048316aba51b7e0a72dc9c48254b51a7b603423384a17bdd8a10). Do not edit by hand.
 
 /** SHA-256 of the lab's ADL v0.3 JSON Schema this copy was made from. */
-export const ADL_V03_SCHEMA_SHA256 = "a51264d4b3853371a5c1e6655b9409e0c0df5fbf5e03418efd2d9e4709d7d694";
+export const ADL_V03_SCHEMA_SHA256 = "da31f1972b7d048316aba51b7e0a72dc9c48254b51a7b603423384a17bdd8a10";
 
 /** The ADL v0.3 JSON Schema (draft 2020-12). */
 export const ADL_V03_SCHEMA: Record<string, unknown> = {
@@ -3268,6 +3313,29 @@ export const ADL_V03_SCHEMA: Record<string, unknown> = {
                 "maxPerCall": {
                   "type": "string",
                   "pattern": "^[0-9]+(\\.[0-9]+)?$"
+                },
+                "outputUnit": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "unit",
+                    "tokensPerUnit"
+                  ],
+                  "properties": {
+                    "unit": {
+                      "type": "string",
+                      "enum": [
+                        "second",
+                        "image",
+                        "character",
+                        "page"
+                      ]
+                    },
+                    "tokensPerUnit": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,8}$"
+                    }
+                  }
                 }
               }
             }
@@ -3284,6 +3352,28 @@ export const ADL_V03_SCHEMA: Record<string, unknown> = {
             "escrow",
             "metered-escrow"
           ]
+        },
+        "budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "acceptedJudges"
+          ],
+          "properties": {
+            "acceptedJudges": {
+              "type": "array",
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"
+              }
+            },
+            "minReservation": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?$"
+            }
+          }
         }
       },
       "allOf": [

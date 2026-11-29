@@ -6,8 +6,9 @@ import { Card } from "@/components/ui/card"
 
 type AdlIntent = {
   asset?: { symbol?: string; network?: string }
-  price?: { per?: string; inputPerMillion?: string; outputPerMillion?: string; maxPerCall?: string; amount?: string }
+  price?: { per?: string; inputPerMillion?: string; outputPerMillion?: string; maxPerCall?: string; amount?: string; outputUnit?: { unit?: string; tokensPerUnit?: string } }
   settlement?: string
+  budget?: { acceptedJudges?: string[]; minReservation?: string }
 }
 type AdlResponse = {
   ok: true
@@ -15,6 +16,17 @@ type AdlResponse = {
   level: number
   status: "pass" | "fail"
   adl: { metadata?: { description?: string }; extensions?: { x402?: { intents?: AdlIntent[]; protocolFee?: { bps?: number; launchRate?: { bps?: number; endsAt?: string } } }; receipts?: { refs?: { format?: string }[] } } }
+}
+
+/** The price of one output unit: outputPerMillion x tokensPerUnit / 1,000,000, exact. Same rule as adlPricePerUnit in the protocol package, kept here so the page does not load the validator. */
+export function pricePerUnit(outputPerMillion: string, tokensPerUnit: string): string | undefined {
+  const m = /^([0-9]+)(?:\.([0-9]+))?$/.exec(outputPerMillion)
+  if (!m || !/^[1-9][0-9]{0,8}$/.test(tokensPerUnit)) return undefined
+  const fraction = m[2] ?? ""
+  const digits = (BigInt(m[1] + fraction) * BigInt(tokensPerUnit)).toString().padStart(fraction.length + 7, "0")
+  const cut = digits.length - fraction.length - 6
+  const rest = digits.slice(cut).replace(/0+$/, "")
+  return rest ? `${digits.slice(0, cut)}.${rest}` : digits.slice(0, cut)
 }
 
 const percent = (bps?: number) => (typeof bps === "number" ? `${bps / 100}%` : "")
@@ -56,6 +68,11 @@ export function AgentAdlCard({ wallet }: { wallet: string }) {
   const price = intent?.price
   const symbol = intent?.asset?.symbol ?? ""
   const fee = x402?.protocolFee
+  const unit = price?.per === "token" ? price.outputUnit : undefined
+  const perUnit = unit?.unit && unit.tokensPerUnit && price?.outputPerMillion
+    ? pricePerUnit(price.outputPerMillion, unit.tokensPerUnit)
+    : undefined
+  const judges = intent?.budget?.acceptedJudges
   const launchEnds = fee?.launchRate?.endsAt ? new Date(fee.launchRate.endsAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : ""
 
   return (
@@ -74,6 +91,12 @@ export function AgentAdlCard({ wallet }: { wallet: string }) {
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         {price?.per === "token" ? (
           <>
+            {perUnit && unit?.unit ? (
+              <div data-testid="agent-adl-unit-price">
+                <dt className="text-xs uppercase tracking-wider text-gray-500">Price per {unit.unit}</dt>
+                <dd className="mt-1 text-white">{perUnit} {symbol}</dd>
+              </div>
+            ) : null}
             <div>
               <dt className="text-xs uppercase tracking-wider text-gray-500">Price per million tokens</dt>
               <dd className="mt-1 text-white">{price.inputPerMillion} in / {price.outputPerMillion} out {symbol}</dd>
@@ -93,6 +116,15 @@ export function AgentAdlCard({ wallet }: { wallet: string }) {
           <dt className="text-xs uppercase tracking-wider text-gray-500">Settlement</dt>
           <dd className="mt-1 text-white">{intent?.settlement === "metered-escrow" ? "Metered escrow: pay for the tokens used" : intent?.settlement === "escrow" ? "Escrow" : intent?.settlement ?? ""}</dd>
         </div>
+        {judges ? (
+          <div data-testid="agent-adl-budgets">
+            <dt className="text-xs uppercase tracking-wider text-gray-500">Budgets</dt>
+            <dd className="mt-1 text-white">
+              {judges.length === 0 ? "Takes Budgets with no judge" : `Takes Budgets, with no judge or ${judges.length === 1 ? "its accepted judge" : `one of its ${judges.length} accepted judges`}`}
+              {intent?.budget?.minReservation ? `. Smallest share ${intent.budget.minReservation} ${symbol}` : ""}
+            </dd>
+          </div>
+        ) : null}
         <div>
           <dt className="text-xs uppercase tracking-wider text-gray-500">Protocol fee</dt>
           <dd className="mt-1 text-white">
