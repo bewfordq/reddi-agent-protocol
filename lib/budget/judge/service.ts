@@ -18,6 +18,7 @@ import { bearerMatchesSecret } from "@/lib/http/cron-auth";
 import type { JudgeChain } from "./chain";
 import type { JudgeSigner } from "./kms";
 import { runJudgePass, ruleByHand, type JudgeDeps } from "./pass";
+import type { PriceSource } from "./price";
 import { MAX_RECEIPT_CHARS, readSliceReceipt, type JudgeNetwork } from "./receipts";
 import { appendOverride, type JudgeStore, type SliceKey } from "./store";
 import { JUDGE_RULE_VERSION } from "./rule";
@@ -31,6 +32,8 @@ export type JudgeContext = {
   /** The judge's address, even when it cannot sign (health shows it). */
   address: PublicKey | undefined;
   env: Record<string, string | undefined>;
+  /** The provider's listed price, from the app (`BUDGET_JUDGE_APP_URL`). Undefined: no price is checked. */
+  priceFor?: PriceSource;
   notify(subject: string, text: string): Promise<boolean>;
 };
 
@@ -54,7 +57,7 @@ export function judgeDeps(ctx: JudgeContext): JudgeDeps | string {
   if (!ctx.chain) return "chain_not_configured";
   if (!ctx.store) return "store_not_configured";
   if (!ctx.signer) return "key_not_configured";
-  return { chain: ctx.chain, store: ctx.store, signer: ctx.signer, programId: ctx.programId, network: ctx.network, env: ctx.env, notify: ctx.notify };
+  return { chain: ctx.chain, store: ctx.store, signer: ctx.signer, programId: ctx.programId, network: ctx.network, env: ctx.env, notify: ctx.notify, ...(ctx.priceFor ? { priceFor: ctx.priceFor } : {}) };
 }
 
 export async function handleHealth(ctx: JudgeContext): Promise<Response> {
@@ -75,6 +78,7 @@ export async function handleHealth(ctx: JudgeContext): Promise<Response> {
     judge: ctx.address?.toBase58() ?? null,
     rule: JUDGE_RULE_VERSION,
     balanceLamports,
+    priceCheck: Boolean(ctx.priceFor && ctx.chain?.blockTime),
     opsOverride: Boolean(ctx.env.BUDGET_JUDGE_OPS_SECRET && ctx.env.BUDGET_JUDGE_OPS_SECRET.trim().length >= 32),
   });
 }

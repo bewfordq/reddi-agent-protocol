@@ -17,6 +17,14 @@
  * - When the window ends, the program refunds the payer in full without a
  *   ruling, and the judge leaves the slice alone.
  *
+ * Rule version 2 holds a provider's receipts to its listed price (`./price`).
+ * The pass gives the rule a price only when the listing's terms last changed
+ * before the Budget opened (by the chain's time for the Budget's opening slot)
+ * and the price is in the Budget's token. Otherwise the ruling is made without
+ * a price and says why. When the reason is that the listing changed after the
+ * Budget opened, the operator is told, so a provider cannot quietly escape the
+ * check by editing its listing.
+ *
  * A held slice is never ruled automatically. Fails closed: a slice whose log
  * cannot be read is treated as held, evidence that cannot be read waits for
  * the next pass, and a signature that does not match the judge's address
@@ -29,8 +37,9 @@ import { ESCROW_PROTOCOL_TREASURY, treasuryTokenAccount } from "@redditech/x402-
 import { decodeBudget, decodeReservation, judgeEnds, reservationAddress, resolveInstruction, type BudgetAccount, type ReservationAccount } from "@redditech/x402-solana/budget";
 import type { JudgeChain } from "./chain";
 import { signAsJudge, type JudgeSigner } from "./kms";
+import type { PriceSource } from "./price";
 import type { JudgeNetwork } from "./receipts";
-import { decideRuling, JUDGE_RULE_VERSION, type Ruling } from "./rule";
+import { decideRuling, JUDGE_RULE_VERSION, type RulePrice, type Ruling } from "./rule";
 import { heldBy, type JudgeLogRow, type JudgeStore, type SliceKey } from "./store";
 
 export const MEMO_PROGRAM_ID = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
@@ -50,6 +59,8 @@ export type JudgeDeps = {
   programId: PublicKey;
   network: JudgeNetwork;
   env: Record<string, string | undefined>;
+  /** The provider's listed price (`./price`). Without it no price is checked. */
+  priceFor?: PriceSource;
   /** Tells the operator (hello@ by email). Resolves false when nothing took it. */
   notify(subject: string, text: string): Promise<boolean>;
   nowMs?: () => number;
@@ -177,6 +188,30 @@ async function tell(deps: JudgeDeps, slice: SliceKey, rows: JudgeLogRow[], reaso
   await deps.store.append({ ...slice, kind: "alert", reason, detail: { told } });
 }
 
+/** How long before the Budget opened a listing's terms must have last changed for its price to count: room for the two clocks to differ. */
+export const PRICE_SETTLED_BEFORE_OPEN_MS = 5 * 60 * 1000;
+
+/**
+ * The price the rule may hold this slice's receipts to: the provider's listed
+ * price, if it is in the Budget's token and has not changed since before the
+ * Budget opened. Never throws.
+ */
+export async function slicePrice(found: Found, deps: JudgeDeps): Promise<RulePrice> {
+  if (!deps.priceFor) return { known: false, why: "no_price_source" };
+  if (!deps.chain.blockTime) return { known: false, why: "budget_open_time_unknown" };
+  try {
+    const listed = await deps.priceFor(found.reservation.payee.toBase58());
+    if (!listed) return { known: false, why: "listed_price_unreadable" };
+    if (listed.mint !== found.budget.mint?.toBase58()) return { known: false, why: "price_in_another_token" };
+    const opened = await deps.chain.blockTime(found.budget.createdSlot);
+    if (opened === null || !Number.isFinite(opened) || opened <= 0) return { known: false, why: "budget_open_time_unknown" };
+    if (listed.changedAtMs > opened * 1000 - PRICE_SETTLED_BEFORE_OPEN_MS) return { known: false, why: "terms_changed_after_budget_opened" };
+    return { known: true, price: listed.price, ...(listed.mint ? { mint: listed.mint } : {}) };
+  } catch {
+    return { known: false, why: "listed_price_unreadable" };
+  }
+}
+
 /** Judges one disputed slice found on chain. */
 async function judgeSlice(found: Found, slot: bigint, deps: JudgeDeps): Promise<SliceOutcome> {
   const { budgetKey, budget, reservation } = found;
@@ -209,10 +244,13 @@ async function judgeSlice(found: Found, slot: bigint, deps: JudgeDeps): Promise<
 
   let ruling: Ruling;
   try {
-    const [signedCalls, receipts] = await Promise.all([deps.store.signedCalls(slice), deps.store.receipts(slice, RECEIPTS_READ)]);
-    ruling = decideRuling({ slice: { network: deps.network, ...slice, reservation: reservationAddress(budgetKey, reservation.payee, deps.programId).toBase58(), payer: budget.payer.toBase58() }, posted: reservation.finalAmount, signedCalls, receipts });
+    const [signedCalls, receipts, price] = await Promise.all([deps.store.signedCalls(slice), deps.store.receipts(slice, RECEIPTS_READ), slicePrice(found, deps)]);
+    ruling = decideRuling({ slice: { network: deps.network, ...slice, reservation: reservationAddress(budgetKey, reservation.payee, deps.programId).toBase58(), payer: budget.payer.toBase58() }, posted: reservation.finalAmount, signedCalls, receipts, price });
   } catch {
     return { ...slice, status: "evidence_unreadable" };
+  }
+  if (ruling.priceCheck?.status === "not_checked" && ruling.priceCheck.why === "terms_changed_after_budget_opened") {
+    await tell(deps, slice, rows, "price_not_checked", "RAP judge: a provider's listing changed after the Budget opened", `${where}\nThe provider's listing changed after this Budget opened, so the judge cannot hold its receipts to the price the payer saw and rules on the receipts alone. Hold the slice if you want to rule it by hand.`);
   }
   // A ruling short of the post waits for the provider's evidence until the evidence window ends.
   if (ruling.payout < reservation.finalAmount && slot < w.evidenceEnds) return { ...slice, status: "waiting_for_evidence", payout: ruling.payout.toString() };
@@ -226,7 +264,7 @@ async function judgeSlice(found: Found, slot: bigint, deps: JudgeDeps): Promise<
     ...slice,
     kind: "ruling",
     reason: ruling.reason,
-    detail: { by: "rule", rule: ruling.rule, basis: ruling.basis, posted: reservation.finalAmount.toString(), payout: ruling.payout.toString(), evidenceHash: ruling.evidenceHash, receipt: ruling.receipt ? { ...ruling.receipt, cumulativeCost: ruling.receipt.cumulativeCost.toString() } : null, setAside: ruling.setAside, signature: sent.signature },
+    detail: { by: "rule", rule: ruling.rule, basis: ruling.basis, posted: reservation.finalAmount.toString(), payout: ruling.payout.toString(), evidenceHash: ruling.evidenceHash, receipt: ruling.receipt ? { ...ruling.receipt, cumulativeCost: ruling.receipt.cumulativeCost.toString() } : null, priceCheck: ruling.priceCheck ? ("ceiling" in ruling.priceCheck ? { status: ruling.priceCheck.status, ceiling: ruling.priceCheck.ceiling.toString() } : ruling.priceCheck) : null, setAside: ruling.setAside, signature: sent.signature },
   });
   await deps.notify("RAP judge ruled a dispute", `${where}\nPaid to the provider: ${ruling.payout} (before the protocol fee). ${ruling.reason}\nTransaction: ${sent.signature}`).catch(() => false);
   return { ...slice, status: "ruled", payout: ruling.payout.toString(), signature: sent.signature };

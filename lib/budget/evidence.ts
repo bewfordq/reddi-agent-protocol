@@ -4,7 +4,9 @@ import "server-only";
  * What the payer sees beside each posted share before deciding to dispute it (#1157): how many
  * calls their Budget signed to that provider, and what the provider's latest receipt says it
  * served and costs. When the Budget's judge is the RAP judge, it also says what that judge would
- * pay if the share were disputed now, by the same rule (`decideRuling`, rap-judge-rule/1).
+ * pay if the share were disputed now, by the same rule (`decideRuling`, rap-judge-rule/2) on
+ * the receipts alone. The judge may also hold the receipts to the provider's listed price, which
+ * can only lower what it pays, so the page says "at most".
  *
  * Counts and totals only: no request hashes or receipt bodies leave the server.
  */

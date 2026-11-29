@@ -19,7 +19,7 @@ full.
 The RAP judge answers one question: **did the provider serve the calls it charged
 for?** It does not judge answer quality in V1.
 
-## Rule `rap-judge-rule/1` (`lib/budget/judge/rule.ts`)
+## Rule `rap-judge-rule/2` (`lib/budget/judge/rule.ts`)
 
 1. Take every receipt the judge holds for the slice: the copy of each call's
    `x-reddi-provider-receipt` the relay saved, and any receipt the provider sent to the
@@ -34,9 +34,30 @@ for?** It does not judge answer quality in V1.
 4. Of the receipts that count, the latest (most calls served) decides: the provider gets
    the smaller of its post and the receipt's `cumulativeCost`.
 5. With no receipt that counts, the provider gets 0, as when nobody rules.
+6. Version 2 (owner decision, 29 November 2026): the receipt's `cumulativeCost` counts
+   only up to what the provider's own listed price makes of the tokens that receipt
+   states (`cumulativeInputTokens`, `cumulativeOutputTokens`), plus one base unit a call
+   for rounding. The price is the per-token price in the provider's listed ADL document,
+   read from the app's public route (`GET /api/listings/{wallet}/adl?format=json`,
+   `lib/budget/judge/price.ts`). It is used only when all of these hold: the document
+   passes ADL Level 3, is live, is for this network and names the provider as the wallet
+   paid; its price is in the Budget's token; and the listing's terms last changed at
+   least 5 minutes before the Budget opened (`adl_changed_at`, against the chain's time
+   for the Budget's opening slot), so it is the price the payer could see. Otherwise step
+   4 stands alone and the ruling's log row says why the price was not checked
+   (`priceCheck`). A price never raises a payout. When the reason is that the listing
+   changed after the Budget opened, the operator is emailed and can hold the slice and
+   rule it by hand.
+
+The price check holds a receipt to the listed price for the tokens the provider says it
+served. It does not check the token counts themselves: those are the provider's signed
+statement, as in version 1. A provider that charges above its listing (for example a desk
+whose own price setting is ahead of its listing) is paid at the listed price in a dispute.
+Media priced per second, image, character or page is counted in output tokens
+(`price.outputUnit`), so the same check covers it.
 
 The ruling is the same whoever disputes and however often. Each ruling transaction
-carries a memo `rap-judge rap-judge-rule/1 <evidence hash>`, and the judge's log
+carries a memo `rap-judge rap-judge-rule/2 <evidence hash>`, and the judge's log
 (`budget_judge_log`) keeps the evidence hash, the receipt it rested on and why other
 receipts were set aside.
 
@@ -90,6 +111,7 @@ release a dispute.
 | `BUDGET_JUDGE_SECRET_KEY` | The judge's keypair as `solana-keygen` writes it (a JSON array of 64 bytes). Sensitive, Production only, set by Nissan; never stored anywhere else but 1Password |
 | `BUDGET_JUDGE_ADDRESS` | The key's public address; the key must derive it, and every signature is checked against it |
 | `BUDGET_JUDGE_PROGRAM_ID`, `BUDGET_JUDGE_RPC_URL` | Required on mainnet; devnet defaults to `config/networks/devnet.json` and the public RPC |
+| `BUDGET_JUDGE_APP_URL` | The origin of the app that lists this network's providers (https, no path), for the price check of rule version 2. Unset: no price is checked and the judge rules on receipts alone. `/api/v1/health` shows `priceCheck` |
 | `BUDGET_JUDGE_CRON_SECRET` | The pass; also the repository secret of the same name, with variable `BUDGET_JUDGE_ORIGIN` (`.github/workflows/budget-judge-pass.yml`) |
 | `BUDGET_JUDGE_OPS_SECRET` | The override, at least 32 characters; saved in 1Password |
 | `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Devnet: the call log, receipts and the judge's log (tables in `public`) |

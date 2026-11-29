@@ -2,14 +2,17 @@
  * @jest-environment node
  */
 import { createHash, createPrivateKey, generateKeyPairSync, sign as nodeSign } from "crypto";
+import { TOKEN_PROGRAM_ID as TOKEN_PROGRAM } from "@solana/spl-token";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { signReddiReceiptV2, type ReddiReceiptV2 } from "@redditech/agent-protocol";
 import { BUDGET_DISCRIMINATORS, reservationAddress } from "@redditech/x402-solana/budget";
 import type { ChainAccount, JudgeChain } from "@/lib/budget/judge/chain";
 import { ed25519Verifies, readJudgeSigner, signAsJudge, type JudgeSigner } from "@/lib/budget/judge/kms";
-import { judgeWindows, MEMO_PROGRAM_ID, ruleByHand, runJudgePass, type JudgeDeps } from "@/lib/budget/judge/pass";
+import { buildProviderAdl } from "@redditech/agent-protocol/adl";
+import { judgeWindows, MEMO_PROGRAM_ID, PRICE_SETTLED_BEFORE_OPEN_MS, ruleByHand, runJudgePass, type JudgeDeps } from "@/lib/budget/judge/pass";
+import { judgeAppOrigin, priceCeiling, priceSourceFromApp, readListedPrice, type ListedPrice } from "@/lib/budget/judge/price";
 import { readSliceReceipt, type SliceExpectation } from "@/lib/budget/judge/receipts";
-import { decideRuling, JUDGE_RULE_VERSION } from "@/lib/budget/judge/rule";
+import { decideRuling, JUDGE_RULE_VERSION, type RulePrice } from "@/lib/budget/judge/rule";
 import { handleCron, handleEvidence, handleHealth, handleOps, type JudgeContext } from "@/lib/budget/judge/service";
 import { appendOverride, heldBy, MemoryJudgeStore, type SliceKey } from "@/lib/budget/judge/store";
 
@@ -75,7 +78,7 @@ function reservationBytes(o: { budget: PublicKey; payee: PublicKey; final: bigin
 
 type World = Awaited<ReturnType<typeof world>>;
 
-async function world(opts: { posted?: bigint; judgeIsOther?: boolean } = {}) {
+async function world(opts: { posted?: bigint; judgeIsOther?: boolean; mint?: PublicKey } = {}) {
   const payer = Keypair.generate().publicKey;
   const provider = Keypair.generate();
   const budget = Keypair.generate().publicKey;
@@ -83,7 +86,7 @@ async function world(opts: { posted?: bigint; judgeIsOther?: boolean } = {}) {
   const reservation = reservationAddress(budget, provider.publicKey, PROGRAM);
   const posted = opts.posted ?? BigInt(1_000);
   const accounts = new Map<string, Buffer>();
-  accounts.set(budget.toBase58(), budgetBytes({ payer, judge: opts.judgeIsOther ? Keypair.generate().publicKey : judge.address }));
+  accounts.set(budget.toBase58(), budgetBytes({ payer, judge: opts.judgeIsOther ? Keypair.generate().publicKey : judge.address, ...(opts.mint ? { mint: opts.mint } : {}) }));
   accounts.set(reservation.toBase58(), reservationBytes({ budget, payee: provider.publicKey, final: posted }));
   let slot = DISPUTED + BigInt(100);
   const sent: Transaction[] = [];
@@ -92,6 +95,7 @@ async function world(opts: { posted?: bigint; judgeIsOther?: boolean } = {}) {
     slot: async () => slot,
     disputedReservations: async () => [...accounts.entries()].filter(([, d]) => d.length === 147 && d[144] === 2).map(([k, d]) => ({ address: new PublicKey(k), data: d })),
     readAccount: async (k: PublicKey): Promise<ChainAccount | null> => {
+      if (opts.mint && k.equals(opts.mint)) return { owner: TOKEN_PROGRAM, data: Buffer.alloc(82), lamports: 1 };
       const d = accounts.get(k.toBase58());
       return d ? { owner: PROGRAM, data: d, lamports: 1 } : null;
     },
@@ -111,14 +115,15 @@ async function world(opts: { posted?: bigint; judgeIsOther?: boolean } = {}) {
   const slice: SliceKey = { budget: budget.toBase58(), createdSlot: CREATED.toString(), payee: provider.publicKey.toBase58() };
   const deps: JudgeDeps = { chain, store, signer: judge, programId: PROGRAM, network: "solana-devnet", env: ENV, notify: async (s) => (notes.push(s), true) };
   const providerKey = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(provider.secretKey.subarray(0, 32))]), format: "der", type: "pkcs8" });
-  async function receipt(o: { sequence: number; cumulativeCost: bigint; body: string; signer?: typeof providerKey; providerId?: string; budgetAddress?: string }) {
+  async function receipt(o: { sequence: number; cumulativeCost: bigint; body: string; signer?: typeof providerKey; providerId?: string; budgetAddress?: string; outputTokens?: number }) {
+    const out = o.outputTokens ?? 5 * o.sequence;
     const r: ReddiReceiptV2 = {
       schemaVersion: "reddi.receipt.v2",
       providerId: o.providerId ?? provider.publicKey.toBase58(),
       declaredModel: "mid-tier",
       requestHash: sha(o.body),
       responseHash: sha(`answer ${o.body}`),
-      session: { escrow: reservation.toBase58(), payer: payer.toBase58(), network: "solana-devnet", currency: "SOL", maxAmount: "5000000", sequence: String(o.sequence), inputTokens: "10", outputTokens: "5", cumulativeInputTokens: String(10 * o.sequence), cumulativeOutputTokens: String(5 * o.sequence), cumulativeCost: o.cumulativeCost.toString(), ...(o.sequence > 1 ? { previousReceiptHash: sha(`receipt ${o.sequence - 1}`) } : {}), closed: false },
+      session: { escrow: reservation.toBase58(), payer: payer.toBase58(), network: "solana-devnet", ...(opts.mint ? { currency: "USDC", mint: opts.mint.toBase58() } : { currency: "SOL" }), maxAmount: "5000000", sequence: String(o.sequence), inputTokens: "10", outputTokens: "5", cumulativeInputTokens: String(10 * o.sequence), cumulativeOutputTokens: String(out), cumulativeCost: o.cumulativeCost.toString(), ...(o.sequence > 1 ? { previousReceiptHash: sha(`receipt ${o.sequence - 1}`) } : {}), closed: false },
       budget: { address: o.budgetAddress ?? budget.toBase58(), createdSlot: CREATED.toString(), reservation: reservation.toBase58() },
       issuedAt: "2026-11-26T01:00:00.000Z",
     };
@@ -276,9 +281,9 @@ describe("RAP judge: the pass", () => {
     expect(tx.feePayer!.equals(w.judge.address)).toBe(true);
     expect(resolvePayout(tx)).toBe(BigInt(1_000));
     const memo = tx.instructions.find((i) => i.programId.equals(MEMO_PROGRAM_ID))!;
-    expect(memo.data.toString()).toMatch(/^rap-judge rap-judge-rule\/1 [0-9a-f]{64}$/);
+    expect(memo.data.toString()).toMatch(/^rap-judge rap-judge-rule\/2 [0-9a-f]{64}$/);
     const ruling = w.store.rows.find((r) => r.kind === "ruling")!;
-    expect(ruling.detail).toMatchObject({ by: "rule", payout: "1000", basis: "evidence" });
+    expect(ruling.detail).toMatchObject({ by: "rule", payout: "1000", basis: "evidence", priceCheck: { status: "not_checked", why: "no_price_source" } });
     expect(w.notes).toEqual(["RAP judge: a Budget slice was disputed", "RAP judge ruled a dispute"]);
   });
 
@@ -412,5 +417,192 @@ describe("RAP judge: routes", () => {
     expect(heldBy(await w.store.log(w.slice), w.slice, ENV)).toBe("looking");
     const ruled = await handleOps(post({ action: "rule", budget: w.slice.budget, payee: w.slice.payee, payout: "250", reason: "agreed with both" }, OPS), ctx);
     expect(await ruled.json()).toMatchObject({ status: "ruled", payout: "250" });
+  });
+});
+
+/** 10 base units an input token, 20 an output token: a call of 10 in and 5 out costs 200. */
+const PRICE = { currency: "USDC", inputPerMillion: "10", outputPerMillion: "20" };
+const OPENED_S = 1_795_000_000;
+
+describe("RAP judge: the listed price (rule version 2)", () => {
+  const mint = Keypair.generate().publicKey;
+  const known = (m: PublicKey = mint): RulePrice => ({ known: true, price: PRICE, mint: m.toBase58() });
+  async function rule(w: World, receipts: string[], price: RulePrice | undefined, posted = BigInt(1_000)) {
+    return decideRuling({ slice: w.expectation, posted, signedCalls: await w.store.signedCalls(w.slice), receipts, ...(price ? { price } : {}) });
+  }
+
+  it("lets the receipt's cost stand when the listed price allows it", async () => {
+    const w = await world({ mint });
+    ["b1", "b2"].forEach(w.call);
+    // Two calls of 10 in and 5 out cost 400; the ceiling adds one base unit a call for rounding.
+    const r = await rule(w, [await w.receipt({ sequence: 2, cumulativeCost: BigInt(400), body: "b2" })], known());
+    expect(r).toMatchObject({ payout: BigInt(400), priceCheck: { status: "within", ceiling: BigInt(402) } });
+    const atCeiling = await rule(w, [await w.receipt({ sequence: 2, cumulativeCost: BigInt(402), body: "b2" })], known());
+    expect(atCeiling).toMatchObject({ payout: BigInt(402), priceCheck: { status: "within" } });
+  });
+
+  it("counts a receipt's cost only up to what the listed price makes of its tokens", async () => {
+    const w = await world({ mint });
+    ["b1", "b2"].forEach(w.call);
+    const receipts = [await w.receipt({ sequence: 2, cumulativeCost: BigInt(900), body: "b2" })];
+    const r = await rule(w, receipts, known());
+    expect(r).toMatchObject({ basis: "evidence", payout: BigInt(402), priceCheck: { status: "capped", ceiling: BigInt(402) }, receipt: { cumulativeCost: BigInt(900) } });
+    expect(r.reason).toContain("at its listed price");
+    // The same receipts without a price rule as version 1 did.
+    const plain = await rule(w, receipts, undefined);
+    expect(plain).toMatchObject({ payout: BigInt(900), priceCheck: { status: "not_checked", why: "no_price_given" } });
+    expect(plain.evidenceHash).not.toBe(r.evidenceHash);
+  });
+
+  it("never raises a payout: the post still bounds it, and a cheap receipt is paid as it reads", async () => {
+    const w = await world({ mint });
+    ["b1", "b2"].forEach(w.call);
+    const cheap = await rule(w, [await w.receipt({ sequence: 2, cumulativeCost: BigInt(100), body: "b2" })], known());
+    expect(cheap).toMatchObject({ payout: BigInt(100), priceCheck: { status: "within" } });
+    const low = await rule(w, [await w.receipt({ sequence: 2, cumulativeCost: BigInt(900), body: "b2" })], known(), BigInt(300));
+    expect(low).toMatchObject({ payout: BigInt(300), priceCheck: { status: "capped" } });
+  });
+
+  it("does not check a price it was not given, in another token, or for a receipt without token totals", async () => {
+    const w = await world({ mint });
+    w.call("b1");
+    const receipts = [await w.receipt({ sequence: 1, cumulativeCost: BigInt(900), body: "b1" })];
+    expect(await rule(w, receipts, { known: false, why: "terms_changed_after_budget_opened" })).toMatchObject({ payout: BigInt(900), priceCheck: { status: "not_checked", why: "terms_changed_after_budget_opened" } });
+    expect(await rule(w, receipts, known(Keypair.generate().publicKey))).toMatchObject({ payout: BigInt(900), priceCheck: { status: "not_checked", why: "price_in_another_token" } });
+    const sol = await world();
+    sol.call("b1");
+    expect(await rule(sol, [await sol.receipt({ sequence: 1, cumulativeCost: BigInt(900), body: "b1" })], known())).toMatchObject({ payout: BigInt(900), priceCheck: { status: "not_checked", why: "price_in_another_token" } });
+    expect((await rule(w, [], known())).priceCheck).toBeUndefined();
+  });
+
+  it("names the price in the evidence hash", async () => {
+    const w = await world({ mint });
+    w.call("b1");
+    const receipts = [await w.receipt({ sequence: 1, cumulativeCost: BigInt(900), body: "b1" })];
+    const a = await rule(w, receipts, known());
+    const b = await rule(w, receipts, { known: true, price: { ...PRICE, outputPerMillion: "40" }, mint: mint.toBase58() });
+    expect(a.payout).toBe(BigInt(201));
+    expect(b.payout).toBe(BigInt(301));
+    expect(b.evidenceHash).not.toBe(a.evidenceHash);
+    expect((await rule(w, receipts, known())).evidenceHash).toBe(a.evidenceHash);
+  });
+
+  it("works out the most a set of tokens can cost, or nothing for counts it cannot take", () => {
+    expect(priceCeiling(PRICE, { input: BigInt(20), output: BigInt(10) }, 2)).toBe(BigInt(402));
+    expect(priceCeiling(PRICE, { input: BigInt(0), output: BigInt(0) }, 1)).toBe(BigInt(1));
+    expect(priceCeiling(PRICE, { input: BigInt(2) ** BigInt(60), output: BigInt(1) }, 1)).toBeUndefined();
+    expect(priceCeiling(PRICE, { input: BigInt(1), output: BigInt(1) }, 0)).toBeUndefined();
+    expect(priceCeiling({ ...PRICE, currency: "DOGE" }, { input: BigInt(1), output: BigInt(1) }, 1)).toBeUndefined();
+  });
+});
+
+describe("RAP judge: reading the listed price from the app", () => {
+  const mint = Keypair.generate().publicKey.toBase58();
+  const payee = Keypair.generate().publicKey.toBase58();
+  const adl = (over: Partial<Parameters<typeof buildProviderAdl>[0]> = {}) =>
+    buildProviderAdl({ name: "Desk", model: "mid-tier", network: "solana-devnet", currency: "USDC", mint, payTo: payee, price: { per: "token", inputPerMillion: "10", outputPerMillion: "20", maxPerCall: "1" }, ...over });
+  const answer = (over: Record<string, unknown> = {}) => ({ ok: true, wallet: payee, network: "solana-devnet", source: "provider", level: 3, status: "pass", changedAt: "2026-11-20T00:00:00.000Z", adl: adl(), ...over });
+
+  it("takes a Level 3 per-token price for the provider on this network, with its change time", () => {
+    expect(readListedPrice(answer(), payee, "solana-devnet")).toEqual({ price: PRICE, mint, changedAtMs: Date.parse("2026-11-20T00:00:00.000Z") });
+  });
+
+  it("takes nothing else", () => {
+    const other = Keypair.generate().publicKey.toBase58();
+    expect(readListedPrice(answer(), other, "solana-devnet")).toBeUndefined();
+    expect(readListedPrice(answer(), payee, "solana-mainnet-beta")).toBeUndefined();
+    expect(readListedPrice(answer({ changedAt: undefined }), payee, "solana-devnet")).toBeUndefined();
+    expect(readListedPrice(answer({ changedAt: "soon" }), payee, "solana-devnet")).toBeUndefined();
+    expect(readListedPrice(answer({ status: "fail" }), payee, "solana-devnet")).toBeUndefined();
+    expect(readListedPrice(answer({ level: 2 }), payee, "solana-devnet")).toBeUndefined();
+    expect(readListedPrice(answer({ ok: false }), payee, "solana-devnet")).toBeUndefined();
+    expect(readListedPrice(answer({ adl: adl({ payTo: other }) }), payee, "solana-devnet")).toBeUndefined();
+    expect(readListedPrice(answer({ adl: adl({ price: { per: "call", amount: "1" } }) }), payee, "solana-devnet")).toBeUndefined();
+    expect(readListedPrice(answer({ adl: adl({ mode: "dry-run" }) }), payee, "solana-devnet")).toBeUndefined();
+    expect(readListedPrice(answer({ adl: { apiVersion: "x" } }), payee, "solana-devnet")).toBeUndefined();
+    expect(readListedPrice(answer({ adl: null }), payee, "solana-devnet")).toBeUndefined();
+    expect(readListedPrice("nope", payee, "solana-devnet")).toBeUndefined();
+  });
+
+  it("asks only an https origin, and only for a wallet address", async () => {
+    expect(judgeAppOrigin({ BUDGET_JUDGE_APP_URL: " https://app.example.com/ " })).toBe("https://app.example.com");
+    for (const bad of [undefined, "", "http://app.example.com", "https://app.example.com/path", "https://u:p@app.example.com", "https://app.example.com?x=1", "not a url"]) {
+      expect(judgeAppOrigin({ BUDGET_JUDGE_APP_URL: bad })).toBeUndefined();
+    }
+    const asked: string[] = [];
+    const reply = (status: number, text: string) => async (url: string) => (asked.push(url), { ok: status === 200, status, text: async () => text });
+    expect(await priceSourceFromApp("https://app.example.com", "solana-devnet", reply(200, JSON.stringify(answer())))(payee)).toMatchObject({ price: PRICE, mint });
+    expect(asked).toEqual([`https://app.example.com/api/listings/${payee}/adl?format=json`]);
+    expect(await priceSourceFromApp("https://app.example.com", "solana-devnet", reply(404, "{}"))(payee)).toBeUndefined();
+    expect(await priceSourceFromApp("https://app.example.com", "solana-devnet", reply(200, "<html>"))(payee)).toBeUndefined();
+    expect(await priceSourceFromApp("https://app.example.com", "solana-devnet", async () => { throw new Error("down"); })(payee)).toBeUndefined();
+    expect(await priceSourceFromApp("https://app.example.com", "solana-devnet", reply(200, "{}"))("../../admin")).toBeUndefined();
+    expect(asked).toHaveLength(3);
+  });
+});
+
+describe("RAP judge: the pass with a listed price", () => {
+  const mint = Keypair.generate().publicKey;
+  const listed = (over: Partial<ListedPrice> = {}): ListedPrice => ({ price: PRICE, mint: mint.toBase58(), changedAtMs: OPENED_S * 1000 - PRICE_SETTLED_BEFORE_OPEN_MS - 1, ...over });
+  async function priced(source: JudgeDeps["priceFor"], blockTime: JudgeChain["blockTime"] = async () => OPENED_S) {
+    const w = await world({ mint });
+    ["b1", "b2"].forEach(w.call);
+    await w.store.addReceipt(w.slice, "relay", await w.receipt({ sequence: 2, cumulativeCost: BigInt(1_000), body: "b2" }));
+    const asked: bigint[] = [];
+    const chain: JudgeChain = { ...w.chain, ...(blockTime ? { blockTime: async (slot) => (asked.push(slot), blockTime(slot)) } : {}) };
+    return { w, asked, deps: { ...w.deps, chain, ...(source ? { priceFor: source } : {}) } satisfies JudgeDeps };
+  }
+  const ruledDetail = (w: World) => w.store.rows.find((r) => r.kind === "ruling")?.detail as Record<string, unknown> | undefined;
+
+  it("waits for the provider's evidence, then pays what the listed price allows", async () => {
+    const { w, asked, deps } = await priced(async () => listed());
+    const first = await runJudgePass(deps);
+    expect(first.slices[0]).toMatchObject({ status: "waiting_for_evidence", payout: "402" });
+    expect(w.sent).toHaveLength(0);
+    expect(asked).toEqual([CREATED]);
+    w.setSlot(DISPUTED + JUDGE_SLOTS / BigInt(3));
+    const second = await runJudgePass(deps);
+    expect(second.slices[0]).toMatchObject({ status: "ruled", payout: "402" });
+    expect(ruledDetail(w)).toMatchObject({ rule: "rap-judge-rule/2", payout: "402", priceCheck: { status: "capped", ceiling: "402" } });
+    expect(w.notes).not.toContain("RAP judge: a provider's listing changed after the Budget opened");
+  });
+
+  it("rules on the receipts alone, and tells the operator once, when the listing changed after the Budget opened", async () => {
+    const { w, deps } = await priced(async () => listed({ changedAtMs: OPENED_S * 1000 - PRICE_SETTLED_BEFORE_OPEN_MS + 1 }));
+    const result = await runJudgePass(deps);
+    expect(result.slices[0]).toMatchObject({ status: "ruled", payout: "1000" });
+    expect(ruledDetail(w)).toMatchObject({ payout: "1000", priceCheck: { status: "not_checked", why: "terms_changed_after_budget_opened" } });
+    expect(w.notes.filter((n) => n === "RAP judge: a provider's listing changed after the Budget opened")).toHaveLength(1);
+  });
+
+  it("rules as before when the price cannot be had", async () => {
+    const cases: [JudgeDeps["priceFor"], JudgeChain["blockTime"] | undefined, string][] = [
+      [undefined, async () => OPENED_S, "no_price_source"],
+      [async () => undefined, async () => OPENED_S, "listed_price_unreadable"],
+      [async () => { throw new Error("down"); }, async () => OPENED_S, "listed_price_unreadable"],
+      [async () => listed({ mint: Keypair.generate().publicKey.toBase58() }), async () => OPENED_S, "price_in_another_token"],
+      [async () => listed(), async () => null, "budget_open_time_unknown"],
+      [async () => listed(), async () => { throw new Error("rpc"); }, "listed_price_unreadable"],
+    ];
+    for (const [source, blockTime, why] of cases) {
+      const { w, deps } = await priced(source, blockTime);
+      const result = await runJudgePass(deps);
+      expect(result.slices[0]).toMatchObject({ status: "ruled", payout: "1000" });
+      expect(ruledDetail(w)).toMatchObject({ priceCheck: { status: "not_checked", why } });
+    }
+    // A chain that cannot tell the time: the price is never asked for.
+    const w = await world({ mint });
+    w.call("b1");
+    await w.store.addReceipt(w.slice, "relay", await w.receipt({ sequence: 1, cumulativeCost: BigInt(1_000), body: "b1" }));
+    const result = await runJudgePass({ ...w.deps, priceFor: async () => listed() });
+    expect(result.slices[0]).toMatchObject({ status: "ruled", payout: "1000" });
+    expect(ruledDetail(w)).toMatchObject({ priceCheck: { status: "not_checked", why: "budget_open_time_unknown" } });
+  });
+
+  it("health says whether a price is checked", async () => {
+    const w = await world();
+    expect(await (await handleHealth(context(w))).json()).toMatchObject({ priceCheck: false });
+    const withPrice = { ...context(w), chain: { ...w.chain, blockTime: async () => OPENED_S }, priceFor: async () => undefined };
+    expect(await (await handleHealth(withPrice)).json()).toMatchObject({ priceCheck: true });
   });
 });

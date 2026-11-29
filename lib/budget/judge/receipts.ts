@@ -33,6 +33,10 @@ export type SliceReceipt = {
   requestHash: string;
   /** SHA-256 hex identifying this receipt (its hash for v2, of its JSON for sandbox). */
   receiptHash: string;
+  /** Tokens served up to and including this call, as the provider signed them. Receipt v2 only. */
+  tokens?: { input: bigint; output: bigint };
+  /** The mint the receipt's amounts are in; undefined for SOL. Receipt v2 only. */
+  mint?: string;
 };
 
 export type SliceExpectation = {
@@ -107,7 +111,15 @@ function readV2(signed: Record<string, unknown>, expect: SliceExpectation): Rece
   if (!Number.isSafeInteger(served) || served < 1) return { ok: false, reason: "receipt_counts_invalid" };
   return {
     ok: true,
-    receipt: { kind: "receipt-v2", served, cumulativeCost: BigInt(session.cumulativeCost), requestHash: verified.receipt.requestHash, receiptHash: hashReddiReceiptV2(verified.receipt) },
+    receipt: {
+      kind: "receipt-v2",
+      served,
+      cumulativeCost: BigInt(session.cumulativeCost),
+      requestHash: verified.receipt.requestHash,
+      receiptHash: hashReddiReceiptV2(verified.receipt),
+      ...(COUNT.test(session.cumulativeInputTokens) && COUNT.test(session.cumulativeOutputTokens) ? { tokens: { input: BigInt(session.cumulativeInputTokens), output: BigInt(session.cumulativeOutputTokens) } } : {}),
+      ...(typeof session.mint === "string" ? { mint: session.mint } : {}),
+    },
   };
 }
 
