@@ -9,7 +9,7 @@ import { loadListingIndex } from "@/lib/listings/listing-index";
 import { processX402Challenge } from "@/lib/onboarding/x402-settlement";
 import { paymentNetworkForProfile, receiptHeaderForProvider } from "@/lib/payments/wallet-direct-payment";
 import { resolveNetworkProfileName } from "@/lib/config/network";
-import { readOwnListing } from "@/lib/listings/listing-store";
+import { listingNetworkForProfile, readOwnListing, readPublicListing } from "@/lib/listings/listing-store";
 import { verifyAndRecordPaidCall, type PaidCallOutcome } from "@/lib/jobs/paid-call";
 import { verifyAndRecordMeteredCall, type MeteredCallOutcome } from "@/lib/jobs/metered-call";
 import { ESCROW_PROGRAM_ID } from "@/lib/program";
@@ -733,7 +733,11 @@ async function executeWithWalletPayment(input: PlannerExecuteInput, ctx: WalletR
       // A provider's signed receipt is kept only for a recorded, delivered job, and only if it checks out.
       const receiptNetwork = paymentNetworkForProfile(resolveNetworkProfileName());
       if (recorded.recorded && paid.ok && (receiptNetwork === "solana-devnet" || receiptNetwork === "solana-mainnet-beta")) {
+        // The models the paid listing declares (its ADL's declared model). Best effort: unknown means not checked.
+        const listingNetwork = ctx.listingSource === "database" ? listingNetworkForProfile(resolveNetworkProfileName()) : undefined;
+        const paidListing = listingNetwork ? await readPublicListing(listingNetwork, ctx.selectedWallet).catch(() => undefined) : undefined;
         const kept = await checkAndStoreProviderReceipt({
+          listedModels: paidListing?.ok && paidListing.listing ? paidListing.listing.declaredModels : undefined,
           headerValue: paid.headers.get(PROVIDER_RECEIPT_HEADER),
           jobId: recorded.jobId,
           providerWallet: ctx.selectedWallet,

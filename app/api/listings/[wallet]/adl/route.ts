@@ -1,6 +1,6 @@
 import { checkAdlConformance, formatAdlDocument } from "@redditech/agent-protocol/adl";
 import { resolveNetworkProfileName } from "@/lib/config/network";
-import { listingNetworkForProfile, readPublicListing } from "@/lib/listings/listing-store";
+import { listingNetworkForProfile, readListingAdlStamp, readPublicListing } from "@/lib/listings/listing-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +12,10 @@ function refusal(status: number, code: string, message: string) {
 /**
  * GET /api/listings/{wallet}/adl: a listed provider's ADL v0.3 document, as
  * YAML (default) or, with ?format=json, as JSON with its Level 3 report and
- * whether the provider sent it or the app made it from the listing. Public.
+ * whether the provider sent it or the app made it from the listing. The JSON
+ * also says when the listing's terms last changed (`changedAt`) and what the
+ * health sweep last saw of the provider's own live document (`liveCheck`);
+ * both are left out when they are not known. Public.
  */
 export async function GET(req: Request, ctx: { params: Promise<{ wallet: string }> }) {
   const { wallet } = await ctx.params;
@@ -24,7 +27,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ wallet: string 
   const { adl, adlSource } = result.listing;
   if (new URL(req.url).searchParams.get("format") === "json") {
     const report = checkAdlConformance(adl, { requestedLevel: 3 });
-    return Response.json({ ok: true, wallet, network, source: adlSource, level: report.achievedLevel, status: report.status, adl });
+    const stamp = await readListingAdlStamp(network, wallet);
+    return Response.json({
+      ok: true, wallet, network, source: adlSource, level: report.achievedLevel, status: report.status,
+      ...(stamp ? { changedAt: stamp.changedAt, ...(stamp.liveCheck ? { liveCheck: stamp.liveCheck, liveCheckedAt: stamp.liveCheckedAt } : {}) } : {}),
+      adl,
+    });
   }
   return new Response(formatAdlDocument(adl), {
     status: 200,

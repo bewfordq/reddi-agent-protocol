@@ -73,6 +73,36 @@ do $$ declare before timestamptz; after timestamptz; begin
   select updated_at into after from public.providers where wallet = '3mL7kbtz3eK24vJ6wftjnLvhZrf93B71UEjB2DBDAddr';
   if after = before then raise exception 'updated_at did not change'; end if;
 end $$;
+-- adl_changed_at moves when the terms change, not on other edits (the health sweep's included), and a caller cannot set it.
+do $$ declare w text := '3mL7kbtz3eK24vJ6wftjnLvhZrf93B71UEjB2DBDAddr'; before timestamptz; after timestamptz; begin
+  select adl_changed_at into before from public.providers where wallet = w;
+  perform pg_sleep(0.01);
+  update public.providers set health_status = 'pass', last_seen_at = clock_timestamp(), display_name = 'A2', adl_live_check = 'match', adl_live_checked_at = clock_timestamp() where wallet = w;
+  select adl_changed_at into after from public.providers where wallet = w;
+  if after <> before then raise exception 'adl_changed_at moved on an edit that changed no terms'; end if;
+  update public.providers set adl_changed_at = '2000-01-01T00:00:00Z' where wallet = w;
+  select adl_changed_at into after from public.providers where wallet = w;
+  if after <> before then raise exception 'a caller set adl_changed_at'; end if;
+  update public.providers set price_output_per_million_base_units = price_output_per_million_base_units + 1 where wallet = w;
+  select adl_changed_at into after from public.providers where wallet = w;
+  if after = before then raise exception 'adl_changed_at did not move on a price change'; end if;
+  update public.providers set price_output_per_million_base_units = price_output_per_million_base_units - 1 where wallet = w;
+end $$;
+select pg_sleep(0.01);
+-- now() is fixed inside one block, so the ADL change is checked in its own.
+do $$ declare w text := '3mL7kbtz3eK24vJ6wftjnLvhZrf93B71UEjB2DBDAddr'; before timestamptz; after timestamptz; begin
+  select adl_changed_at into before from public.providers where wallet = w;
+  update public.providers set adl = '{"apiVersion": "reddiagent.dev/v0.3", "x": 1}'::jsonb where wallet = w;
+  select adl_changed_at into after from public.providers where wallet = w;
+  if after = before then raise exception 'adl_changed_at did not move on an ADL change'; end if;
+end $$;
+do $$ begin
+  begin
+    update public.providers set adl_live_check = 'fine' where wallet = '3mL7kbtz3eK24vJ6wftjnLvhZrf93B71UEjB2DBDAddr';
+  exception when check_violation then return;
+  end;
+  raise exception 'an unknown live ADL check value was accepted';
+end $$;
 
 -- A: signs in. Owners read their listing but never write providers directly (S5-claude-01, C7).
 reset role; set role authenticated;
@@ -172,7 +202,7 @@ select pg_temp.expect_error('anon reads owner_user_id', 'select owner_user_id fr
 do $$ begin
   perform wallet, display_name, endpoint_url, declared_models, capabilities, price_per_call_base_units,
     price_input_per_million_base_units, price_output_per_million_base_units, price_mint, network, status,
-    health_status, last_seen_at, updated_at, adl, adl_source
+    health_status, last_seen_at, updated_at, adl, adl_source, adl_changed_at, adl_live_check, adl_live_checked_at
   from public.providers;
 end $$;
 select pg_temp.expect_denied('anon writes an attestation', $q$

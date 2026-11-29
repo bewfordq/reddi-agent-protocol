@@ -11,6 +11,10 @@ import "server-only";
  * refusals: no job for a reserve, a post, or a payout of 0, and none for a receipt that names
  * another Budget.
  *
+ * A recorded job also says whether the model the receipt states is one the provider's listing
+ * declares (its ADL's `declaredModel`), when the listing can be read and declares any. This is
+ * a flag for the operator, not a refusal: the payout is on chain and the job stands either way.
+ *
  * Runs with the Budget watcher (`/api/cron/budget-jobs`). Read-only on chain; writes only job
  * rows and the provider's stats.
  */
@@ -44,12 +48,14 @@ export interface BudgetJobsDeps extends JobStoreDeps {
   signaturesFor(address: PublicKey, limit: number): Promise<{ signature: string; err: unknown }[]>;
   getParsedTransaction(signature: string): Promise<ParsedBudgetTransaction>;
   refreshProviderStats?(provider: string): Promise<unknown>;
+  /** The models the provider's listing declares on `network`. Undefined when the listing cannot be read. */
+  listedModels?(provider: string, network: ListingNetwork): Promise<string[] | undefined>;
   /** Defaults to Date.now(). */
   now?: () => number;
 }
 
 export type SliceOutcome =
-  | { budget: string; payee: string; status: "recorded"; jobId: string; signature: string }
+  | { budget: string; payee: string; status: "recorded"; jobId: string; signature: string; declaredModel?: "listed" | "not_listed" }
   | { budget: string; payee: string; status: "already_recorded"; signature: string }
   | { budget: string; payee: string; status: "not_paid_out" | "no_receipt" | "no_payout_found" }
   | { budget: string; payee: string; status: "refused"; reason: string }
@@ -80,6 +86,14 @@ export async function recordBudgetJobs(deps: BudgetJobsDeps): Promise<SliceOutco
   return out;
 }
 
+/** Whether the receipt's model is one the listing declares. Undefined when that cannot be said: no reader, no listing, or a listing that declares none. */
+async function modelIsListed(model: string, provider: string, network: ListingNetwork, deps: BudgetJobsDeps): Promise<"listed" | "not_listed" | undefined> {
+  if (!deps.listedModels) return undefined;
+  const listed = await deps.listedModels(provider, network).catch(() => undefined);
+  if (!listed || listed.length === 0) return undefined;
+  return listed.includes(model) ? "listed" : "not_listed";
+}
+
 async function recordSlice(record: SpenderRecord, payee: string, deps: BudgetJobsDeps): Promise<SliceOutcome> {
   const budget = record.budget!;
   const createdSlot = record.createdSlot!;
@@ -105,7 +119,8 @@ async function recordSlice(record: SpenderRecord, payee: string, deps: BudgetJob
       if (result.recorded) {
         // The provider's track record counts the new job. Best effort: the job stands either way.
         if (deps.refreshProviderStats) await deps.refreshProviderStats(payee).catch(() => undefined);
-        return { ...base, status: "recorded", jobId: result.jobId, signature };
+        const declaredModel = await modelIsListed(result.receipt.declaredModel, payee, network, deps);
+        return { ...base, status: "recorded", jobId: result.jobId, signature, ...(declaredModel ? { declaredModel } : {}) };
       }
       if (result.reason === "already_recorded") return { ...base, status: "already_recorded", signature };
       // Another transaction on this reservation (a reserve, raise or post, or an earlier opening): try the next one.

@@ -178,6 +178,41 @@ describe("database listings as the planner index (#740)", () => {
     expect(await observeListedHealth()).toEqual({ source: "database", available: false, checked: 1, passed: 0, failed: 0, unrecorded: 1 });
   });
 
+  it("records whether a provider's live ADL still says what the stored one says, apart from its health", async () => {
+    const adl = { apiVersion: "reddiagent.dev/v0.3", metadata: { name: "fast" }, spec: { price: "1" } };
+    const liveUrl = "https://provider.example/v1/.well-known/adl.yaml";
+    const rows = [row({ adl, adl_source: "provider" })];
+    const { observeListedHealth, checkLiveAdl } = await import("@/lib/listings/listing-health");
+
+    // The same document with its keys in another order matches.
+    const same = mockServices({ rows, healthBody: { [liveUrl]: "spec:\n  price: '1'\nmetadata:\n  name: fast\napiVersion: reddiagent.dev/v0.3\n" } });
+    expect(await observeListedHealth()).toEqual({ source: "database", available: true, checked: 1, passed: 1, failed: 0, unrecorded: 0, adl: { checked: 1, match: 1, differs: 0, unreadable: 0 } });
+    const patches = same.filter((c) => c.init.method === "PATCH").map((c) => JSON.parse(c.init.body!));
+    expect(patches.map((b) => Object.keys(b).sort())).toEqual([["health_status", "last_seen_at"], ["adl_live_check", "adl_live_checked_at"]]);
+    expect(patches[1].adl_live_check).toBe("match");
+    expect(same.find((c) => c.url === liveUrl)!.init.redirect).toBe("manual");
+
+    const changed = mockServices({ rows, healthBody: { [liveUrl]: "apiVersion: reddiagent.dev/v0.3\nmetadata:\n  name: fast\nspec:\n  price: '2'\n" } });
+    expect(await observeListedHealth()).toMatchObject({ passed: 1, adl: { checked: 1, differs: 1 } });
+    expect(JSON.parse(changed.filter((c) => c.init.method === "PATCH")[1].init.body!).adl_live_check).toBe("differs");
+
+    mockServices({ rows, health: { [liveUrl]: 404 } });
+    expect(await observeListedHealth()).toMatchObject({ passed: 1, failed: 0, adl: { checked: 1, unreadable: 1 } });
+
+    // A listing whose document the app made has no live document to ask for, and an unhealthy one is not asked.
+    const generated = mockServices({ rows: [row({ adl, adl_source: "generated" })] });
+    expect(await observeListedHealth()).toEqual({ source: "database", available: true, checked: 1, passed: 1, failed: 0, unrecorded: 0 });
+    expect(generated.some((c) => c.url === liveUrl)).toBe(false);
+    const down = mockServices({ rows, health: { "https://provider.example/v1/healthz": 503 } });
+    expect(await observeListedHealth()).toMatchObject({ passed: 0, failed: 1 });
+    expect(down.some((c) => c.url === liveUrl)).toBe(false);
+
+    const answer = (body: string, status = 200) => async () => ({ ok: status < 300, status, text: async () => body });
+    expect(await checkLiveAdl("https://p.example/", adl, answer("- not\n- a mapping\n"))).toBe("unreadable");
+    expect(await checkLiveAdl("https://p.example/", adl, answer("a: " + "x".repeat(70_000)))).toBe("unreadable");
+    expect(await checkLiveAdl("https://p.example/", adl, async () => { throw new Error("down"); })).toBe("unreadable");
+  });
+
   it("lets only the scheduler trigger a sweep when a cron secret is set", async () => {
     const calls = mockServices();
     process.env.CRON_SECRET = "cron-secret-value";
