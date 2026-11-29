@@ -47,8 +47,11 @@ const BURN = new PublicKey('1nc1nerator11111111111111111111111111111111');
 const FIXTURE = path.join(here, 'fixtures/mainnet-mints.json');
 const snapshot = fs.existsSync(FIXTURE) ? JSON.parse(fs.readFileSync(FIXTURE, 'utf8')) : null;
 
+// RAP_BUDGET_SURFPOOL_SO: deploy that build offline instead of forking devnet
+// (audit 934d6d0 S7-B: the mainnet build, whose allowlist has no devnet USDC).
+const SO = process.env.RAP_BUDGET_SURFPOOL_SO;
 const CURRENCIES = [
-  { symbol: 'USDC (devnet)', mint: new PublicKey('4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'), program: spl.TOKEN_PROGRAM_ID },
+  ...(SO ? [] : [{ symbol: 'USDC (devnet)', mint: new PublicKey('4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'), program: spl.TOKEN_PROGRAM_ID }]),
   ...['USDC', 'AUDD', 'PYUSD', 'USDG'].map((symbol) => ({
     symbol,
     fromSnapshot: true,
@@ -141,7 +144,19 @@ async function newAgent(agentType = 0) {
 }
 
 async function startSurfnet() {
-  surfnet = Surfnet.startWithConfig({ offline: false, remoteRpcUrl: process.env.RAP_BUDGET_SURFPOOL_REMOTE ?? 'https://api.devnet.solana.com' });
+  surfnet = SO
+    ? Surfnet.startWithConfig({ offline: true })
+    : Surfnet.startWithConfig({ offline: false, remoteRpcUrl: process.env.RAP_BUDGET_SURFPOOL_REMOTE ?? 'https://api.devnet.solana.com' });
+  if (SO) {
+    surfnet.deploy({ programId: PROGRAM.toBase58(), soPath: SO });
+    surfnet.fundSol(TREASURY.toBase58(), 10_000_000);
+    surfnet.fundSol(BURN.toBase58(), 10_000_000);
+    // The pause account as `init_pause` leaves it (the admin, the Squads vault, cannot sign here).
+    const pause = PublicKey.findProgramAddressSync([Buffer.from('pause')], PROGRAM)[0];
+    const guardian = Keypair.generate().publicKey.toBuffer();
+    const data = Buffer.concat([createHash('sha256').update('account:PauseState').digest().subarray(0, 8), guardian, Buffer.alloc(16), guardian, Buffer.from([255])]);
+    surfnet.setAccount(pause.toBase58(), 1_510_320, data, PROGRAM.toBase58());
+  }
   c = new Connection(surfnet.rpcUrl, 'processed');
   assert.ok((await c.getAccountInfo(PROGRAM))?.executable, 'the escrow program is not on the fork');
   for (const symbol of ['USDC', 'AUDD', 'PYUSD', 'USDG']) {

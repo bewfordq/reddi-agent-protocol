@@ -8,6 +8,10 @@
  * `solana-mainnet-beta`. A mainnet judge rules for the program of the mainnet
  * release record and nothing else, and refuses to run on settings that belong
  * to devnet or to another project (`judgeProblems`).
+ *
+ * `BUDGET_JUDGE_APP_URL` is the origin of the app that lists this network's
+ * providers (https, no path). With it the judge holds receipts to the
+ * provider's listed price (rule version 2); without it no price is checked.
  */
 
 import { Connection, PublicKey } from "@solana/web3.js";
@@ -16,6 +20,7 @@ import mainnetRelease from "@/config/releases/v1-mainnet-83045ee.json";
 import { defaultAlertSender } from "@/lib/budget/alerts";
 import { judgeChainFor } from "./chain";
 import { readJudgeAddress, readJudgeSigner } from "./kms";
+import { judgeAppOrigin, priceSourceFromApp } from "./price";
 import type { JudgeNetwork } from "./receipts";
 import type { JudgeContext } from "./service";
 import { MAINNET_JUDGE_ROLE, judgeStore } from "./store";
@@ -87,7 +92,9 @@ export function judgeContext(env: Record<string, string | undefined> = process.e
   const chain = !refused && programId && rpc ? judgeChainFor(new Connection(rpc, "confirmed"), programId) : undefined;
   const sender = defaultAlertSender(env);
   const opsEmail = env.BUDGET_OPS_EMAIL?.trim();
+  const appOrigin = judgeAppOrigin(env);
   context = {
+    ...(network && appOrigin ? { priceFor: priceSourceFromApp(appOrigin, network) } : {}),
     network,
     programId,
     chain,

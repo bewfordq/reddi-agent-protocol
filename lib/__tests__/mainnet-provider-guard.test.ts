@@ -101,8 +101,11 @@ describe("devnet-only routes", () => {
       "/api/sandbox/v1/chat/completions",
       "/api/try/v1/status",
       "/api/pass/v1/pay",
+      "/api/onboarding/planner/execute",
+      "/api/onboarding/planner/session/close",
+      "/api/planner/tools/invoke",
     ]) expect(isDevnetOnlyApi(path)).toBe(true);
-    for (const path of ["/api/budget/v1/chat/completions", "/api/cron/budget-watch", "/api/jobs", "/api/rpc"]) expect(isDevnetOnlyApi(path)).toBe(false);
+    for (const path of ["/api/budget/v1/chat/completions", "/api/cron/budget-watch", "/api/jobs", "/api/rpc", "/api/onboarding/capabilities", "/api/plannerx"]) expect(isDevnetOnlyApi(path)).toBe(false);
   });
 
   it("takes only a plain https origin for the devnet app", () => {

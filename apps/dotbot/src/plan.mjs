@@ -47,6 +47,13 @@ export function planSlices(prices, total) {
   return { slices, sum };
 }
 
+/** A USDC amount the provider kit writes as decimal text (a receipt's budget.cost, such as "0.0864"), in base units. */
+export function usdcBaseUnits(text) {
+  const m = /^(\d+)(?:\.(\d{1,6}))?$/.exec(String(text).trim());
+  if (!m) throw new Error(`${JSON.stringify(text)} is not a USDC amount`);
+  return BigInt(m[1]) * 1_000_000n + BigInt((m[2] ?? "").padEnd(6, "0"));
+}
+
 /** USDC base units as text, such as 1.53. */
 export function usdc(baseUnits) {
   const v = BigInt(baseUnits);

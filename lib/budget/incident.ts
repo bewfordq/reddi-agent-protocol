@@ -136,7 +136,18 @@ export async function closeBudgetNow(
   } catch {
     onChain = undefined;
   }
-  if (onChain && onChain.createdSlot.toString() !== record.createdSlot) return { budget, ok: true, note: "already_closed" };
+  if (onChain && onChain.createdSlot.toString() !== record.createdSlot) {
+    // The Budget at this address is not the one the record names. If it is closed, nothing is left to close.
+    if (onChain.closed) return { budget, ok: true, note: "already_closed" };
+    // An open Budget whose `created_slot` the record does not match was NOT closed: the record's slot is outside
+    // the payer's signature, so a wrong one must never read as done (security round at 934d6d0, S7-A-05).
+    await sendBudgetAlert(
+      { audience: "operator", kind: "incident", subject: `Budget ${budget} was NOT closed: its record names another opening`, text: `The incident close skipped Budget ${budget}: the record says it was opened at slot ${record.createdSlot}, the chain says ${onChain.createdSlot.toString()}, and the Budget is still open. The record may have been changed, or the address was reused. Spending stays paused; check the record and close this Budget by hand.`, detail: { budget, recordCreatedSlot: record.createdSlot, chainCreatedSlot: onChain.createdSlot.toString(), reason: input.reason }, spenderId: record.id },
+      undefined,
+      deps,
+    );
+    return { budget, ok: false, error: "instance_mismatch" };
+  }
   if (onChain?.closed) {
     await markClosing(record, deps);
     return { budget, ok: true, note: "already_closed" };

@@ -631,6 +631,22 @@ describe("Budget incident step", () => {
     expect(sentTxs).toHaveLength(0);
   });
 
+  // Security round at 934d6d0, S7-A-05: createdSlot is outside the payer's signature.
+  it("does not report a Budget as closed when its record names another opening and the Budget is still open", async () => {
+    const { store, sent, deps, accounts, chain, sentTxs } = setup();
+    const opened = await openBudget(deps, accounts);
+    const record = (await store.byBudget(opened.budget.toBase58()))!;
+    expect((await store.update({ ...record, createdSlot: (BigInt(record.createdSlot!) + BigInt(1)).toString(), version: record.version + 1 })).ok).toBe(true);
+    const result = await closeAllBudgets({ reason: "drill", feePayer: Keypair.generate(), programId: PROGRAM, chain }, deps);
+    expect(result.results).toEqual([expect.objectContaining({ budget: opened.budget.toBase58(), ok: false, error: "instance_mismatch" })]);
+    expect(sentTxs).toHaveLength(0);
+    expect(sent.some((s) => s.to === "ops@example.com" && /NOT closed/.test(s.subject))).toBe(true);
+    // Once the Budget at the address is closed on chain, nothing is left to close.
+    accounts.set(opened.budget.toBase58(), { owner: PROGRAM, data: budgetBytes({ payer: opened.payer, spender: opened.spender, closed: true, closedSlot: CREATED + BigInt(9) }) });
+    const after = await closeAllBudgets({ reason: "drill", feePayer: Keypair.generate(), programId: PROGRAM, chain }, deps);
+    expect(after.results).toEqual([expect.objectContaining({ ok: true, note: "already_closed" })]);
+  });
+
   it("finds the pinned Budget a payer opened after its record was frozen, skips Budgets already closed, and lists what it did not reach", async () => {
     const { store, sent, deps, accounts, chain, sentTxs } = setup();
     const feePayer = Keypair.generate();

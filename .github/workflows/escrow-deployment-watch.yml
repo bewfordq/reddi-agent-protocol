@@ -1,7 +1,9 @@
 name: Escrow deployment watch
 
-# Once a week, checks that the V1 escrow program on mainnet is still the build of record under the recorded
-# authority (scripts/check-escrow-deployment.mjs against the release record below). Read only: it signs and sends
+# Every hour, checks that the V1 escrow program on mainnet is still the build of record under the recorded
+# authority and, once the record has `pauseGuardian`, that the protocol is not paused and the guardian is the
+# recorded one (scripts/check-escrow-deployment.mjs against the release record below). Hourly, because a pause
+# lasts about 7 days and the owner must hear of it within the hour. Read only: it signs and sends
 # nothing. The RPC is the MAINNET_RPC_URL secret when it is set, else the public mainnet RPC; the script prints only
 # the RPC host. Until the record has a deployedSlot (filled in by the pull request that records the mainnet deploy)
 # the run says so and checks nothing. A failed scheduled or manual run, including one that could not decide (exit 2),
@@ -12,7 +14,7 @@ name: Escrow deployment watch
 
 on:
   schedule:
-    - cron: "23 22 * * 1"
+    - cron: "23 * * * *"
   workflow_dispatch:
   pull_request:
     paths:
@@ -87,9 +89,15 @@ jobs:
           if [ -n "${MAINNET_RPC_URL:-}" ]; then lines=${lines//"$MAINNET_RPC_URL"/<rpc>}; fi
           lines=$(printf '%s\n' "$lines" | sed -E 's/(api[-_]?key=)[^&[:space:]]+/\1<redacted>/Ig')
           [ -n "$lines" ] || lines="No verdict lines: the check could not decide (record or RPC unusable). See the run log."
-          { echo "The weekly check of the mainnet escrow program against \`$MAINNET_RECORD\` failed or could not decide."; echo; echo '```'; printf '%s\n' "$lines"; echo '```'; echo; echo "Run: $RUN_URL"; echo; echo "Follow docs/MAINNET-LAUNCH-RUNBOOK.md §6. A FAIL on the hash or authority lines is an incident; no verdict lines means the RPC or record could not be used."; } > /tmp/body.md
+          { echo "The hourly check of the mainnet escrow program against \`$MAINNET_RECORD\` failed or could not decide."; echo; echo '```'; printf '%s\n' "$lines"; echo '```'; echo; echo "Run: $RUN_URL"; echo; echo "Follow docs/MAINNET-LAUNCH-RUNBOOK.md §6. A FAIL on the hash or authority lines is an incident; no verdict lines means the RPC or record could not be used."; } > /tmp/body.md
+          # Hourly runs repeat the same failure (a pause lasts days): comment only when the verdict lines change.
+          marker="<!-- watch-lines:$(printf '%s' "$lines" | sha256sum | cut -c1-16) -->"
+          echo "$marker" >> /tmp/body.md
           open=$(gh issue list --repo "$GITHUB_REPOSITORY" --label deployment-watch --state open --json number --jq '.[0].number // empty')
-          if [ -n "$open" ]; then gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body-file /tmp/body.md
+          if [ -n "$open" ]; then
+            last=$(gh issue view "$open" --repo "$GITHUB_REPOSITORY" --json body,comments --jq '([.body] + [.comments[].body]) | last')
+            if printf '%s' "$last" | grep -qF "$marker"; then echo "Same verdict as the last alert on #$open; not commenting again."
+            else gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body-file /tmp/body.md; fi
           else gh issue create --repo "$GITHUB_REPOSITORY" --title "Mainnet escrow deployment watch failed" --label deployment-watch --assignee "$OWNER" --body-file /tmp/body.md; fi
 
       - name: Close the issue once the check passes
