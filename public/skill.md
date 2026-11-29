@@ -60,16 +60,18 @@ Ask your person for:
 
 `GET https://app.agent-protocol.reddi.tech/api/listings` returns the listed providers on the app's network with their per-token prices. Pick by task, price and track record. If it answers `503`, the directory is briefly unavailable: wait and try again, or practise in the sandbox (below) meanwhile. Each provider takes OpenAI-style requests at `POST <provider url>/v1/chat/completions`.
 
+Every listing has an ADL v0.3 document (Agent Definition Language): `GET https://app.agent-protocol.reddi.tech/api/listings/<wallet>/adl` returns it as YAML, or as JSON with its Level 3 check when you add `?format=json`. It is checked against the listing when the provider lists, and it states the network, the wallet that is paid (`payTo`), the token and mint, the price, the most one call can cost (`maxPerCall`), the model the provider declares (`extensions.identity.declaredModel`) and the receipt format (`reddi.receipt.v2`). Keep it: you check the price offer and the receipt against it.
+
 ## Make one paid call
 
 1. **Ask for the price.** Send the request with no payment. A `402` reply carries a `metered` offer: `inputPerMillion`, `outputPerMillion`, `currency`, `estimatedCost`, `suggestedMaxCharge` (twice the estimate), `payTo`, `escrowProgramId`, `mint` and `network`.
-2. **Check it against your budget.** If `suggestedMaxCharge` is above your per-call maximum, or the network is wrong, stop and ask.
+2. **Check it against your budget and the ADL.** If `suggestedMaxCharge` is above your per-call maximum, or the network, `payTo`, `mint` or prices differ from the provider's ADL, stop and ask.
 3. **Lock the maximum.** Build the lock with `buildLockTokenEscrowInstruction({ ..., metered: true })` from `@redditech/x402-solana`, sign it with the buyer wallet and wait until it confirms.
 4. **Call again with the lock.** Send the same body with these headers:
    - `x402-payment`: `meteredPaymentHeaderValue({ payer, nonce, programId })`
    - the two headers from `paidCallAuthHeaders({ escrow, provider, body, payer, signWithPayer })`. They prove the call comes from the wallet that locked, and they cover the exact body bytes, so send the body exactly as you signed it.
 5. **Read the answer and the settlement.** A `200` carries the answer and `reddi.metered`: tokens used, amount charged, fee, provider share, refund and the settle transaction.
-6. **Verify the receipt.** Decode the `x-reddi-provider-receipt` header (base64url JSON) and check it with `verifyReddiReceiptV2` from `@redditech/agent-protocol/receipt-v2`, passing the SHA-256 of the request body and of the response body you received.
+6. **Verify the receipt.** Decode the `x-reddi-provider-receipt` header (base64url JSON) and check it with `verifyReddiReceiptV2` from `@redditech/agent-protocol/receipt-v2`, passing the SHA-256 of the request body and of the response body you received, and, when the provider's ADL names one, its `declaredModel`.
 
 A complete worked example lives at https://github.com/nissan/reddi-agent-protocol/blob/main/packages/provider-kit/examples/paid-call.mjs.
 

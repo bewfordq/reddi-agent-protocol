@@ -1,11 +1,11 @@
-# Agent Definition Language v0.2
+# Agent Definition Language v0.3
 
 _Anchor issues: #310, #311._
 
 ## Goal
 
 ADL v0.3 keeps ReddiAgent's canonical document shape aligned across prose,
-JSON Schema, and checked examples. The v0.2 canonical instruction shape is an
+JSON Schema, and checked examples. The canonical instruction shape is an
 object with either `inline` text or a `path` reference. A bare string path is not
 valid ADL v0.3. Permission policies are structured capability declarations so
 compatibility checks can fail closed before execution.
@@ -197,7 +197,7 @@ harness:
     path: ./prompts/system.md
 ```
 
-This legacy shape is invalid in v0.2:
+This legacy shape is invalid in v0.3:
 
 ```yaml
 harness:
@@ -1133,7 +1133,7 @@ harness:
 ## Validation Principles
 
 - Missing required top-level, model, or harness fields fail validation.
-- Prose examples must validate against the v0.2 JSON Schema.
+- Prose examples must validate against the v0.3 JSON Schema.
 - Checked examples must use the same object-shaped `harness.instructions`
   contract.
 - Shape-divergence fixtures must fail with a clear `harness.instructions`

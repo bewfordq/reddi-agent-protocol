@@ -136,6 +136,6 @@ export declare function providerTermsFromAdl(doc: AdlDocument): {
     report: AdlConformanceReport;
 };
 /** SHA-256 of the lab's ADL v0.3 JSON Schema this copy was made from. */
-export declare const ADL_V03_SCHEMA_SHA256 = "07ef5112a2efeb7db746897fab209e91de18d78a31ed8756f534a64ac21df9e0";
+export declare const ADL_V03_SCHEMA_SHA256 = "a51264d4b3853371a5c1e6655b9409e0c0df5fbf5e03418efd2d9e4709d7d694";
 /** The ADL v0.3 JSON Schema (draft 2020-12). */
 export declare const ADL_V03_SCHEMA: Record<string, unknown>;
