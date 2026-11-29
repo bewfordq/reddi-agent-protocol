@@ -5,7 +5,7 @@ import { PublicKey } from "@solana/web3.js";
 import { verifyReddiReceiptV2 } from "@redditech/agent-protocol/receipt-v2";
 import budgetProvider from "@redditech/x402-solana/budget-provider";
 import { DEVNET_GENESIS } from "./discover.mjs";
-import { FREE_CALL_MAX_TOKENS } from "./plan.mjs";
+import { FREE_CALL_MAX_TOKENS, usdcBaseUnits } from "./plan.mjs";
 
 const { budgetRequestHeaders, spenderSignedReserve } = budgetProvider;
 const sha = (text) => createHash("sha256").update(text).digest("hex");
@@ -72,7 +72,7 @@ export function createDesk({ role, listing, budget, createdSlot, spender, slice,
       const parsed = JSON.parse(text);
       const metered = parsed?.reddi?.metered;
       const content = JSON.parse(parsed?.choices?.[0]?.message?.content ?? "null");
-      calls.push({ sequence, action: instruction.action, task: instruction.task ?? content?.task, cost: metered?.budget?.cost ?? "0", outputTokens: metered?.outputTokens ?? 0, receiptHash: signed.receiptHash ?? sha(JSON.stringify(signed.receipt)) });
+      calls.push({ sequence, action: instruction.action, task: instruction.task ?? content?.task, cost: usdcBaseUnits(metered?.budget?.cost ?? "0").toString(), outputTokens: metered?.outputTokens ?? 0, receiptHash: signed.receiptHash ?? sha(JSON.stringify(signed.receipt)) });
       return { content, metered };
     }
     throw new Error(`${listing.displayName} call ${sequence} kept failing`);
