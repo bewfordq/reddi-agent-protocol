@@ -164,6 +164,19 @@ describe("listing routes (#740)", () => {
     expect(sent.adl.extensions.x402.intents[0].price).toEqual({ per: "token", inputPerMillion: "3", outputPerMillion: "15", maxPerCall: "0.7575" });
   });
 
+  it("accepts a provider ADL with free input tokens, and still refuses a free output price", async () => {
+    const calls = mockServices();
+    const free = { ...PER_TOKEN, priceInputPerMillionBaseUnits: "0" };
+    const res = await put({ ...free, adl: providerAdl({ price: { per: "token", inputPerMillion: "0", outputPerMillion: "15", maxPerCall: "0.75" } }) });
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(calls.find((c) => c.init.method === "POST")!.init.body!);
+    expect(sent.adl.extensions.x402.intents[0].price).toMatchObject({ per: "token", inputPerMillion: "0", outputPerMillion: "15" });
+    // A zero in the ADL still has to match the listing: free input in the ADL against a paid listing is refused.
+    const mismatch = await put({ ...PER_TOKEN, adl: providerAdl({ price: { per: "token", inputPerMillion: "0", outputPerMillion: "15", maxPerCall: "0.75" } }) });
+    expect(mismatch.status).toBe(400);
+    expect((await mismatch.json()).error.message).toMatch(/per-token price is not the listing's price/);
+  });
+
   it.each([
     ["pays another wallet", { payTo: OTHER }, /payTo must be the signed-in wallet/],
     ["names another price", { price: { per: "token" as const, inputPerMillion: "2", outputPerMillion: "15", maxPerCall: "1" } }, /per-token price is not the listing's price/],
