@@ -371,6 +371,68 @@ export async function recordListingHealth(wallet: string, status: "pass" | "fail
   }
 }
 
+export type ListingAdlLiveCheck = "match" | "differs" | "unreadable";
+
+/**
+ * Records what the server saw of a provider's own live ADL document against the
+ * stored one (migration 20261129120000). Its own write, apart from the health
+ * status, so a database without the columns still records health.
+ */
+export async function recordListingAdlCheck(wallet: string, check: ListingAdlLiveCheck, deps: ListingStoreDeps & { now?: () => Date } = {}): Promise<{ ok: true } | ListingRefusal> {
+  const credentials = serverCredentials(deps);
+  if (!credentials || !WALLET.test(wallet)) return UNAVAILABLE;
+  const fetchImpl = deps.fetchImpl ?? (fetch as unknown as FetchLike);
+  try {
+    const response = await fetchImpl(`${credentials.origin}/rest/v1/providers?wallet=eq.${wallet}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", apikey: credentials.serviceKey, authorization: `Bearer ${credentials.serviceKey}`, prefer: "return=minimal" },
+      body: JSON.stringify({ adl_live_check: check, adl_live_checked_at: (deps.now ?? (() => new Date()))().toISOString() }),
+      signal: AbortSignal.timeout(5000),
+    });
+    return response.ok ? { ok: true } : UNAVAILABLE;
+  } catch {
+    return UNAVAILABLE;
+  }
+}
+
+export type ListingAdlStamp = {
+  /** When the listing's ADL, prices, price mint or declared models last changed. */
+  changedAt: string;
+  /** The health sweep's last comparison of the provider's live ADL with the stored one, if it made one. */
+  liveCheck: ListingAdlLiveCheck | null;
+  liveCheckedAt: string | null;
+};
+
+/**
+ * When a listed provider's terms last changed and the last live ADL check. Null
+ * when the listing is not there, the database has no such columns yet, or it
+ * cannot be read: a caller must treat null as "not known", never as "unchanged".
+ */
+export async function readListingAdlStamp(network: ListingNetwork, wallet: string, deps: ListingStoreDeps = {}): Promise<ListingAdlStamp | null> {
+  if (!WALLET.test(wallet)) return null;
+  const config = deps.publicConfig ?? supabasePublicConfig();
+  if (!config) return null;
+  const fetchImpl = deps.fetchImpl ?? (fetch as unknown as FetchLike);
+  try {
+    const response = await fetchImpl(
+      `${config.url}/rest/v1/providers?select=wallet,adl_changed_at,adl_live_check,adl_live_checked_at&status=eq.listed&network=eq.${network}&wallet=eq.${wallet}&limit=1`,
+      { method: "GET", headers: { apikey: config.anonKey, authorization: `Bearer ${config.anonKey}` }, signal: AbortSignal.timeout(5000) },
+    );
+    if (!response.ok) return null;
+    const rows: unknown = await response.json();
+    const row = Array.isArray(rows) ? (rows[0] as Record<string, unknown> | undefined) : undefined;
+    if (!row || row.wallet !== wallet || typeof row.adl_changed_at !== "string" || Number.isNaN(Date.parse(row.adl_changed_at))) return null;
+    const live = row.adl_live_check;
+    return {
+      changedAt: new Date(row.adl_changed_at).toISOString(),
+      liveCheck: live === "match" || live === "differs" || live === "unreadable" ? live : null,
+      liveCheckedAt: typeof row.adl_live_checked_at === "string" ? row.adl_live_checked_at : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** One listed provider on a network, or null. Read with the public key, like `readPublicListings`. */
 export async function readPublicListing(network: ListingNetwork, wallet: string, deps: ListingStoreDeps = {}): Promise<{ ok: true; listing: Listing | null } | ListingRefusal> {
   if (!WALLET.test(wallet)) return { ok: true, listing: null };

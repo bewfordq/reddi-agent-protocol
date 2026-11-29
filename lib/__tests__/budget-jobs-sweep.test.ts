@@ -152,6 +152,25 @@ describe("Budget job sweep (#1145)", () => {
     expect(h.stats).toEqual([provider.publicKey.toBase58()]);
   });
 
+  it("says whether the receipt's model is one the listing declares, and records the job either way", async () => {
+    const run = async (listedModels: (() => Promise<string[] | undefined>) | undefined) => {
+      const h = harness({ receipts: [await receipt()], signatures: [PAYOUT], txs: { [PAYOUT]: payoutTx() } });
+      if (listedModels) h.deps.listedModels = listedModels;
+      const [out] = await recordBudgetJobs(h.deps);
+      expect(out).toMatchObject({ status: "recorded", jobId: "job-1" });
+      expect(h.writes).toHaveLength(1);
+      return { out: out as { declaredModel?: string }, model: (h.writes[0] as { declared_model: string }).declared_model };
+    };
+    const { model } = await run(undefined);
+    expect((await run(async () => [model, "another"])).out.declaredModel).toBe("listed");
+    expect((await run(async () => ["another"])).out.declaredModel).toBe("not_listed");
+    // Nothing is said when it cannot be known: no reader, no listing, a listing that declares no model, a failed read.
+    expect((await run(undefined)).out).not.toHaveProperty("declaredModel");
+    expect((await run(async () => undefined)).out).not.toHaveProperty("declaredModel");
+    expect((await run(async () => [])).out).not.toHaveProperty("declaredModel");
+    expect((await run(async () => { throw new Error("listings down"); })).out).not.toHaveProperty("declaredModel");
+  });
+
   it("finds the payout behind newer transactions on the reservation", async () => {
     const h = harness({ receipts: [await receipt()], signatures: [RESERVE, PAYOUT], txs: { [PAYOUT]: payoutTx(), [RESERVE]: reserveTx() } });
     expect((await recordBudgetJobs(h.deps))[0]).toMatchObject({ status: "recorded", signature: PAYOUT });

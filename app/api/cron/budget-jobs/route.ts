@@ -5,6 +5,7 @@ import { judgeStore } from "@/lib/budget/judge/store";
 import { recordBudgetJobs } from "@/lib/jobs/budget-jobs-sweep";
 import { refreshProviderStats } from "@/lib/jobs/provider-stats";
 import type { ParsedBudgetTransaction } from "@/lib/jobs/budget-call";
+import { readPublicListing } from "@/lib/listings/listing-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -50,10 +51,18 @@ export async function GET(req: Request) {
     getParsedTransaction: async (signature) =>
       (await connection.getParsedTransaction(signature, { commitment: "finalized", maxSupportedTransactionVersion: 0 })) as unknown as ParsedBudgetTransaction,
     ...(mainnet ? {} : { refreshProviderStats: (provider: string) => refreshProviderStats(provider) }),
+    // Public data, read with the public key: the models the provider's listing (and so its ADL) declares.
+    listedModels: async (provider, network) => {
+      const one = await readPublicListing(network, provider);
+      return one.ok && one.listing ? one.listing.declaredModels : undefined;
+    },
   });
   const unreadable = outcomes.filter((o) => o.status === "unreadable").length;
   const recorded = outcomes.filter((o) => o.status === "recorded").length;
   const refused = outcomes.filter((o) => o.status === "refused");
   if (refused.length > 0) console.warn(JSON.stringify({ source: "budget-jobs", refused: refused.slice(0, 20) }));
-  return NextResponse.json({ ok: unreadable === 0, slices: outcomes.length, recorded, unreadable, refused: refused.length, outcomes }, { status: unreadable === 0 ? 200 : 503 });
+  // A job whose receipt states a model the provider's listing does not declare: recorded, and said here.
+  const modelNotListed = outcomes.filter((o) => o.status === "recorded" && o.declaredModel === "not_listed");
+  if (modelNotListed.length > 0) console.warn(JSON.stringify({ source: "budget-jobs", modelNotListed: modelNotListed.slice(0, 20) }));
+  return NextResponse.json({ ok: unreadable === 0, slices: outcomes.length, recorded, unreadable, refused: refused.length, modelNotListed: modelNotListed.length, outcomes }, { status: unreadable === 0 ? 200 : 503 });
 }

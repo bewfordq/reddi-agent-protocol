@@ -71,6 +71,20 @@ describe("provider receipt check and store", () => {
     expect(typeof calls[0].body.provider_signature).toBe("string");
   });
 
+  it("keeps a receipt only if it states a model the paid listing declares, when the listing declares any", async () => {
+    const provider = testProvider();
+    const header = await headerFor(provider);
+    const listed = store();
+    expect(await checkAndStoreProviderReceipt({ ...inputFor(provider, header), listedModels: ["other", "llama3.1:8b"] }, listed.deps)).toEqual({ stored: true, declaredModel: "llama3.1:8b" });
+    const other = store();
+    expect(await checkAndStoreProviderReceipt({ ...inputFor(provider, header), listedModels: ["other"] }, other.deps)).toEqual({ stored: false, reason: "declared_model_not_listed" });
+    expect(other.calls).toHaveLength(0);
+    // A listing that declares no model, or one that could not be read, is not checked.
+    for (const listedModels of [[], undefined]) {
+      expect(await checkAndStoreProviderReceipt({ ...inputFor(provider, header), listedModels }, store().deps)).toMatchObject({ stored: true });
+    }
+  });
+
   it("writes nothing when no header was sent", async () => {
     const provider = testProvider();
     const { calls, deps } = store();

@@ -10,11 +10,18 @@ import "server-only";
  * so the planner, which routes only to listings that passed, does not offer it
  * (#852). The next sweep after the pause is lifted records "pass" again. A
  * provider that does not report the field is judged on reachability alone.
+ *
+ * A provider that listed with its own ADL document also serves it at
+ * `/.well-known/adl.yaml`. The sweep reads that live document and records
+ * whether it still says what the stored one says (`adl_live_check`), so a
+ * provider that changed its terms without listing again shows. This is a
+ * record only: it does not change the health status or the routing.
  */
 
 import { resolveNetworkProfileName } from "@/lib/config/network";
 import { supabasePublicConfig } from "@/lib/supabase/config";
-import { listingNetworkForProfile, readPublicListings, recordListingHealth, type ListingStoreDeps } from "@/lib/listings/listing-store";
+import { ADL_MAX_DOCUMENT_BYTES, parseAdlDocument } from "@redditech/agent-protocol/adl";
+import { listingNetworkForProfile, readPublicListing, readPublicListings, recordListingAdlCheck, recordListingHealth, type ListingAdlLiveCheck, type ListingNetwork, type ListingStoreDeps } from "@/lib/listings/listing-store";
 import { fetchOutbound } from "@/lib/http/outbound";
 
 type ProbeResponse = { ok: boolean; status: number; text?: () => Promise<string> };
@@ -25,7 +32,7 @@ const MAX_HEALTH_BODY_CHARS = 16_384;
 
 export type HealthSweep =
   | { source: "files" }
-  | { source: "database"; available: boolean; checked: number; passed: number; failed: number; unrecorded: number };
+  | { source: "database"; available: boolean; checked: number; passed: number; failed: number; unrecorded: number; adl?: { checked: number; match: number; differs: number; unreadable: number } };
 
 const BATCH = 10;
 
@@ -60,6 +67,44 @@ export async function probeEndpoint(endpointUrl: string, probe?: ProbeFetch): Pr
   }
 }
 
+/** JSON with object keys in order, so two documents that say the same compare equal. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value as Record<string, unknown>).sort().map((k) => `${JSON.stringify(k)}:${canonical((value as Record<string, unknown>)[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/**
+ * Compares the provider's live `/.well-known/adl.yaml` with the stored ADL
+ * document. `unreadable`: no direct 2xx answer, too large, or not an ADL
+ * document. A redirect is not followed.
+ */
+export async function checkLiveAdl(endpointUrl: string, stored: unknown, probe?: ProbeFetch): Promise<ListingAdlLiveCheck> {
+  try {
+    const target = `${endpointUrl.replace(/\/+$/, "")}/.well-known/adl.yaml`;
+    const init = { method: "GET", redirect: "manual" as const, signal: AbortSignal.timeout(5000) };
+    const response = probe ? await probe(target, init) : await fetchOutbound(target, init);
+    if (!response.ok || typeof response.text !== "function") return "unreadable";
+    const text = await response.text();
+    if (text.length > ADL_MAX_DOCUMENT_BYTES) return "unreadable";
+    const parsed = parseAdlDocument(text);
+    if (!parsed.ok) return "unreadable";
+    return canonical(parsed.document) === canonical(stored) ? "match" : "differs";
+  } catch {
+    return "unreadable";
+  }
+}
+
+async function observeLiveAdl(network: ListingNetwork, wallet: string, endpointUrl: string, deps: ListingStoreDeps & { probe?: ProbeFetch; now?: () => Date }): Promise<ListingAdlLiveCheck | undefined> {
+  const one = await readPublicListing(network, wallet, deps);
+  if (!one.ok || !one.listing?.adl || one.listing.adlSource !== "provider") return undefined;
+  const check = await checkLiveAdl(endpointUrl, one.listing.adl, deps.probe);
+  const written = await recordListingAdlCheck(wallet, check, deps);
+  return written.ok ? check : undefined;
+}
+
 export async function observeListedHealth(deps: ListingStoreDeps & { probe?: ProbeFetch; now?: () => Date } = {}): Promise<HealthSweep> {
   if (!(deps.publicConfig ?? supabasePublicConfig())) return { source: "files" };
   const network = listingNetworkForProfile(resolveNetworkProfileName());
@@ -70,6 +115,7 @@ export async function observeListedHealth(deps: ListingStoreDeps & { probe?: Pro
   let passed = 0;
   let failed = 0;
   let unrecorded = 0;
+  const adl = { match: 0, differs: 0, unreadable: 0 };
   for (let i = 0; i < listed.listings.length; i += BATCH) {
     await Promise.all(
       listed.listings.slice(i, i + BATCH).map(async (listing) => {
@@ -78,8 +124,14 @@ export async function observeListedHealth(deps: ListingStoreDeps & { probe?: Pro
         if (!written.ok) unrecorded += 1;
         else if (healthy) passed += 1;
         else failed += 1;
+        // Only a provider that sent its own document serves one, and only a reachable one is asked.
+        if (healthy && listing.adlSource === "provider") {
+          const check = await observeLiveAdl(network, listing.wallet, listing.endpointUrl, deps).catch(() => undefined);
+          if (check) adl[check] += 1;
+        }
       }),
     );
   }
-  return { source: "database", available: unrecorded === 0, checked: listed.listings.length, passed, failed, unrecorded };
+  const adlChecked = adl.match + adl.differs + adl.unreadable;
+  return { source: "database", available: unrecorded === 0, checked: listed.listings.length, passed, failed, unrecorded, ...(adlChecked > 0 ? { adl: { checked: adlChecked, ...adl } } : {}) };
 }

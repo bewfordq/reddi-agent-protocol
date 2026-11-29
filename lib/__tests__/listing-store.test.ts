@@ -328,6 +328,14 @@ describe("listing routes (#740)", () => {
     expect(await yaml.text()).toBe(formatAdlDocument(adl));
     const json = await (await GET(new Request(`https://app.example/api/listings/${WALLET}/adl?format=json`), ctx)).json();
     expect(json).toMatchObject({ ok: true, source: "generated", level: 3, status: "pass", network: "solana-devnet" });
+    // Before migration 20261129120000 the row has no change time, and the answer says nothing about it.
+    expect(json).not.toHaveProperty("changedAt");
+    expect(json).not.toHaveProperty("liveCheck");
+    mockServices({ listed: [row({ adl, adl_source: "provider", adl_changed_at: "2026-11-29T01:02:03.456+00:00", adl_live_check: "differs", adl_live_checked_at: "2026-11-29T02:00:00Z" })] });
+    const stamped = await (await GET(new Request(`https://app.example/api/listings/${WALLET}/adl?format=json`), ctx)).json();
+    expect(stamped).toMatchObject({ changedAt: "2026-11-29T01:02:03.456Z", liveCheck: "differs", liveCheckedAt: "2026-11-29T02:00:00Z" });
+    mockServices({ listed: [row({ adl, adl_source: "provider", adl_changed_at: "not a time", adl_live_check: "fine" })] });
+    expect(await (await GET(new Request(`https://app.example/api/listings/${WALLET}/adl?format=json`), ctx)).json()).not.toHaveProperty("changedAt");
     expect(calls[0].url).toContain(`wallet=eq.${WALLET}`);
     expect(calls[0].url).toContain("status=eq.listed");
     expect(calls[0].init.headers.apikey).toBe(ANON_KEY);
