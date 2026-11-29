@@ -91,6 +91,17 @@ test("the listing carries the per-token price in base units, and a local address
   assert.equal(listingBody(config()).ok, false);
 });
 
+test("a listing may have free input tokens, but never a free or invalid output price", () => {
+  const free = listingBody(config(publicFile({ price: { currency: "USDC", inputPerMillion: "0", outputPerMillion: "400", maxOutputTokens: 2000 } })));
+  assert.ok(free.ok);
+  assert.equal(free.body.priceInputPerMillionBaseUnits, "0");
+  assert.equal(free.body.priceOutputPerMillionBaseUnits, "400000000");
+  // A free or malformed output price never reaches the listing: the config refuses it first.
+  for (const outputPerMillion of ["0", "-1", "0.0000001"]) {
+    assert.throws(() => listingBody(config(publicFile({ price: { currency: "USDC", inputPerMillion: "0", outputPerMillion, maxOutputTokens: 2000 } }))), /above zero|price/, outputPerMillion);
+  }
+});
+
 test("a dry run prints the registry accounts and the listing, and sends nothing", async () => {
   const s = setup();
   const app = fakeApp();
