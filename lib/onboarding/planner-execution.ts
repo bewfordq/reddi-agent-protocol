@@ -31,6 +31,7 @@ import {
 } from "@/lib/onboarding/planner-session";
 import { TORQUE_EVENTS } from "@/lib/torque/events";
 import { legacyRoutesEnabled } from "@/lib/http/route-gates";
+import { PER_CALL_MAINNET_REFUSAL, perCallPaymentsRefusedOnThisBuild } from "@/lib/config/launch-stage";
 import { fetchOutbound } from "@/lib/http/outbound";
 import { serverRpcUrl } from "@/lib/rpc/server-rpc";
 
@@ -185,6 +186,11 @@ function previewText(body: unknown) {
 export async function executePlannerSpecialistCall(input: PlannerExecuteInput) {
   if (!input.prompt || input.prompt.trim().length < 3) {
     throw new Error("Prompt is required.");
+  }
+  // Single paid calls stay on devnet: refuse them on a mainnet build before any provider is contacted,
+  // whatever reaches this function (the page refusal alone runs in the browser).
+  if (input.paymentMode === "wallet" && perCallPaymentsRefusedOnThisBuild(process.env)) {
+    throw new Error(PER_CALL_MAINNET_REFUSAL);
   }
 
   const policy: PlannerPolicyInput = {

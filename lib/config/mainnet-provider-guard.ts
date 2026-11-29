@@ -50,6 +50,10 @@ export const DEVNET_ONLY_API_PREFIXES = [
   "/api/sandbox",
   "/api/cron/sandbox-budgets",
   "/api/cron/seller-ratings",
+  // The Planner's API takes single paid calls, which stay on devnet (owner decision, 26 November 2026).
+  // Only the devnet-only /planner page calls it.
+  "/api/onboarding/planner",
+  "/api/planner",
 ] as const;
 
 function under(path: string, prefix: string): boolean {
