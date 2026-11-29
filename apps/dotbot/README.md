@@ -63,11 +63,18 @@ Everything is devnet and test funds. Nothing here touches mainnet, the launch ap
    `solana-keygen new --silent --no-bip39-passphrase -o <file>` for studio-script, studio-voice,
    studio-video, studio-stitch and dotbot-payer.
 5. **Fund on devnet:** about 0.1 SOL to each studio wallet (registration fee, reservation rent and fees)
-   and 0.05 SOL plus 5 devnet USDC to dotbot-payer.
+   and 0.05 SOL plus 5 devnet USDC to dotbot-payer. Each run locks 5 USDC, so top up before a second run.
+   Then give each studio wallet a devnet USDC token account (mint `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`),
+   paid from its own SOL:
+   `spl-token create-account 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU --owner <wallet> --fee-payer <keypair file> --url devnet`.
+   A Budget reservation names the desk's USDC account, and the program refuses one that does not exist
+   (error 3012, `AccountNotInitialized`): without it the first desk call fails and Dotbot refunds the Budget.
 6. **Vercel project `rap-studio-providers`** (root `apps/studio-providers`, existing team plan): the
    settings in `apps/studio-providers/.env.example`. Each desk's `STUDIO_DESK_SECRET_*` is the same value
    as the Worker's `DESK_SECRET_*`; the database is the existing provider_kit schema.
 7. **Register and list the four desks** from the Mac, once the project is live:
    `rap-provider register` with each desk's config (`deploy/studio-providers/<desk>.devnet.provider.json`,
    with `wallet`, `publicUrl` and `keypairPath` filled in). Each pays the 0.01 SOL registration on devnet.
-8. **Dry run:** `node dotbot.mjs plan`, then `node dotbot.mjs run`. Then the recorded run.
+8. **rtwin1 model name.** The gateway and the script desk ask for `qwen3.8:27b`. If rtwin1's Ollama only has a
+   tagged build, add the name there: `ollama cp qwen3.8:27b-q4_K_M qwen3.8:27b`.
+9. **Dry run:** `node dotbot.mjs plan`, then `node dotbot.mjs run`. Then the recorded run.
