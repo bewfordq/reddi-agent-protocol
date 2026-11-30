@@ -36,3 +36,12 @@ when a watcher is behind its alert promise: by phone push through a private ntfy
 `WATCH_MAINNET_ORIGIN` / `WATCH_MAINNET_CRON_SECRET` (mainnet) are set. The settings, the
 promise and the paging rule are in `docs/BUDGET-WATCHER.md`. `setup.sh` does not set these
 yet: set them with `npx wrangler secret put <NAME>` in this folder.
+
+## Judge passes (#1210)
+
+Every other run (every 10 minutes) the Worker also calls each judge's pass, `/api/cron/judge`, once
+`JUDGE_ORIGIN` / `JUDGE_CRON_SECRET` (devnet, `rap-budget-judge`) or `JUDGE_MAINNET_ORIGIN` /
+`JUDGE_MAINNET_CRON_SECRET` (mainnet judge project) are set; the secret is that project's
+`BUDGET_JUDGE_CRON_SECRET`. A failed judge pass fails the run. The GitHub workflow
+`budget-judge-pass.yml` stays as a slower second timer for the devnet judge and for runs by hand: its
+schedule fired only every few hours on 30 November 2026.
