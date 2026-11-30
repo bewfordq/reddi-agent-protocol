@@ -177,7 +177,13 @@ export async function closeBudgetNow(
   } catch (error) {
     return { budget, ok: false, error: error instanceof Error ? error.message.slice(0, 200) : "send_failed" };
   }
-  const waiveNote = onChain?.spenderMayWaive
+  // A Budget with no judge cannot be disputed (the program refuses with BudgetHasNoJudge): never tell its payer to
+  // dispute (security round at 934d6d0, S7-A-12). Read from the chain, else from the terms the payer signed.
+  const noJudge = onChain ? onChain.judge === null : record.terms?.judge === null;
+  const postedNote = noJudge
+    ? "Any slice a provider already posted is paid as posted: this Budget has no judge, as you chose when you opened it, so its posts cannot be disputed."
+    : "Any slice a provider already posted can still be disputed until its window ends; you will get a separate alert for each.";
+  const waiveNote = onChain?.spenderMayWaive && !noJudge
     ? "\nThis Budget lets its spender waive: until each posted slice settles, a compromised relay could still waive it, so check every post alert and dispute what you do not recognise at once."
     : "";
   await sendBudgetAlert(
@@ -185,8 +191,8 @@ export async function closeBudgetNow(
       audience: "payer",
       kind: "incident",
       subject: "Your Budget was closed early by the operator",
-      text: `RAP closed your Budget ${budget} to protect it: ${input.reason}\nNo new provider can reserve from it. What was never reserved is back in your wallet. Any slice a provider already posted can still be disputed until its window ends; you will get a separate alert for each.${waiveNote}\nClose transaction: ${signature}`,
-      detail: { budget, signature, reason: input.reason, spenderMayWaive: onChain?.spenderMayWaive ?? null },
+      text: `RAP closed your Budget ${budget} to protect it: ${input.reason}\nNo new provider can reserve from it. What was never reserved is back in your wallet. ${postedNote}${waiveNote}\nClose transaction: ${signature}`,
+      detail: { budget, signature, reason: input.reason, spenderMayWaive: onChain?.spenderMayWaive ?? null, judge: noJudge ? null : (onChain?.judge?.toBase58() ?? record.terms?.judge ?? null) },
       spenderId: record.id,
     },
     record.contact,

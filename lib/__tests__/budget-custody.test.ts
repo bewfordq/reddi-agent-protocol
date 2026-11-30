@@ -618,6 +618,19 @@ describe("Budget incident step", () => {
     expect(KMS.calls).toBe(calls);
   });
 
+  it("tells a no-judge payer that posts are paid as posted, and only a judged Budget's payer to dispute (S7-A-12)", async () => {
+    const { sent, deps, accounts, chain } = setup();
+    const judge = Keypair.generate().publicKey;
+    await openBudget(deps, accounts, { contact: { email: "nojudge@example.com" } });
+    await openBudget(deps, accounts, { judge, contact: { email: "judged@example.com" } });
+    const result = await closeAllBudgets({ reason: "drill", feePayer: Keypair.generate(), programId: PROGRAM, chain }, deps);
+    expect(result.results.every((r) => r.ok)).toBe(true);
+    const mail = (to: string) => sent.find((s) => s.to === to && /closed early/.test(s.subject))!.text ?? "";
+    expect(mail("nojudge@example.com")).toMatch(/no judge.*cannot be disputed/);
+    expect(mail("nojudge@example.com")).not.toMatch(/can still be disputed|dispute what/);
+    expect(mail("judged@example.com")).toMatch(/can still be disputed until its window ends/);
+  });
+
   it("without a fee payer it still pauses and lists what is left to close; through the wrong cluster it closes nothing", async () => {
     const { deps, accounts, chain, setGenesis, sentTxs } = setup();
     const opened = await openBudget(deps, accounts);
