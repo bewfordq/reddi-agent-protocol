@@ -2,7 +2,7 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
-## 0.2.2 — unreleased
+## 0.2.2 — 2026-11-27
 
 ### Added
 
