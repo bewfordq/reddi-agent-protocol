@@ -154,7 +154,10 @@ and `BUDGET_JUDGE_ADDRESS` is not the devnet judge's.
   agent, so with `BUDGET_DEFAULT_JUDGE` set to an unregistered address every new Budget
   fails to open (`AccountNotInitialized`). Order: fund the judge, send `register_agent`
   signed by its key (agent type 1, fee 0.01 SOL), check the record exists, and only then
-  set `BUDGET_DEFAULT_JUDGE` on the app and the signer. Devnet record:
+  set `BUDGET_DEFAULT_JUDGE` on the app and the signer. `scripts/budget-judge-register.mjs <keypair.json>
+  [--network mainnet|devnet]` does the read (balance, record, what it would send) and, with
+  `--send` and a typed REGISTER, the registration; it checks the RPC's genesis and that the
+  program is deployed first. Devnet record:
   `J5zeR6m9ZSdyjqPeS7QNFkqvpLQRPMqKfwCWX43W5kdt` for judge
   `9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576` (26 November 2026).
 - The app checks this too (`lib/budget/judge-registry.ts`, #1210): before a payer signs
