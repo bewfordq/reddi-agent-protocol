@@ -13,8 +13,8 @@
   },
   "price": {
     "currency": "SOL",
-    "inputPerMillion": "0.001",
-    "outputPerMillion": "0.005",
+    "inputPerMillion": "0.0018",
+    "outputPerMillion": "0.009",
     "maxOutputTokens": 2000
   },
   "capacity": {
