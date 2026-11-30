@@ -379,8 +379,11 @@ sandbox run from a separate devnet deploy of the same code.
    (`*-sol` on `apps/providers`, paid from SOL Budgets only, to their wallets)
    are set up and listed with `"token": "SOL"` and their SOL prices in
    `BUDGET_USDC_PROVIDERS`, and a small SOL Budget runs the same way. The fee
-   on a SOL payout goes to the vault's own account, which already holds SOL,
-   so SOL needs no treasury token account. If per-call payments open on
+   on a SOL payout goes to the vault's own account, so SOL needs no treasury
+   token account, but the vault must hold at least the rent-exempt minimum
+   (0.00089088 SOL) before the first SOL fee lands; `rap-provider doctor`
+   checks it. A SOL provider is paid into its own signing wallet, which is a
+   hot key: sweep it to cold storage on a schedule. If per-call payments open on
    mainnet later, check one small metered call per currency the same way first.
 
    The treasury's AUDD account. A payout of an AUDD Budget sends the fee to
