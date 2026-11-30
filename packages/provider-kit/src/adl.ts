@@ -53,7 +53,8 @@ export function providerAdl(config: ProviderConfig): AdlDocument {
     model: config.model,
     network: config.network,
     currency: terms.price.currency,
-    mint: terms.mint.toBase58(),
+    // SOL has no mint.
+    ...(terms.mint ? { mint: terms.mint.toBase58() } : {}),
     payTo: config.wallet,
     price: { per: "token", inputPerMillion: terms.price.inputPerMillion, outputPerMillion: terms.price.outputPerMillion, maxPerCall: maxPerCall(config), ...(config.outputUnit ? { outputUnit: config.outputUnit } : {}) },
     endpointUrl: config.publicUrl,

@@ -441,9 +441,10 @@ export interface ProviderAdlInput {
   /** The model the provider declares it serves; receipts name it. Optional for a listing that names none. */
   model?: string;
   network: AdlNetwork;
-  /** USDC, AUDD, PYUSD or USDG. */
+  /** SOL, USDC, AUDD, PYUSD or USDG. */
   currency: string;
-  mint: string;
+  /** The token's mint. Left out for SOL, which has none. */
+  mint?: string;
   /** The provider wallet that is paid. */
   payTo: string;
   /** Per token, settled through metered escrow; or per call (a fixed-price job), settled through escrow. */
@@ -489,7 +490,7 @@ export function adlNameSlug(name: string): string {
  * `checkAdlConformance`, never a silently different one.
  */
 export function buildProviderAdl(input: ProviderAdlInput): AdlDocument {
-  const asset = { symbol: input.currency, network: input.network, mint: input.mint };
+  const asset = { symbol: input.currency, network: input.network, ...(input.currency === "SOL" ? {} : { mint: input.mint }) };
   const perToken = input.price.per === "token";
   const bound = input.price.per === "token" ? input.price.maxPerCall : input.price.amount;
   const serves = input.model ? `serves ${input.model}` : "takes paid work";
@@ -610,7 +611,8 @@ export interface ProviderAdlTerms {
   mode: "live" | "dry-run";
   network: AdlNetwork;
   currency: string;
-  mint: string;
+  /** The token's mint; undefined for SOL. */
+  mint?: string;
   payTo: string;
   price: AdlPrice;
   /** `extensions.x402.intents[].budget`, when the provider takes pooled Budgets. */
@@ -619,8 +621,8 @@ export interface ProviderAdlTerms {
 
 /**
  * A provider's listing terms from its ADL: the document must pass Level 3 and
- * hold exactly one charge intent on the Solana rail, in a token, priced per
- * token (metered escrow) or per call (escrow).
+ * hold exactly one charge intent on the Solana rail, in SOL or a token, priced
+ * per token (metered escrow) or per call (escrow).
  */
 export function providerTermsFromAdl(doc: AdlDocument): { ok: true; terms: ProviderAdlTerms; report: AdlConformanceReport } | { ok: false; problems: string[]; report: AdlConformanceReport } {
   const report = checkAdlConformance(doc, { requestedLevel: 3 });
@@ -631,7 +633,9 @@ export function providerTermsFromAdl(doc: AdlDocument): { ok: true; terms: Provi
   const price = obj(intent.price);
   const asset = obj(intent.asset);
   if (intent.rail !== ADL_V03_LIVE_RAIL) return { ok: false, problems: ["the charge intent must use the solana rail"], report };
-  if (typeof asset.mint !== "string" || (asset.network !== "solana-devnet" && asset.network !== "solana-mainnet-beta")) return { ok: false, problems: ["the charge intent must pay in a token on solana-devnet or solana-mainnet-beta"], report };
+  // SOL has no mint (the schema refuses one); every token names its mint.
+  const sol = asset.symbol === "SOL";
+  if ((sol ? asset.mint !== undefined : typeof asset.mint !== "string") || (asset.network !== "solana-devnet" && asset.network !== "solana-mainnet-beta")) return { ok: false, problems: ["the charge intent must pay in SOL or a token on solana-devnet or solana-mainnet-beta"], report };
   let listed: AdlPrice;
   if (price.per === "token" && intent.settlement === "metered-escrow") listed = { per: "token", inputPerMillion: String(price.inputPerMillion), outputPerMillion: String(price.outputPerMillion), maxPerCall: String(price.maxPerCall), ...(isObj(price.outputUnit) ? { outputUnit: { unit: price.outputUnit.unit as AdlOutputUnitName, tokensPerUnit: String(price.outputUnit.tokensPerUnit) } } : {}) };
   else if (price.per === "call" && intent.settlement === "escrow") listed = { per: "call", amount: String(price.amount) };
@@ -649,7 +653,7 @@ export function providerTermsFromAdl(doc: AdlDocument): { ok: true; terms: Provi
       mode: paymentMode(doc) === "live" ? "live" : "dry-run",
       network: asset.network,
       currency: String(asset.symbol),
-      mint: asset.mint,
+      ...(sol ? {} : { mint: asset.mint as string }),
       payTo: String(intent.payTo),
       price: listed,
       ...(isObj(intent.budget) ? { budget: { acceptedJudges: (intent.budget.acceptedJudges as unknown[]).map(String), ...(typeof intent.budget.minReservation === "string" ? { minReservation: intent.budget.minReservation } : {}) } } : {}),

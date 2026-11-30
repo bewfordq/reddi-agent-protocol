@@ -8,7 +8,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { PublicKey } from "@solana/web3.js";
 import { checkProviderCluster, checkTokenAccount, checkTreasuryReadiness, ESCROW_PROTOCOL_TREASURY, token2022MintPosture, treasuryTokenAccount } from "@redditech/x402-solana";
 import type { ProviderChain } from "./chain.js";
-import { SOLANA_CLI_DEFAULT_KEY, type ProviderConfig } from "./config.js";
+import { isSolTerms, SOLANA_CLI_DEFAULT_KEY, type ProviderConfig } from "./config.js";
 import type { ProviderKeyResult } from "./keys.js";
 import { agentAddress, readAgentRecord } from "./registry.js";
 import { ADL_PATH, maxPerCall, providerAdlText } from "./adl.js";
@@ -24,6 +24,8 @@ export interface DoctorCheck {
 
 /** Enough for transaction fees, with room for the rent of a token account. */
 export const WALLET_MIN_LAMPORTS = 10_000_000n;
+/** The rent an empty system account must hold before it can take a transfer. */
+const RENT_EXEMPT_EMPTY_LAMPORTS = 890_880n;
 const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 
 type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number }>;
@@ -99,50 +101,59 @@ export async function runDoctor(input: DoctorInput): Promise<{ ok: boolean; chec
       ? { name: "Wallet balance", status: "pass", detail: `${sol(lamports)} for fees` }
       : { name: "Wallet balance", status: "fail", detail: `${sol(lamports)} held, at least ${sol(WALLET_MIN_LAMPORTS)} needed for fees and account rent`, fix: config.network === "solana-devnet" ? `Fund ${config.wallet} at https://faucet.solana.com (devnet).` : `Send SOL to ${config.wallet}.` });
 
-    const tokenAccount = treasuryTokenAccount({ mint: terms.mint, tokenProgram: terms.tokenProgram }, terms.payee);
-    const held = await chain.readAccount(tokenAccount);
-    const createCommand = `spl-token create-account ${terms.mint.toBase58()} --owner ${config.wallet}${terms.tokenProgram.toBase58() === TOKEN_2022_PROGRAM ? ` --program-id ${TOKEN_2022_PROGRAM}` : ""} --fee-payer ${config.keypairPath?.trim() || "<your keypair file>"} --url ${config.network === "solana-devnet" ? "devnet" : "mainnet-beta"}`;
-    const heldCheck = checkTokenAccount(tokenAccount, held, { mint: terms.mint, tokenProgram: terms.tokenProgram, owner: terms.payee });
-    let recoveryReady = false;
-    if (terms.payoutAccount) {
-      const recovery = checkTokenAccount(terms.payoutAccount, await chain.readAccount(terms.payoutAccount), { mint: terms.mint, tokenProgram: terms.tokenProgram, owner: terms.payee });
-      recoveryReady = recovery.ok;
-      add(recovery.ok
-        ? { name: "Recovery payout account", status: "pass", detail: `${terms.payoutAccount.toBase58()} can receive payouts if the usual account cannot` }
-        : { name: "Recovery payout account", status: "fail", detail: `${terms.payoutAccount.toBase58()}: ${recovery.detail}`, fix: `Set payoutAccount to a ${terms.price.currency} token account this wallet owns, or remove the setting.` });
-    }
-    if (heldCheck.ok) {
-      add({ name: `${terms.price.currency} token account`, status: "pass", detail: `${tokenAccount.toBase58()} receives payouts` });
-    } else if (heldCheck.problem === "missing") {
-      add({ name: `${terms.price.currency} token account`, status: "fail", detail: `${tokenAccount.toBase58()} does not exist, so no payout can land`, fix: `Create it: ${createCommand}` });
-    } else if (heldCheck.problem === "frozen" || heldCheck.problem === "memo_required") {
-      add({
-        name: `${terms.price.currency} token account`,
-        status: recoveryReady ? "warn" : "fail",
-        detail: `${tokenAccount.toBase58()} is ${heldCheck.detail}, so payouts to it fail`,
-        fix: recoveryReady ? "Payouts go to your recovery payout account until this is resolved." : heldCheck.problem === "frozen" ? `Ask the issuer to unfreeze it, or set payoutAccount to another ${terms.price.currency} token account this wallet owns.` : "Turn off required memos on it (spl-token disable-required-transfer-memos).",
-      });
+    if (isSolTerms(terms)) {
+      // SOL is paid to the wallet itself, and the fee goes to the treasury's own account, which must already hold its rent.
+      const treasury = await chain.readAccount(ESCROW_PROTOCOL_TREASURY);
+      add((treasury?.lamports ?? 0n) >= RENT_EXEMPT_EMPTY_LAMPORTS
+        ? { name: "Protocol treasury", status: "pass", detail: "ready to receive the protocol fee in SOL" }
+        : { name: "Protocol treasury", status: "fail", detail: "the protocol treasury holds too little SOL to receive a small fee", fix: "Report it to the Reddi Agent Protocol team." });
     } else {
-      add({ name: `${terms.price.currency} token account`, status: "fail", detail: `${tokenAccount.toBase58()} is not this wallet's token account for the mint (${heldCheck.detail})`, fix: `Create it: ${createCommand}` });
-    }
-
-    const treasury = await checkTreasuryReadiness((address) => chain.readAccount(address), [{ symbol: terms.price.currency, mint: terms.mint, tokenProgram: terms.tokenProgram }], ESCROW_PROTOCOL_TREASURY);
-    const notReady = treasury.items.find((item) => !item.ok);
-    add(notReady
-      ? { name: "Protocol treasury", status: "fail", detail: `${notReady.name}: ${notReady.detail}`, fix: `The protocol treasury cannot receive ${terms.price.currency} fees on this network yet, and a settle does not create its account. This provider refuses calls in ${terms.price.currency} until it is ready. ${config.network === "solana-devnet" && notReady.detail.startsWith("missing") ? `On devnet anyone can create it once: spl-token create-account ${terms.mint.toBase58()} --owner ${ESCROW_PROTOCOL_TREASURY.toBase58()} --fee-payer <your keypair> --url devnet` : "Report it to the Reddi Agent Protocol team."}` }
-      : { name: "Protocol treasury", status: "pass", detail: `ready to receive the protocol fee in ${terms.price.currency}` });
-
-    if (terms.tokenProgram.toBase58() === TOKEN_2022_PROGRAM) {
-      const mint = await chain.readAccount(terms.mint);
-      if (!mint) {
-        add({ name: `${terms.price.currency} mint`, status: "fail", detail: "the mint account does not exist", fix: "Check the mint address in the config." });
+      const token = terms;
+      const tokenAccount = treasuryTokenAccount({ mint: token.mint, tokenProgram: token.tokenProgram }, token.payee);
+      const held = await chain.readAccount(tokenAccount);
+      const createCommand = `spl-token create-account ${token.mint.toBase58()} --owner ${config.wallet}${token.tokenProgram.toBase58() === TOKEN_2022_PROGRAM ? ` --program-id ${TOKEN_2022_PROGRAM}` : ""} --fee-payer ${config.keypairPath?.trim() || "<your keypair file>"} --url ${config.network === "solana-devnet" ? "devnet" : "mainnet-beta"}`;
+      const heldCheck = checkTokenAccount(tokenAccount, held, { mint: token.mint, tokenProgram: token.tokenProgram, owner: token.payee });
+      let recoveryReady = false;
+      if (token.payoutAccount) {
+        const recovery = checkTokenAccount(token.payoutAccount, await chain.readAccount(token.payoutAccount), { mint: token.mint, tokenProgram: token.tokenProgram, owner: token.payee });
+        recoveryReady = recovery.ok;
+        add(recovery.ok
+          ? { name: "Recovery payout account", status: "pass", detail: `${token.payoutAccount.toBase58()} can receive payouts if the usual account cannot` }
+          : { name: "Recovery payout account", status: "fail", detail: `${token.payoutAccount.toBase58()}: ${recovery.detail}`, fix: `Set payoutAccount to a ${token.price.currency} token account this wallet owns, or remove the setting.` });
+      }
+      if (heldCheck.ok) {
+        add({ name: `${token.price.currency} token account`, status: "pass", detail: `${tokenAccount.toBase58()} receives payouts` });
+      } else if (heldCheck.problem === "missing") {
+        add({ name: `${token.price.currency} token account`, status: "fail", detail: `${tokenAccount.toBase58()} does not exist, so no payout can land`, fix: `Create it: ${createCommand}` });
+      } else if (heldCheck.problem === "frozen" || heldCheck.problem === "memo_required") {
+        add({
+          name: `${token.price.currency} token account`,
+          status: recoveryReady ? "warn" : "fail",
+          detail: `${tokenAccount.toBase58()} is ${heldCheck.detail}, so payouts to it fail`,
+          fix: recoveryReady ? "Payouts go to your recovery payout account until this is resolved." : heldCheck.problem === "frozen" ? `Ask the issuer to unfreeze it, or set payoutAccount to another ${token.price.currency} token account this wallet owns.` : "Turn off required memos on it (spl-token disable-required-transfer-memos).",
+        });
       } else {
-        const posture = token2022MintPosture(mint.data, terms.mint);
-        add(posture.pausable?.paused
-          ? { name: `${terms.price.currency} mint`, status: "fail", detail: "the issuer has paused transfers", fix: "Wait until transfers resume, or price in another currency." }
-          : posture.transferHookProgram
-            ? { name: `${terms.price.currency} mint`, status: "warn", detail: `transfers run the issuer's hook program ${posture.transferHookProgram}`, fix: "Read docs/ESCROW-PAYOUT-SAFETY.md before taking payment in this currency." }
-            : { name: `${terms.price.currency} mint`, status: "pass", detail: "transfers are not paused and no transfer hook is set" });
+        add({ name: `${token.price.currency} token account`, status: "fail", detail: `${tokenAccount.toBase58()} is not this wallet's token account for the mint (${heldCheck.detail})`, fix: `Create it: ${createCommand}` });
+      }
+
+      const treasury = await checkTreasuryReadiness((address) => chain.readAccount(address), [{ symbol: token.price.currency, mint: token.mint, tokenProgram: token.tokenProgram }], ESCROW_PROTOCOL_TREASURY);
+      const notReady = treasury.items.find((item) => !item.ok);
+      add(notReady
+        ? { name: "Protocol treasury", status: "fail", detail: `${notReady.name}: ${notReady.detail}`, fix: `The protocol treasury cannot receive ${token.price.currency} fees on this network yet, and a settle does not create its account. This provider refuses calls in ${token.price.currency} until it is ready. ${config.network === "solana-devnet" && notReady.detail.startsWith("missing") ? `On devnet anyone can create it once: spl-token create-account ${token.mint.toBase58()} --owner ${ESCROW_PROTOCOL_TREASURY.toBase58()} --fee-payer <your keypair> --url devnet` : "Report it to the Reddi Agent Protocol team."}` }
+        : { name: "Protocol treasury", status: "pass", detail: `ready to receive the protocol fee in ${token.price.currency}` });
+
+      if (token.tokenProgram.toBase58() === TOKEN_2022_PROGRAM) {
+        const mint = await chain.readAccount(token.mint);
+        if (!mint) {
+          add({ name: `${token.price.currency} mint`, status: "fail", detail: "the mint account does not exist", fix: "Check the mint address in the config." });
+        } else {
+          const posture = token2022MintPosture(mint.data, token.mint);
+          add(posture.pausable?.paused
+            ? { name: `${token.price.currency} mint`, status: "fail", detail: "the issuer has paused transfers", fix: "Wait until transfers resume, or price in another currency." }
+            : posture.transferHookProgram
+              ? { name: `${token.price.currency} mint`, status: "warn", detail: `transfers run the issuer's hook program ${posture.transferHookProgram}`, fix: "Read docs/ESCROW-PAYOUT-SAFETY.md before taking payment in this currency." }
+              : { name: `${token.price.currency} mint`, status: "pass", detail: "transfers are not paused and no transfer hook is set" });
+        }
       }
     }
     if (config.budgets.enabled) {

@@ -174,6 +174,19 @@ describe('providerTermsFromAdl', () => {
     assert.ok(judgeFree.ok);
     assert.deepEqual(judgeFree.terms.budget, { acceptedJudges: [] });
   });
+  it('builds and reads back a provider priced in SOL, with no mint', () => {
+    const sol: ProviderAdlInput = { ...provider, currency: 'SOL', mint: undefined, price: { per: 'token', inputPerMillion: '0.001', outputPerMillion: '0.005', maxPerCall: '0.0001' }, budget: { acceptedJudges: [] } };
+    const doc = buildProviderAdl(sol) as any;
+    assert.equal(checkAdlConformance(doc, { requestedLevel: 3 }).status, 'pass');
+    assert.equal('mint' in doc.extensions.x402.intents[0].asset, false);
+    const read = providerTermsFromAdl(doc);
+    assert.ok(read.ok);
+    assert.equal(read.terms.currency, 'SOL');
+    assert.equal(read.terms.mint, undefined);
+    // A token with no mint is refused.
+    const withMint = providerTermsFromAdl(buildProviderAdl({ ...sol, currency: 'USDC', mint: undefined }));
+    assert.equal(withMint.ok, false);
+  });
   it('works out the price of one unit exactly', () => {
     const price = (outputPerMillion: string, tokensPerUnit: string) => adlPricePerUnit({ per: 'token', inputPerMillion: '0', outputPerMillion, maxPerCall: '1', outputUnit: { unit: 'second', tokensPerUnit } });
     assert.equal(price('100', '1000'), '0.1');

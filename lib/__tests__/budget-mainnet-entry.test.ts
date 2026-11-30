@@ -37,8 +37,8 @@ describe("Budget network: one cluster per build", () => {
     expect(budgetTokens("solana-mainnet-beta").USDC.mint?.toBase58()).toBe("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
   });
 
-  it("can offer USDC and AUDD on mainnet, never SOL yet, and only USDC until each is switched on", () => {
-    expect(BUDGET_NETWORK_TOKENS["solana-mainnet-beta"]).toEqual(["USDC", "AUDD"]);
+  it("can offer USDC, AUDD and SOL on mainnet, and only USDC until each is switched on", () => {
+    expect(BUDGET_NETWORK_TOKENS["solana-mainnet-beta"]).toEqual(["USDC", "AUDD", "SOL"]);
     const tokens = budgetTokens("solana-mainnet-beta", {});
     expect(tokens.SOL.offered).toBe(false);
     expect(tokens.AUDD.offered).toBe(false);
@@ -50,9 +50,12 @@ describe("Budget network: one cluster per build", () => {
   it("switches each mainnet token on by name, and refuses a list with a name it does not know as a whole", () => {
     expect(budgetTokensOn("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "USDC,AUDD" })).toEqual(["USDC", "AUDD"]);
     expect(budgetTokensOn("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: " audd , usdc " })).toEqual(["USDC", "AUDD"]);
-    // SOL is not a mainnet Budget token in code, so a list naming it is refused as a whole (L-1297-01).
-    expect(budgetTokensOn("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "USDC,AUDD,SOL" })).toEqual(["USDC"]);
-    expect(budgetTokens("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "USDC,SOL" }).SOL.offered).toBe(false);
+    // SOL is switched on by name like the others, and stays off when the list leaves it out.
+    expect(budgetTokensOn("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "USDC,AUDD,SOL" })).toEqual(["USDC", "AUDD", "SOL"]);
+    expect(budgetTokensOn("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "sol" })).toEqual(["SOL"]);
+    expect(budgetTokens("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "USDC,SOL" }).SOL.offered).toBe(true);
+    expect(budgetTokens("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "USDC,AUDD" }).SOL.offered).toBe(false);
+    expect(budgetTokensOn("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "USDC,SOLANA" })).toEqual(["USDC"]);
     expect(budgetTokensOn("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "AUDD" })).toEqual(["AUDD"]);
     expect(budgetTokensOn("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "USDC,AUD" })).toEqual(["USDC"]);
     expect(budgetTokensOn("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "USDC,PYUSD" })).toEqual(["USDC"]);
@@ -61,9 +64,10 @@ describe("Budget network: one cluster per build", () => {
     expect(budgetTokensOn("solana-devnet", { BUDGET_MAINNET_TOKENS: "USDC" })).toEqual(["SOL", "USDC"]);
   });
 
-  it("caps each mainnet Budget at 100 USDC or 150 AUDD, and keeps 1 SOL for when SOL is added", () => {
-    const tokens = budgetTokens("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "USDC,AUDD" });
-    expect(tokens.SOL).toMatchObject({ offered: false, min: BigInt(10_000_000), max: BigInt(1_000_000_000), decimals: 9 });
+  it("caps each mainnet Budget at 100 USDC, 150 AUDD or 1 SOL", () => {
+    const tokens = budgetTokens("solana-mainnet-beta", { BUDGET_MAINNET_TOKENS: "USDC,AUDD,SOL" });
+    expect(tokens.SOL).toMatchObject({ offered: true, mint: null, min: BigInt(10_000_000), max: BigInt(1_000_000_000), decimals: 9 });
+    expect(tokens.SOL.defaultTotal >= tokens.SOL.min && tokens.SOL.defaultTotal <= tokens.SOL.max).toBe(true);
     expect(tokens.USDC).toMatchObject({ offered: true, min: BigInt(1_000_000), max: BigInt(100_000_000) });
     expect(tokens.AUDD).toMatchObject({ offered: true, min: BigInt(1_500_000), max: BigInt(150_000_000), decimals: 6 });
     expect(tokens.AUDD.mint?.toBase58()).toBe("AUDDttiEpCydTm7joUMbYddm72jAWXZnCpPZtDoxqBSw");
@@ -90,8 +94,12 @@ describe("Budget signer: signed terms stay inside the launch caps", () => {
     expect(budgetTermsProblem(signed("AUDD", AUDD, BigInt(150_000_001)))).toMatch(/launch caps/);
     expect(budgetTermsProblem(signed("AUDD", AUDD, BigInt(1_499_999)))).toMatch(/launch caps/);
     expect(budgetTermsProblem(signed("USDC", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", BigInt(100_000_000)))).toBeUndefined();
-    // No mainnet SOL Budget is signed for until SOL is added (L-1297-01).
-    expect(budgetTermsProblem(signed("SOL", null, BigInt(100_000_000)))).toMatch(/token/);
+    expect(budgetTermsProblem(signed("SOL", null, BigInt(1_000_000_000)))).toBeUndefined();
+    expect(budgetTermsProblem(signed("SOL", null, BigInt(1_000_000_001)))).toMatch(/launch caps/);
+    expect(budgetTermsProblem(signed("SOL", null, BigInt(9_999_999)))).toMatch(/launch caps/);
+    // SOL under a token's name, or a token under SOL's, is refused.
+    expect(budgetTermsProblem(signed("USDC", null, BigInt(5_000_000)))).toMatch(/token/);
+    expect(budgetTermsProblem(signed("SOL", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", BigInt(5_000_000)))).toMatch(/token/);
     expect(budgetTermsProblem(signed("USDC", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", BigInt(100_000_001)))).toMatch(/launch caps/);
   });
 
@@ -140,11 +148,26 @@ describe("Budget terms on mainnet", () => {
     expect(prepareBudget(terms("USDC", "5000000"), PROGRAM, Date.now(), MAINNET_ENV).ok).toBe(true);
   });
 
-  it("refuses a mainnet SOL Budget even when the switch names SOL, and lists no kit provider in SOL", () => {
-    const sol = { ...usdc[0], id: "rap-sol-1", payee: Keypair.generate().publicKey.toBase58(), token: "SOL" };
-    const on = { ...MAINNET_ENV, BUDGET_MAINNET_TOKENS: "USDC,SOL", BUDGET_USDC_PROVIDERS: JSON.stringify([...usdc, sol]) };
-    expect(parseUsdcProviders(on.BUDGET_USDC_PROVIDERS).map((p) => p.id)).toEqual(["rap-usdc-1", "rap-usdc-2"]);
-    expect(prepareBudget({ ...terms("SOL", "100000000"), providerIds: ["rap-sol-1"] }, PROGRAM, Date.now(), on)).toMatchObject({ ok: false, code: "token_not_offered" });
+  it("opens a mainnet SOL Budget with a kit provider paid in SOL only once the switch names SOL", () => {
+    const sol = { ...usdc[0], id: "rap-sol-1", payee: Keypair.generate().publicKey.toBase58(), token: "SOL", inputPerMillionUsd: undefined, outputPerMillionUsd: undefined, inputPerMillionSol: "0.005", outputPerMillionSol: "0.000000025" };
+    const listed = { ...MAINNET_ENV, BUDGET_USDC_PROVIDERS: JSON.stringify([...usdc, sol]) };
+    const parsed = parseUsdcProviders(listed.BUDGET_USDC_PROVIDERS);
+    expect(parsed.map((p) => p.id)).toEqual(["rap-usdc-1", "rap-usdc-2", "rap-sol-1"]);
+    expect(parsed[2]).toMatchObject({ token: "SOL", pricing: { inputPerMillionSol: "0.005", outputPerMillionSol: "0.000000025" } });
+    // Off by default.
+    expect(prepareBudget({ ...terms("SOL", "100000000"), providerIds: ["rap-sol-1"] }, PROGRAM, Date.now(), listed)).toMatchObject({ ok: false, code: "token_not_offered" });
+    const on = { ...listed, BUDGET_MAINNET_TOKENS: "USDC,SOL" };
+    const made = prepareBudget({ ...terms("SOL", "100000000"), providerIds: ["rap-sol-1"] }, PROGRAM, Date.now(), on);
+    expect(made.ok).toBe(true);
+    // Above the 1 SOL cap, and a USDC provider in a SOL Budget, are refused.
+    expect(prepareBudget({ ...terms("SOL", "1000000001"), providerIds: ["rap-sol-1"] }, PROGRAM, Date.now(), on).ok).toBe(false);
+    expect(prepareBudget({ ...terms("SOL", "100000000"), providerIds: ["rap-usdc-1"] }, PROGRAM, Date.now(), on).ok).toBe(false);
+  });
+
+  it("leaves out a SOL kit provider priced in dollars, or with more than 9 decimals", () => {
+    const base = { ...usdc[0], id: "rap-sol-1", payee: Keypair.generate().publicKey.toBase58(), token: "SOL" };
+    expect(parseUsdcProviders(JSON.stringify([base]))).toEqual([]);
+    expect(parseUsdcProviders(JSON.stringify([{ ...base, inputPerMillionSol: "0.0000000001", outputPerMillionSol: "1" }]))).toEqual([]);
   });
 
   it("lists an AUDD provider at its AUDD price, and leaves out one priced only in dollars", () => {

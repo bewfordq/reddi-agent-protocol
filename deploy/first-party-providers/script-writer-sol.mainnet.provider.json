@@ -1,0 +1,40 @@
+{
+  "name": "RAP Script Writer (SOL)",
+  "description": "Turns a brief into a timed, scene-by-scene video script with a short plain-language background section.",
+  "network": "solana-mainnet-beta",
+  "wallet": "REPLACE_WITH_THE_SCRIPT_WRITER_SOL_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_SCRIPT_WRITER_SOL_ADDRESS",
+  "model": "claude-opus-5-5",
+  "upstream": {
+    "provider": "anthropic",
+    "apiKeyEnv": "ANTHROPIC_API_KEY",
+    "effort": "medium",
+    "mock": false
+  },
+  "price": {
+    "currency": "SOL",
+    "inputPerMillion": "0.04",
+    "outputPerMillion": "0.2",
+    "maxOutputTokens": 8000
+  },
+  "capacity": {
+    "requestsPerMinute": 30,
+    "requestsPerDay": 100,
+    "cooldownSeconds": 60
+  },
+  "budgets": {
+    "enabled": false,
+    "minReservation": "0.001"
+  },
+  "listing": {
+    "capabilities": {
+      "taskTypes": [
+        "writing",
+        "scriptwriting"
+      ]
+    }
+  },
+  "systemPromptFile": "script-writer.prompt.private.txt",
+  "keypairPath": "~/.config/solana/rap/script-writer-sol.json",
+  "replayFile": ".rap-provider/script-writer-sol/accepted.log"
+}

@@ -450,7 +450,7 @@ export function adlNameSlug(name) {
  * `checkAdlConformance`, never a silently different one.
  */
 export function buildProviderAdl(input) {
-    const asset = { symbol: input.currency, network: input.network, mint: input.mint };
+    const asset = { symbol: input.currency, network: input.network, ...(input.currency === "SOL" ? {} : { mint: input.mint }) };
     const perToken = input.price.per === "token";
     const bound = input.price.per === "token" ? input.price.maxPerCall : input.price.amount;
     const serves = input.model ? `serves ${input.model}` : "takes paid work";
@@ -562,8 +562,8 @@ export function buildProviderAdl(input) {
 }
 /**
  * A provider's listing terms from its ADL: the document must pass Level 3 and
- * hold exactly one charge intent on the Solana rail, in a token, priced per
- * token (metered escrow) or per call (escrow).
+ * hold exactly one charge intent on the Solana rail, in SOL or a token, priced
+ * per token (metered escrow) or per call (escrow).
  */
 export function providerTermsFromAdl(doc) {
     const report = checkAdlConformance(doc, { requestedLevel: 3 });
@@ -577,8 +577,10 @@ export function providerTermsFromAdl(doc) {
     const asset = obj(intent.asset);
     if (intent.rail !== ADL_V03_LIVE_RAIL)
         return { ok: false, problems: ["the charge intent must use the solana rail"], report };
-    if (typeof asset.mint !== "string" || (asset.network !== "solana-devnet" && asset.network !== "solana-mainnet-beta"))
-        return { ok: false, problems: ["the charge intent must pay in a token on solana-devnet or solana-mainnet-beta"], report };
+    // SOL has no mint (the schema refuses one); every token names its mint.
+    const sol = asset.symbol === "SOL";
+    if ((sol ? asset.mint !== undefined : typeof asset.mint !== "string") || (asset.network !== "solana-devnet" && asset.network !== "solana-mainnet-beta"))
+        return { ok: false, problems: ["the charge intent must pay in SOL or a token on solana-devnet or solana-mainnet-beta"], report };
     let listed;
     if (price.per === "token" && intent.settlement === "metered-escrow")
         listed = { per: "token", inputPerMillion: String(price.inputPerMillion), outputPerMillion: String(price.outputPerMillion), maxPerCall: String(price.maxPerCall), ...(isObj(price.outputUnit) ? { outputUnit: { unit: price.outputUnit.unit, tokensPerUnit: String(price.outputUnit.tokensPerUnit) } } : {}) };
@@ -599,7 +601,7 @@ export function providerTermsFromAdl(doc) {
             mode: paymentMode(doc) === "live" ? "live" : "dry-run",
             network: asset.network,
             currency: String(asset.symbol),
-            mint: asset.mint,
+            ...(sol ? {} : { mint: asset.mint }),
             payTo: String(intent.payTo),
             price: listed,
             ...(isObj(intent.budget) ? { budget: { acceptedJudges: intent.budget.acceptedJudges.map(String), ...(typeof intent.budget.minReservation === "string" ? { minReservation: intent.budget.minReservation } : {}) } } : {}),

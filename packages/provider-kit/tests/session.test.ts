@@ -11,7 +11,7 @@ import { createProviderHandler, PROVIDER_RECEIPT_HEADER, SESSION_RECEIPT_HEADER,
 import { FileSessionStore } from "../src/sessions.js";
 import type { Upstream } from "../src/upstream.js";
 import { ata, buyer, buyerKeypair, configFile, CURRENT_SLOT, escrowBytes, singleCallHeaders, config, escrowAddress, fakeChain, freshRefundAccount, paymentHeader, tokenAccount, provider, SETTLE_SIGNATURE, type FakeChain } from "./helpers.js";
-import { parseProviderConfig } from "../src/config.js";
+import { parseProviderConfig, tokenTerms } from "../src/config.js";
 
 const privateKey = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(provider.secretKey.subarray(0, 32))]), format: "der", type: "pkcs8" });
 const signMessage = (message: Uint8Array) => edSign(null, message, privateKey);
@@ -50,7 +50,7 @@ function setup(options: { chain?: FakeChain; store?: SessionStore; replayStore?:
   const clock = { ms: Date.parse("2026-12-05T00:00:00.000Z") };
   const events: Record<string, unknown>[] = [];
   const cfg = config(options.file);
-  const ledger = new MeteredSessionLedger(cfg.terms, options.store);
+  const ledger = new MeteredSessionLedger(tokenTerms(cfg.terms), options.store);
   const model = upstream();
   const handler = createProviderHandler(cfg, {
     chain,
@@ -372,6 +372,6 @@ test("a close added to or removed from a signed call in transit is refused, and 
 test("a handler built in code refuses a session ledger on mainnet", () => {
   const mainnet = config({ network: "solana-mainnet-beta", publicUrl: "https://provider.example", upstream: { baseUrl: "https://model.example/v1" } }, { SOLANA_RPC_URL: "https://rpc.example" });
   const deps = { chain: fakeChain(), upstream: upstream(), replayStore: new MemoryNonceReplayStore(), signMessage };
-  assert.throws(() => createProviderHandler(mainnet, { ...deps, sessions: new MeteredSessionLedger(mainnet.terms) }), /sessions are not offered on mainnet/);
+  assert.throws(() => createProviderHandler(mainnet, { ...deps, sessions: new MeteredSessionLedger(tokenTerms(mainnet.terms)) }), /sessions are not offered on mainnet/);
   assert.doesNotThrow(() => createProviderHandler(mainnet, deps));
 });

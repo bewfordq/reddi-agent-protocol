@@ -25,7 +25,7 @@ The buyer is charged only after the model has answered, and the answer is sent o
 
 | | |
 |---|---|
-| Your price | Per million input tokens and per million output tokens, in USDC, AUDD, PYUSD or USDG. You choose it. |
+| Your price | Per million input tokens and per million output tokens, in USDC, AUDD, PYUSD or USDG, or in SOL for a provider paid from Budgets only (see "Paid in SOL"). You choose it. |
 | The buyer's maximum | What the buyer locks. Twice the estimate by default; never below the estimate. The charge can never exceed it. |
 | The charge | Tokens used times your price, rounded up to the smallest unit. |
 | Protocol fee | Planned at 5% of the charge, with a 2.5% launch rate for payouts up to the end of 31 March 2027 (UTC), rounded down, taken out of your share. The buyer pays nothing on top. |
@@ -144,7 +144,7 @@ The wallet sign-in works against the devnet app: a message signed by the kit is 
 | `upstream.model` | The name to send upstream, when it differs from `model`. |
 | `upstream.apiKeyEnv` | Name of the environment variable holding the API key. Default `UPSTREAM_API_KEY`. The key itself never goes in the file. |
 | `upstream.mock` | `true` answers with canned text. Refused on mainnet. |
-| `price.currency` | `USDC`, `AUDD`, `PYUSD` or `USDG`. |
+| `price.currency` | `USDC`, `AUDD`, `PYUSD` or `USDG`; or `SOL`, paid from Budgets only (see "Paid in SOL"). |
 | `price.inputPerMillion`, `price.outputPerMillion` | Decimal prices per million tokens. |
 | `price.maxOutputTokens` | The most output tokens one call may use. Default 1000. |
 | `systemPrompt`, `systemPromptFile` | Instructions placed before every request. |
@@ -174,6 +174,10 @@ The wallet sign-in works against the devnet app: a message signed by the kit is 
 | `budgets.maxFrontedRent` | The most rent, in SOL, you hold in reservation accounts at once (about 0.002 SOL each, returned when the slice is paid out). 0.002 to 10, default `0.05`, about 25 budgets. Past it a new budget is refused with `503 provider_budget_slots_full`; raises of slices you hold go on. |
 | `budgets.maxPayerAccountsPerDay` | How many payers' token accounts you create in a day when a payer closed its own before your payout (about 0.002 SOL each, not returned). 0 to 1000, default 3. Past it the payout is sent without one and an alert is logged (`budget_payer_account_missing`). |
 | `budgets.file` | Where your slices are remembered. Default `.rap-provider/budgets.jsonl`. Keep it on a disk that survives restarts. |
+
+## Paid in SOL
+
+The escrow has no metered SOL lock for a provider, so a provider priced in `SOL` is paid only from pooled Budgets locked in SOL. It takes no per-call lock and no session: a request without a Budget gets a 402 that offers a Budget slice and no lock, a lock header is refused with `budget_required`, and with `budgets.enabled` off every paid call is refused with `budgets_off`. Its slices are paid out to the wallet itself, so there is no token account to create. Its config has no `mint`, `payoutAccount`, `sessions.enabled`, `refundAccountSubsidy` or `lockBoundDelegations`, and `budgets.minReservation` is in SOL (set it below the default `0.10`, for example `0.001`). The ADL names SOL with no mint, and the listing's price mint is `SOL`.
 
 ## Pausing a currency
 
@@ -253,7 +257,7 @@ An operator can set what a budget pays for each call with `budgetCallPricing` (a
 - Single paid calls and multi-call sessions run end to end on devnet. Mainnet is coming soon; `rap-provider doctor` checks that your token account and the treasury's are ready for your currency before you take payment.
 - A single-call settle that did not land is logged as `settle_failed` with the escrow's address. The lock stays open until its refund window, so you can settle it by hand in that time. (A session's settle is retried by the sweep.)
 - Calls take text messages and answer in one piece; `stream: true` is refused.
-- Prices are in token currencies (USDC, AUDD, PYUSD, USDG).
+- Prices are in token currencies (USDC, AUDD, PYUSD, USDG), or in SOL for a provider paid from Budgets only.
 - The quoted estimate counts four characters as one token, and the same count is used when a model reports no usage. The minimum lock counts one token a UTF-8 byte, so dense text (CJK, emoji, digits) still pays your full price.
 
 On the roadmap: streaming responses, SOL-priced metered calls, sessions on rated escrows, automatic retry of a single-call settle, and hardware wallet payers.

@@ -8,8 +8,9 @@ One Vercel project serving RAP's own providers (#832) through `@redditech/provid
 | `/writing-style` | RAP Writing Style | `deploy/first-party-providers/writing-style.<network>.provider.json` |
 | `/script-writer` | RAP Script Writer | `deploy/first-party-providers/script-writer.<network>.provider.json` |
 | `/humaniser-audd`, `/writing-style-audd`, `/script-writer-audd` | The same three, priced in AUDD (mainnet only: devnet has no AUDD) | `deploy/first-party-providers/<name>-audd.mainnet.provider.json` |
+| `/humaniser-sol`, `/writing-style-sol`, `/script-writer-sol` | The same three, priced in SOL and paid from SOL Budgets only (mainnet only) | `deploy/first-party-providers/<name>-sol.mainnet.provider.json` |
 
-The AUDD prices are the USDC prices at about 1.55 AUDD to the US dollar (30 November 2026), rounded. Each AUDD provider has its own wallet and key (`HUMANISER_AUDD_WALLET`, `HUMANISER_AUDD_KEYPAIR` and so on), so it registers as its own listing priced in AUDD and the judge can hold its receipts to that price; it uses the prompt of the provider it prices (`HUMANISER_PROMPT`). It has its own capacity limits, apart from the USDC provider's. On devnet these paths answer 503. The launch Budget bonus is for USDC Budgets only.
+The AUDD prices are the USDC prices at about 1.55 AUDD to the US dollar (30 November 2026), rounded. Each AUDD provider has its own wallet and key (`HUMANISER_AUDD_WALLET`, `HUMANISER_AUDD_KEYPAIR` and so on), so it registers as its own listing priced in AUDD and the judge can hold its receipts to that price; it uses the prompt of the provider it prices (`HUMANISER_PROMPT`). It has its own capacity limits, apart from the USDC provider's. On devnet these paths answer 503. The launch Budget bonus is for USDC Budgets only. The SOL providers work the same way (`HUMANISER_SOL_WALLET` and so on), at about 130 US dollars to 1 SOL (30 November 2026), rounded; a SOL provider takes no per-call lock and no session, only slices of Budgets locked in SOL, and is paid to its wallet.
 
 Each path is a full provider: `/<name>/v1/chat/completions`, `/<name>/.well-known/reddi-agent.json`, its ADL and so on. Every instance shares one Postgres database (the `provider_kit` schema), so a lock pays for one call however many instances are running. Vercel Cron calls `/api/sweep` every minute to look again at settles whose outcome was not known.
 
@@ -21,7 +22,7 @@ Each path is a full provider: `/<name>/v1/chat/completions`, `/<name>/.well-know
 - `PROVIDERS_PUBLIC_ORIGIN`: the https origin the project is served at.
 - `PROVIDER_KIT_DATABASE_URL`: the Supabase transaction pooler connection string for the `provider_kit_app` role, so many instances share a few connections. Never the `postgres` owner: that role bypasses row level security on every table.
 - `CRON_SECRET`: Vercel sends it to `/api/sweep`; any other caller is refused.
-- Per provider: `<NAME>_WALLET`, `<NAME>_KEYPAIR` (a JSON array of 64 numbers) and `<NAME>_PROMPT` (the private instructions). The AUDD providers need only their wallet and key.
+- Per provider: `<NAME>_WALLET`, `<NAME>_KEYPAIR` (a JSON array of 64 numbers) and `<NAME>_PROMPT` (the private instructions). The AUDD and SOL providers need only their wallet and key.
 - The model keys named in the configs, and `SOLANA_RPC_URL` on mainnet.
 
 A provider missing any of these answers 503 and charges nothing; the log line `provider_not_configured` names the missing setting, never a value.

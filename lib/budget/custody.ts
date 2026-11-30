@@ -278,9 +278,9 @@ export function recordAuthorizationProblem(record: SpenderRecord): string | unde
  * Why signed terms name a token or amount no Budget may hold, or undefined
  * when they do not. The signer holds every record to it, whatever the page
  * offers: the mint must be one of the network's Budget tokens under its own
- * name and one the network may hold (`BUDGET_NETWORK_TOKENS`: no SOL on
- * mainnet yet), and on mainnet the total must sit inside that token's launch
- * caps (100 USDC, 150 AUDD). The page's `BUDGET_MAINNET_TOKENS` switch is
+ * name and one the network may hold (`BUDGET_NETWORK_TOKENS`), and on
+ * mainnet the total must sit inside that token's launch
+ * caps (100 USDC, 150 AUDD, 1 SOL). The page's `BUDGET_MAINNET_TOKENS` switch is
  * not read here, so a Budget opened while a token was on is still served
  * after it is switched off.
  */

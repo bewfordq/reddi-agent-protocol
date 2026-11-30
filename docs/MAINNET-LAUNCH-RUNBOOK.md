@@ -369,14 +369,21 @@ sandbox run from a separate devnet deploy of the same code.
    `d6d8b91e…` per `config/releases/v1-mainnet-83045ee.json`): a 5 USDC Budget
    with two RAP providers, close, payout after the window, and the provider,
    treasury and payer amounts on chain checked against the receipts. Mainnet
-   Budgets may hold USDC and AUDD (owner decision, 1 December 2026; caps
-   per Budget 100 USDC, 150 AUDD, and 1 SOL once SOL is added), each switched on by
+   Budgets may hold USDC, AUDD and SOL (owner decision, 1 December 2026; caps
+   per Budget 100 USDC, 150 AUDD and 1 SOL), each switched on by
    `BUDGET_MAINNET_TOKENS` on the app (unset: USDC alone). Before switching
    AUDD on: the treasury's AUDD associated token account exists (below), RAP's
    AUDD providers (`*-audd` on `apps/providers`) are set up and listed with
    `"token": "AUDD"` and their AUDD prices in `BUDGET_USDC_PROVIDERS`, and a small AUDD Budget runs
-   the same way as the USDC one. SOL is not a mainnet Budget token in code
-   until the provider kit takes SOL Budgets. If per-call payments open on
+   the same way as the USDC one. Before switching SOL on: RAP's SOL providers
+   (`*-sol` on `apps/providers`, paid from SOL Budgets only, to their wallets)
+   are set up and listed with `"token": "SOL"` and their SOL prices in
+   `BUDGET_USDC_PROVIDERS`, and a small SOL Budget runs the same way. The fee
+   on a SOL payout goes to the vault's own account, so SOL needs no treasury
+   token account, but the vault must hold at least the rent-exempt minimum
+   (0.00089088 SOL) before the first SOL fee lands; `rap-provider doctor`
+   checks it. A SOL provider is paid into its own signing wallet, which is a
+   hot key: sweep it to cold storage on a schedule. If per-call payments open on
    mainnet later, check one small metered call per currency the same way first.
 
    The treasury's AUDD account. A payout of an AUDD Budget sends the fee to

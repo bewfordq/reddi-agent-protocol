@@ -65,6 +65,7 @@ import {
   type SessionAction,
   type MeteredPaymentHeader,
   type MeteredSessionLedger,
+  type MeteredTerms,
   type NonceReplayStore,
   type PayoutAccounts,
   type PendingSettle,
@@ -74,7 +75,7 @@ import {
 } from "@redditech/x402-solana";
 import type { ProviderChain } from "./chain.js";
 import { MemoryPendingSettleStore, type PendingCallSettle, type PendingSettleStore } from "./pending.js";
-import { MAX_BODY_BYTES, type ProviderConfig } from "./config.js";
+import { isSolTerms, MAX_BODY_BYTES, type ProviderConfig, type ProviderTerms } from "./config.js";
 import { ADL_PATH, budgetTerms, providerAdlText } from "./adl.js";
 import { UpstreamError, type Upstream, type UpstreamMessage } from "./upstream.js";
 import { BUSY_MESSAGES, Capacity, type CapacityCheck } from "./capacity.js";
@@ -211,10 +212,26 @@ function readMessages(value: unknown): UpstreamMessage[] | undefined {
   return messages;
 }
 
+/**
+ * The terms the per-call paths (locks, settles, sessions) work with. A SOL
+ * provider never reaches them: it refuses a call that is not paid from a
+ * Budget before any of them runs. Should one run anyway, reading its mint or
+ * token program throws, so nothing is checked or settled against a mint it
+ * does not have.
+ */
+function perCallTerms(terms: ProviderTerms): MeteredTerms {
+  if (!isSolTerms(terms)) return terms;
+  const refuse = (): never => {
+    throw new Error("a SOL provider is paid from Budgets only: the per-call path has no terms");
+  };
+  return Object.defineProperties({ ...terms }, { mint: { get: refuse }, tokenProgram: { get: refuse } }) as unknown as MeteredTerms;
+}
+
 /** What the listing and buyers read about this provider. No secrets. */
 export function providerMetadata(config: ProviderConfig): Record<string, unknown> {
   const { terms } = config;
   const budget = budgetTerms(config);
+  const sol = isSolTerms(terms);
   return {
     protocol: "reddi-agent-protocol",
     adl: `${config.publicUrl}${ADL_PATH}`,
@@ -226,9 +243,10 @@ export function providerMetadata(config: ProviderConfig): Record<string, unknown
     model: config.model,
     acceptingPayments: !config.paused,
     pricing: {
-      settlement: "metered-escrow",
+      // A SOL provider is paid only from Budgets locked in SOL.
+      settlement: sol ? "budget" : "metered-escrow",
       currency: terms.price.currency,
-      mint: terms.mint.toBase58(),
+      mint: sol ? null : terms.mint.toBase58(),
       inputPerMillion: terms.price.inputPerMillion,
       outputPerMillion: terms.price.outputPerMillion,
       maxOutputTokens: terms.maxOutputTokens,
@@ -248,7 +266,10 @@ export type ProviderHandler = ((request: Request) => Promise<Response>) & {
 };
 
 export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps): ProviderHandler {
-  const { terms } = config;
+  // SOL: paid from Budgets only (`perCallTerms`). Its price and output limit work the same as a token's.
+  const solProvider = isSolTerms(config.terms);
+  const terms = perCallTerms(config.terms);
+  if (solProvider && deps.sessions) throw new Error("a SOL provider is paid from Budgets only: build the handler without a session ledger");
   // Same rule as parseProviderConfig, for callers that build the handler themselves.
   if (deps.sessions && config.network === "solana-mainnet-beta") throw new Error("sessions are not offered on mainnet yet: build the handler without a session ledger");
   // The provider's ADL, made once from the config it runs on.
@@ -774,7 +795,8 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
             payer: budget.payer.toBase58(),
             network: config.network,
             currency: terms.price.currency as ReddiReceiptV2Session["currency"],
-            mint: terms.mint.toBase58(),
+            // A SOL Budget's receipt names no mint.
+            ...(solProvider ? {} : { mint: terms.mint.toBase58() }),
             maxAmount: slice.reserved,
             sequence: String(receiptSequence),
             inputTokens: String(usage.inputTokens),
@@ -1079,18 +1101,29 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     // What the model will actually be sent. The quote and the minimum lock are
     // worked out on this, so a system prompt's tokens are priced in up front.
     const upstreamMessages = config.systemPrompt ? [{ role: "system", content: config.systemPrompt }, ...messages.filter((m) => m.role !== "system")] : messages;
-    const offer = meteredOffer(terms, upstreamMessages, requestedMax, config.network);
     const header = readMeteredPaymentHeader(request.headers);
     const budgetCall = budgetDesk !== undefined && request.headers.has(BUDGET_PAYMENT_HEADER);
+    if (solProvider && !budgetCall) {
+      // A SOL provider is paid only from a Budget locked in SOL: it offers no lock and takes none.
+      if (!budgetDesk) return refuse(503, "budgets_off", "This provider is paid in SOL from Budgets only, and it is not taking Budgets now. Nothing was accepted.", { charged: false });
+      const budgetOffer = { budget: budgetDesk.offer(minimumLockBaseUnits(terms, upstreamMessages, requestedMax)) };
+      if (header !== undefined || request.headers.has("x402-payment") || request.headers.has("x-payment")) return refuse(402, "budget_required", "This provider is paid in SOL from Budgets only and takes no lock. Nothing was accepted; pay the call from a Budget locked in SOL.", { charged: false, ...budgetOffer });
+      const free = await capacity.check(nowMs());
+      if (!free.ok) return busy(free, `Nothing was asked of you; try again in ${free.retryAfterSeconds} seconds.`);
+      return refuse(402, "payment_required", "This provider is paid in SOL from Budgets only. Reserve a slice of a Budget locked in SOL, then repeat the request with the budget in x402-budget.", budgetOffer);
+    }
+    // Made only for a call a lock can pay: a SOL provider never gets here without a Budget.
+    let lockOffer: ReturnType<typeof meteredOffer> | undefined;
+    const offer = () => (lockOffer ??= meteredOffer(terms, upstreamMessages, requestedMax, config.network));
     if (header === undefined && !budgetCall) {
       // A busy provider says so before the buyer locks anything.
       const free = await capacity.check(nowMs());
       if (!free.ok) return busy(free, `Nothing was asked of you; try again in ${free.retryAfterSeconds} seconds.`);
       const budgetOffer = budgetDesk ? { budget: budgetDesk.offer(minimumLockBaseUnits(terms, upstreamMessages, requestedMax)) } : {};
-      return refuse(402, "payment_required", "Lock at least the minimum in a metered escrow payable to this provider, then repeat the request with the lock in x402-payment.", { metered: offer, ...budgetOffer }, { "x402-request": JSON.stringify(offer) });
+      return refuse(402, "payment_required", "Lock at least the minimum in a metered escrow payable to this provider, then repeat the request with the lock in x402-payment.", { metered: offer(), ...budgetOffer }, { "x402-request": JSON.stringify(offer()) });
     }
     if (header !== undefined && budgetCall) return refuse(400, "invalid_request", "Pay a call with a lock or a budget, not both.", { charged: false });
-    if (header !== undefined && "error" in header) return refuse(402, "invalid_receipt", header.error, { metered: offer });
+    if (header !== undefined && "error" in header) return refuse(402, "invalid_receipt", header.error, { metered: offer() });
 
     if (!clusterConfirmed) {
       const cluster = await checkProviderCluster(() => deps.chain.readGenesisHash(), config.network, config.genesisHash);
@@ -1153,7 +1186,7 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
       if (lock.reason === "payment_check_unavailable") clusterConfirmed = false;
       const status = lock.reason === "payment_check_unavailable" || lock.reason === "provider_not_ready" ? 503 : lock.reason === "duplicate_nonce" ? 409 : 402;
       if (lock.reason === "provider_not_ready") log({ event: "payout_not_ready", escrow: header.escrow.toBase58() });
-      return refuse(status, lock.reason, lock.message, { metered: offer, charged: false });
+      return refuse(status, lock.reason, lock.message, { metered: offer(), charged: false });
     }
     const otherLock = lockSlotMismatch(auth, lock.createdSlot);
     if (otherLock) return otherLock;

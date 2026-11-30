@@ -34,7 +34,7 @@ import { ESCROW_PROTOCOL_TREASURY, isPausedError, PAUSED_MESSAGE, treasuryTokenA
 import { closeBudgetInstruction, decodeBudget, decodeReservation, disputeEnds, judgeEnds, minReservation, payoutInstruction, postFinalInstruction, reservationAddress, RESERVATION_ACCOUNT_LEN, type BudgetAccount, type BudgetApprovalCluster, type ReservationAccount } from "@redditech/x402-solana/budget";
 import { BUDGET_PAYMENT_HEADER, BUDGET_RESERVE_HEADER, BUDGET_SIGNATURE_HEADER, checkPooledBudgetForProvider, checkReserveTransaction, readBudgetPaymentHeader, verifyPooledBudgetRequest, type PooledBudgetOffer } from "@redditech/x402-solana/budget-provider";
 import type { ProviderChain } from "./chain.js";
-import type { ProviderConfig } from "./config.js";
+import { isSolTerms, type ProviderConfig } from "./config.js";
 import type { PgPool } from "./postgres.js";
 import { decodeState, encodeState, MemoryLockLease, type LockLease } from "./state.js";
 
@@ -246,7 +246,12 @@ export interface BudgetDeskDeps {
 export function createBudgetDesk(config: ProviderConfig, deps: BudgetDeskDeps) {
   const { terms } = config;
   const payee = terms.payee;
-  const payoutAccount = associatedTokenAccount(payee, terms.mint, terms.tokenProgram);
+  // A SOL provider is paid to its wallet and touches no token account; a token provider to its associated token account.
+  const token = isSolTerms(terms) ? null : terms;
+  const payoutAccount = token ? associatedTokenAccount(payee, token.mint, token.tokenProgram) : payee;
+  /** The token accounts a payout or close names, for a token provider. */
+  const tokenClose = (payer: PublicKey) => (token ? { mint: token.mint, refund: associatedTokenAccount(payer, token.mint, token.tokenProgram), tokenProgram: token.tokenProgram } : undefined);
+  const tokenPayout = (payer: PublicKey) => (token ? { token: { ...tokenClose(payer)!, payoutAccount, treasuryToken: treasuryTokenAccount(token) } } : {});
   // A P-256 spender (flag 0x08) approves a reserve through the secp256r1 precompile, over a message that
   // names the program build's cluster, so an approval made for one cluster cannot be used on the other.
   const approvalCluster: BudgetApprovalCluster = config.network === "solana-mainnet-beta" ? "mainnet" : "devnet";
@@ -275,13 +280,15 @@ export function createBudgetDesk(config: ProviderConfig, deps: BudgetDeskDeps) {
    * it refunds nothing or once the account exists (anyone can create it).
    */
   async function ensureAccounts(payer: PublicKey, budget: string): Promise<{ instructions: TransactionInstruction[]; createsPayerAccount: boolean }> {
-    const own = createAssociatedTokenAccountIdempotent(payee, payee, terms.mint, terms.tokenProgram);
-    if (await deps.chain.readAccount(associatedTokenAccount(payer, terms.mint, terms.tokenProgram))) return { instructions: [own], createsPayerAccount: false };
+    // SOL moves between wallets: there is no account to create.
+    if (!token) return { instructions: [], createsPayerAccount: false };
+    const own = createAssociatedTokenAccountIdempotent(payee, payee, token.mint, token.tokenProgram);
+    if (await deps.chain.readAccount(associatedTokenAccount(payer, token.mint, token.tokenProgram))) return { instructions: [own], createsPayerAccount: false };
     if ((await payerAccountsToday()) >= limits.payerAccountsPerDay) {
       deps.log({ event: "budget_payer_account_missing", alert: true, budget, payer: payer.toBase58(), detail: "the payer's token account is missing and this provider has created as many as budgets.maxPayerAccountsPerDay allows today" });
       return { instructions: [own], createsPayerAccount: false };
     }
-    return { instructions: [own, createAssociatedTokenAccountIdempotent(payee, payer, terms.mint, terms.tokenProgram)], createsPayerAccount: true };
+    return { instructions: [own, createAssociatedTokenAccountIdempotent(payee, payer, token.mint, token.tokenProgram)], createsPayerAccount: true };
   }
   async function rentPerReservation(): Promise<bigint> {
     return deps.chain.readRentExempt ? deps.chain.readRentExempt(RESERVATION_ACCOUNT_LEN) : RESERVATION_RENT_LAMPORTS_ESTIMATE;
@@ -299,7 +306,7 @@ export function createBudgetDesk(config: ProviderConfig, deps: BudgetDeskDeps) {
       programId: terms.programId.toBase58(),
       payee: payee.toBase58(),
       payoutAccount: payoutAccount.toBase58(),
-      mint: terms.mint.toBase58(),
+      mint: token ? token.mint.toBase58() : null,
       reservation: (want > floor ? want : floor).toString(),
       minReservation: (currentReserved + maxCall > floor ? currentReserved + maxCall : floor).toString(),
       acceptedJudges: config.budgets.acceptedJudges.map((j) => j.toBase58()),
@@ -633,7 +640,7 @@ export function createBudgetDesk(config: ProviderConfig, deps: BudgetDeskDeps) {
 
   /** Closes this provider's paid reservation, returning its rent; nothing else moves and no token account is read, so none is created. */
   async function closePaid(budgetKey: PublicKey, reservation: ReservationAccount, payer: PublicKey): Promise<string> {
-    const signature = await deps.chain.sendInstructions([payoutInstruction({ programId: terms.programId, budget: budgetKey, createdSlot: reservation.budgetCreatedSlot, payee, payer, treasury: ESCROW_PROTOCOL_TREASURY, token: { mint: terms.mint, payoutAccount, treasuryToken: treasuryTokenAccount(terms), refund: associatedTokenAccount(payer, terms.mint, terms.tokenProgram), tokenProgram: terms.tokenProgram } })]);
+    const signature = await deps.chain.sendInstructions([payoutInstruction({ programId: terms.programId, budget: budgetKey, createdSlot: reservation.budgetCreatedSlot, payee, payer, treasury: ESCROW_PROTOCOL_TREASURY, ...tokenPayout(payer) })]);
     deps.log({ event: "budget_reservation_closed", budget: budgetKey.toBase58(), createdSlot: reservation.budgetCreatedSlot.toString(), signature });
     return signature;
   }
@@ -692,9 +699,9 @@ export function createBudgetDesk(config: ProviderConfig, deps: BudgetDeskDeps) {
       if (r.state === "paid") return "paid";
       if (slot < budget.openEnds) return r.waived && r.state === "posted" ? await payout(slice, budget, budgetKey, createdSlot) : "posted";
       // The open period is over and nobody closed it: anyone may, and the dispute window starts then.
-      const refund = associatedTokenAccount(budget.payer, terms.mint, terms.tokenProgram);
       const accounts = await ensureAccounts(budget.payer, slice.budget);
-      await send([...accounts.instructions.slice(1), closeBudgetInstruction({ programId: terms.programId, budget: budgetKey, createdSlot, signer: payee, payer: budget.payer, token: { mint: terms.mint, refund, tokenProgram: terms.tokenProgram } })]);
+      const close = tokenClose(budget.payer);
+      await send([...accounts.instructions.slice(1), closeBudgetInstruction({ programId: terms.programId, budget: budgetKey, createdSlot, signer: payee, payer: budget.payer, ...(close ? { token: close } : {}) })]);
       if (accounts.createsPayerAccount) await paidForPayerAccount(slice);
       deps.log({ event: "budget_closed", budget: slice.budget });
       return "posted";
@@ -711,7 +718,6 @@ export function createBudgetDesk(config: ProviderConfig, deps: BudgetDeskDeps) {
   }
 
   async function payout(slice: BudgetSlice, budget: BudgetAccount, budgetKey: PublicKey, createdSlot: bigint): Promise<string> {
-    const refund = associatedTokenAccount(budget.payer, terms.mint, terms.tokenProgram);
     const accounts = await ensureAccounts(budget.payer, slice.budget);
     const signature = await deps.chain.sendInstructions([...accounts.instructions, payoutInstruction({
       programId: terms.programId,
@@ -720,7 +726,7 @@ export function createBudgetDesk(config: ProviderConfig, deps: BudgetDeskDeps) {
       payee,
       payer: budget.payer,
       treasury: ESCROW_PROTOCOL_TREASURY,
-      token: { mint: terms.mint, payoutAccount, treasuryToken: treasuryTokenAccount(terms), refund, tokenProgram: terms.tokenProgram },
+      ...tokenPayout(budget.payer),
     })]);
     deps.log({ event: "budget_payout", budget: slice.budget, signature });
     if (accounts.createsPayerAccount) payerAccountsHere.push(deps.nowMs());

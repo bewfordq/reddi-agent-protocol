@@ -8,10 +8,12 @@
  * - Kit providers: RAP's own providers (the provider kit on `apps/providers`),
  *   listed in `BUDGET_USDC_PROVIDERS` as a JSON array of
  *   `{ id, name, tagline?, model?, url, payee, token?, inputPerMillionUsd, outputPerMillionUsd }`,
- *   or for a provider paid in AUDD `{ ..., token: "AUDD", inputPerMillionAudd, outputPerMillionAudd }`.
+ *   for a provider paid in AUDD `{ ..., token: "AUDD", inputPerMillionAudd, outputPerMillionAudd }`,
+ *   and for one paid in SOL `{ ..., token: "SOL", inputPerMillionSol, outputPerMillionSol }`.
  *   `url` is the provider's https chat endpoint, `payee` its wallet and
- *   `token` the one it is paid in: "USDC" (the default) or "AUDD". (The name
- *   predates AUDD; it lists every kit provider.) The prices are what the page
+ *   `token` the one it is paid in: "USDC" (the default), "AUDD" or "SOL". A
+ *   SOL kit provider is paid from Budgets only, to its wallet. (The name
+ *   predates AUDD and SOL; it lists every kit provider.) The prices are what the page
  *   shows, in the provider's own currency: its listed price. Each payee is
  *   listed once: a provider paid in two tokens uses a wallet for each, so each
  *   has its own registry listing and price.
@@ -27,8 +29,11 @@ import type { BudgetTokenName } from "./network";
 
 export type { BudgetTokenName };
 
-/** Per million tokens, as the provider lists it: US dollars, or AUDD for a provider paid in AUDD. */
-export type BudgetProviderPricing = { inputPerMillionUsd: string; outputPerMillionUsd: string } | { inputPerMillionAudd: string; outputPerMillionAudd: string };
+/** Per million tokens, as the provider lists it: US dollars, or AUDD or SOL for a kit provider paid in it. */
+export type BudgetProviderPricing =
+  | { inputPerMillionUsd: string; outputPerMillionUsd: string }
+  | { inputPerMillionAudd: string; outputPerMillionAudd: string }
+  | { inputPerMillionSol: string; outputPerMillionSol: string };
 
 export type BudgetProvider = {
   id: string;
@@ -47,9 +52,17 @@ export type BudgetProvider = {
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const PRICE = /^\d{1,6}(\.\d{1,6})?$/;
+/** SOL has 9 decimals, and a price per million tokens in SOL is small. */
+const SOL_PRICE = /^\d{1,3}(\.\d{1,9})?$/;
 const MAX_KIT_PROVIDERS = 16;
-/** The tokens a kit provider may be listed in. SOL waits for the provider kit to take SOL Budgets. */
-const KIT_TOKENS: readonly BudgetTokenName[] = ["USDC", "AUDD"];
+/** The tokens a kit provider may be listed in. */
+const KIT_TOKENS: readonly BudgetTokenName[] = ["USDC", "AUDD", "SOL"];
+/** Each kit token's price fields, in the provider's own currency. */
+const PRICE_KEYS: Record<BudgetTokenName, readonly [string, string]> = {
+  USDC: ["inputPerMillionUsd", "outputPerMillionUsd"],
+  AUDD: ["inputPerMillionAudd", "outputPerMillionAudd"],
+  SOL: ["inputPerMillionSol", "outputPerMillionSol"],
+};
 
 function sandboxProviders(): BudgetProvider[] {
   return SANDBOX_PROVIDERS.filter((p) => p.behaviour !== "offline" && !p.simulatedOnly && !p.studio && !p.media).map((p) => ({
@@ -98,13 +111,14 @@ export function parseUsdcProviders(raw: string | undefined, taken: Set<string> =
     if (url.protocol !== "https:" || url.username || url.password || url.hash) continue;
     const token = e.token === undefined ? "USDC" : e.token;
     if (typeof token !== "string" || !KIT_TOKENS.includes(token as BudgetTokenName)) continue;
-    // Prices in the provider's own currency: an AUDD provider is never shown in dollars.
-    const [inKey, outKey] = token === "AUDD" ? ["inputPerMillionAudd", "outputPerMillionAudd"] : ["inputPerMillionUsd", "outputPerMillionUsd"];
+    // Prices in the provider's own currency: an AUDD or SOL provider is never shown in dollars.
+    const [inKey, outKey] = PRICE_KEYS[token as BudgetTokenName];
     const input = e[inKey];
     const output = e[outKey];
-    if (typeof input !== "string" || !PRICE.test(input)) continue;
-    if (typeof output !== "string" || !PRICE.test(output)) continue;
-    const pricing: BudgetProviderPricing = token === "AUDD" ? { inputPerMillionAudd: input, outputPerMillionAudd: output } : { inputPerMillionUsd: input, outputPerMillionUsd: output };
+    const priceOk = (v: unknown): v is string => typeof v === "string" && (token === "SOL" ? SOL_PRICE : PRICE).test(v);
+    if (!priceOk(input) || !priceOk(output)) continue;
+    const pricing: BudgetProviderPricing =
+      token === "AUDD" ? { inputPerMillionAudd: input, outputPerMillionAudd: output } : token === "SOL" ? { inputPerMillionSol: input, outputPerMillionSol: output } : { inputPerMillionUsd: input, outputPerMillionUsd: output };
     ids.add(e.id);
     payees.add(e.payee);
     out.push({
