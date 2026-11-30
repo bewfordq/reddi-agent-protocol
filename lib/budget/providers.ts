@@ -7,13 +7,14 @@
  *   in process.
  * - Kit providers: RAP's own providers (the provider kit on `apps/providers`),
  *   listed in `BUDGET_USDC_PROVIDERS` as a JSON array of
- *   `{ id, name, tagline?, model?, url, payee, token?, inputPerMillionUsd, outputPerMillionUsd }`.
+ *   `{ id, name, tagline?, model?, url, payee, token?, inputPerMillionUsd, outputPerMillionUsd }`,
+ *   or for a provider paid in AUDD `{ ..., token: "AUDD", inputPerMillionAudd, outputPerMillionAudd }`.
  *   `url` is the provider's https chat endpoint, `payee` its wallet and
  *   `token` the one it is paid in: "USDC" (the default) or "AUDD". (The name
  *   predates AUDD; it lists every kit provider.) The prices are what the page
- *   shows, in US dollars; a provider paid in AUDD charges its own listed AUDD
- *   price. Each payee is listed once: a provider paid in two tokens uses a
- *   wallet for each, so each has its own registry listing and price.
+ *   shows, in the provider's own currency: its listed price. Each payee is
+ *   listed once: a provider paid in two tokens uses a wallet for each, so each
+ *   has its own registry listing and price.
  *
  * A Budget holds one token, so a provider only shows for the token it is paid in.
  */
@@ -26,6 +27,9 @@ import type { BudgetTokenName } from "./network";
 
 export type { BudgetTokenName };
 
+/** Per million tokens, as the provider lists it: US dollars, or AUDD for a provider paid in AUDD. */
+export type BudgetProviderPricing = { inputPerMillionUsd: string; outputPerMillionUsd: string } | { inputPerMillionAudd: string; outputPerMillionAudd: string };
+
 export type BudgetProvider = {
   id: string;
   name: string;
@@ -35,7 +39,7 @@ export type BudgetProvider = {
   /** The provider's wallet: the Budget's allowlist entry and the reservation's payee. */
   payee: string;
   token: BudgetTokenName;
-  pricing: { inputPerMillionUsd: string; outputPerMillionUsd: string };
+  pricing: BudgetProviderPricing;
   /** `sandbox`: the app's own gateway. `url`: a provider kit endpoint. */
   endpoint: { kind: "sandbox" } | { kind: "url"; url: string };
 };
@@ -92,10 +96,15 @@ export function parseUsdcProviders(raw: string | undefined, taken: Set<string> =
       continue;
     }
     if (url.protocol !== "https:" || url.username || url.password || url.hash) continue;
-    if (typeof e.inputPerMillionUsd !== "string" || !PRICE.test(e.inputPerMillionUsd)) continue;
-    if (typeof e.outputPerMillionUsd !== "string" || !PRICE.test(e.outputPerMillionUsd)) continue;
     const token = e.token === undefined ? "USDC" : e.token;
     if (typeof token !== "string" || !KIT_TOKENS.includes(token as BudgetTokenName)) continue;
+    // Prices in the provider's own currency: an AUDD provider is never shown in dollars.
+    const [inKey, outKey] = token === "AUDD" ? ["inputPerMillionAudd", "outputPerMillionAudd"] : ["inputPerMillionUsd", "outputPerMillionUsd"];
+    const input = e[inKey];
+    const output = e[outKey];
+    if (typeof input !== "string" || !PRICE.test(input)) continue;
+    if (typeof output !== "string" || !PRICE.test(output)) continue;
+    const pricing: BudgetProviderPricing = token === "AUDD" ? { inputPerMillionAudd: input, outputPerMillionAudd: output } : { inputPerMillionUsd: input, outputPerMillionUsd: output };
     ids.add(e.id);
     payees.add(e.payee);
     out.push({
@@ -105,7 +114,7 @@ export function parseUsdcProviders(raw: string | undefined, taken: Set<string> =
       model: typeof e.model === "string" && e.model.trim() ? e.model.trim().slice(0, 100) : e.id,
       payee: e.payee,
       token: token as BudgetTokenName,
-      pricing: { inputPerMillionUsd: e.inputPerMillionUsd, outputPerMillionUsd: e.outputPerMillionUsd },
+      pricing,
       endpoint: { kind: "url", url: url.toString() },
     });
   }

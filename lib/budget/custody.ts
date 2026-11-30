@@ -63,7 +63,7 @@ import { budgetRequestMessage, type BudgetAction } from "@redditech/x402-solana/
 import { addHold, HOLD_LOG_FULL, signerHold } from "./holds";
 import { signApproval, type SpenderSigner } from "./kms";
 import { alertConfigProblem, contactProblem, sendBudgetAlert, type AlertSender } from "./alerts";
-import { budgetTokenForMint, MAINNET_BUDGET_CAPS } from "./network";
+import { BUDGET_NETWORK_TOKENS, budgetTokenForMint, MAINNET_BUDGET_CAPS } from "./network";
 import { GENESIS_HASH, type BudgetContact, type BudgetCustodyStore, type BudgetNetwork, type SpenderRecord } from "./store";
 
 export const DEFAULT_MAX_USES_PER_10_MIN = 30;
@@ -278,8 +278,9 @@ export function recordAuthorizationProblem(record: SpenderRecord): string | unde
  * Why signed terms name a token or amount no Budget may hold, or undefined
  * when they do not. The signer holds every record to it, whatever the page
  * offers: the mint must be one of the network's Budget tokens under its own
- * name, and on mainnet the total must sit inside that token's launch caps
- * (1 SOL, 100 USDC, 150 AUDD). The page's `BUDGET_MAINNET_TOKENS` switch is
+ * name and one the network may hold (`BUDGET_NETWORK_TOKENS`: no SOL on
+ * mainnet yet), and on mainnet the total must sit inside that token's launch
+ * caps (100 USDC, 150 AUDD). The page's `BUDGET_MAINNET_TOKENS` switch is
  * not read here, so a Budget opened while a token was on is still served
  * after it is switched off.
  */
@@ -287,7 +288,7 @@ export function budgetTermsProblem(a: Pick<RelayAuthorization, "network" | "term
   // Terms that are missing altogether are refused by the checks that read them.
   if (!a.terms) return undefined;
   const token = budgetTokenForMint(a.network, a.terms.mint);
-  if (!token || token !== a.terms.tokenName) return "the signed token is not one a Budget may hold";
+  if (!token || token !== a.terms.tokenName || !BUDGET_NETWORK_TOKENS[a.network].includes(token)) return "the signed token is not one a Budget may hold";
   if (a.network === "solana-mainnet-beta") {
     const cap = MAINNET_BUDGET_CAPS[token];
     if (a.terms.total < cap.min || a.terms.total > cap.max) return "the signed total is outside the launch caps";
