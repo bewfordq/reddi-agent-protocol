@@ -4,7 +4,7 @@
   "network": "solana-devnet",
   "wallet": "REPLACE_WITH_THE_WRITING_STYLE_WALLET",
   "publicUrl": "https://REPLACE_WITH_THE_WRITING_STYLE_ADDRESS",
-  "model": "google/gemma-4-31b-it:free",
+  "model": "google/gemma-4-26b-a4b-it",
   "upstream": {
     "provider": "openai-compatible",
     "baseUrl": "https://openrouter.ai/api/v1",
