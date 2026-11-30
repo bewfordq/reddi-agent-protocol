@@ -19,18 +19,18 @@ describe("scripts/budget-mainnet-role-tokens.mjs", () => {
   const token = (role: string) => readFileSync(join(dir, `${role}.token`), "utf8").trim();
 
   it("writes one private key and one token per role, readable by the owner alone, and prints none of them", () => {
-    expect(readdirSync(dir).sort()).toEqual(["budget_mainnet_app.token", "budget_mainnet_judge.token", "budget_mainnet_signer.token", "signing-key.jwk.json"]);
+    expect(readdirSync(dir).sort()).toEqual(["budget_mainnet_app.token", "budget_mainnet_judge.token", "budget_mainnet_signer.token", "budget_mainnet_watch.token", "signing-key.jwk.json"]);
     for (const file of readdirSync(dir)) expect(statSync(join(dir, file)).mode & 0o077).toBe(0);
     const jwk = JSON.parse(readFileSync(join(dir, "signing-key.jwk.json"), "utf8"));
     expect(out).toContain(jwk.kid);
     expect(out).not.toContain(jwk.d);
-    for (const role of ["budget_mainnet_app", "budget_mainnet_judge", "budget_mainnet_signer"]) expect(out).not.toContain(token(role));
+    for (const role of ["budget_mainnet_app", "budget_mainnet_judge", "budget_mainnet_signer", "budget_mainnet_watch"]) expect(out).not.toContain(token(role));
   });
 
   it("signs each token with that key, ES256, naming the role, the key id and an expiry", () => {
     const jwk = JSON.parse(readFileSync(join(dir, "signing-key.jwk.json"), "utf8"));
     const key = createPublicKey({ key: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }, format: "jwk" });
-    for (const role of ["budget_mainnet_signer", "budget_mainnet_app", "budget_mainnet_judge"]) {
+    for (const role of ["budget_mainnet_signer", "budget_mainnet_app", "budget_mainnet_judge", "budget_mainnet_watch"]) {
       const [header, claims, signature] = token(role).split(".");
       expect(JSON.parse(Buffer.from(header, "base64url").toString())).toEqual({ alg: "ES256", typ: "JWT", kid: jwk.kid });
       const body = JSON.parse(Buffer.from(claims, "base64url").toString());
@@ -46,6 +46,9 @@ describe("scripts/budget-mainnet-role-tokens.mjs", () => {
     expect(custodyStoreConfig(env("budget_mainnet_signer"), "solana-mainnet-beta").ok).toBe(true);
     expect(custodyStoreConfig(env("budget_mainnet_app"), "solana-mainnet-beta").ok).toBe(true);
     expect(custodyStoreConfig(env("budget_mainnet_judge"), "solana-mainnet-beta").ok).toBe(false);
+    // The watcher's token opens the store only for the watcher project, which asks for that role by name.
+    expect(custodyStoreConfig(env("budget_mainnet_watch"), "solana-mainnet-beta").ok).toBe(false);
+    expect(custodyStoreConfig(env("budget_mainnet_watch"), "solana-mainnet-beta", ["budget_mainnet_watch"]).ok).toBe(true);
   });
 
   it("refuses a directory that exists, a role outside the schema, and a probe without the public settings", () => {

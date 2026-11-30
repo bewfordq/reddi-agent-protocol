@@ -15,6 +15,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { decodeBudget, decodeReservation, reservationAddress } from "@redditech/x402-solana/budget";
 import { bearerMatchesSecret } from "@/lib/http/cron-auth";
+import { GENESIS_HASH } from "@/lib/budget/store";
 import type { JudgeChain } from "./chain";
 import type { JudgeSigner } from "./kms";
 import { runJudgePass, ruleByHand, type JudgeDeps } from "./pass";
@@ -31,6 +32,8 @@ export type JudgeContext = {
   signer: JudgeSigner | undefined;
   /** The judge's address, even when it cannot sign (health shows it). */
   address: PublicKey | undefined;
+  /** Why this deployment must not judge, by setting name (`judgeProblems`). Empty or unset when it may. */
+  problems?: string[];
   env: Record<string, string | undefined>;
   /** The provider's listed price, from the app (`BUDGET_JUDGE_APP_URL`). Undefined: no price is checked. */
   priceFor?: PriceSource;
@@ -53,6 +56,7 @@ async function readBody(req: Request, maxBytes: number): Promise<Record<string, 
 
 /** Everything a pass needs, or the reason it cannot run. */
 export function judgeDeps(ctx: JudgeContext): JudgeDeps | string {
+  if (ctx.problems && ctx.problems.length > 0) return "settings_refused";
   if (!ctx.network || !ctx.programId) return "network_not_configured";
   if (!ctx.chain) return "chain_not_configured";
   if (!ctx.store) return "store_not_configured";
@@ -73,6 +77,7 @@ export async function handleHealth(ctx: JudgeContext): Promise<Response> {
   return json({
     ok: typeof deps !== "string",
     ...(typeof deps === "string" ? { problem: deps } : {}),
+    ...(ctx.problems && ctx.problems.length > 0 ? { problems: ctx.problems } : {}),
     network: ctx.network ?? null,
     programId: ctx.programId?.toBase58() ?? null,
     judge: ctx.address?.toBase58() ?? null,
@@ -89,6 +94,15 @@ export async function handleCron(req: Request, ctx: JudgeContext): Promise<Respo
   if (!bearerMatchesSecret(req.headers.get("authorization"), secret)) return json({ ok: false, code: "unauthorized" }, 401);
   const deps = judgeDeps(ctx);
   if (typeof deps === "string") return json({ ok: false, code: deps }, 503);
+  // Before anything is read as a dispute: this judge's RPC must serve its own network (S7-A-08).
+  // On another cluster it would see no disputes, and every disputed slice would refund when its window ends.
+  let genesis: string;
+  try {
+    genesis = await deps.chain.genesisHash();
+  } catch {
+    return json({ ok: false, code: "rpc_unavailable", network: deps.network }, 503);
+  }
+  if (genesis !== GENESIS_HASH[deps.network]) return json({ ok: false, code: "wrong_cluster", network: deps.network }, 503);
   const result = await runJudgePass(deps);
   return json(result, result.ok ? 200 : 500);
 }

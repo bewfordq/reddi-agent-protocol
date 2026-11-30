@@ -53,7 +53,8 @@ All on the watcher project only. Names, never values, appear in health and logs.
 | `BUDGET_WATCH_PROGRAM_ID` | Required on mainnet; devnet defaults to the repository's devnet profile |
 | `BUDGET_WATCH_RPC_URL` | Required on mainnet (https); devnet defaults to the public RPC |
 | `BUDGET_WATCH_CRON_SECRET` | Sensitive. The Worker sends it as a bearer token |
-| `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | The custody records (sensitive key) |
+| `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Devnet only: the custody records in `public` (sensitive key) |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `BUDGET_CUSTODY_SCHEMA=budget_mainnet`, `BUDGET_CUSTODY_ROLE_TOKEN` | Mainnet only: the custody records in schema `budget_mainnet`, as the watcher's own role `budget_mainnet_watch` (sensitive token, made with the others in `docs/BUDGET-RELAY-CUSTODY.md`). A mainnet watcher refuses to run with `SUPABASE_SERVICE_ROLE_KEY` set, or with the app's or the signer's token |
 | `RESEND_API_KEY`, `BUDGET_ALERT_FROM` | Sensitive send-only key of the watcher's own, and the sender |
 | `BUDGET_OPS_EMAIL` | Where operator alerts go; optional `BUDGET_OPS_WEBHOOK` with `BUDGET_OPS_WEBHOOK_SECRET` |
 | `BUDGET_LINK_ORIGIN` | The app's origin for the dispute link in alerts |
@@ -63,6 +64,27 @@ All on the watcher project only. Names, never values, appear in health and logs.
 A pass refuses to run (503 `not_configured`, naming the setting) while any of the network,
 program, RPC, store, Resend key, sender or operator email is missing, and (503
 `wrong_cluster`) when its RPC serves another network.
+
+### The mainnet watcher's database role
+
+Mainnet records live only in schema `budget_mainnet`, which the service role key cannot
+reach. The mainnet watcher reads them as `budget_mainnet_watch`
+(`supabase/migrations/20261130090000_budget_mainnet_watch.sql`). That role:
+
+- reads the records, and changes only a record's status, body, version and time (never its
+  key or addresses);
+- adds alert rows, and takes and re-queues operator alerts no channel took;
+- marks its own "last complete pass" in `budget_mainnet.budget_watch_passes`, which no other
+  role can read or write (`public.budget_watch_passes` holds devnet's row only);
+- cannot read or write the use log or the hold log, cannot pause or unpause, and cannot
+  add or delete a record.
+
+The route inside the mainnet app still alerts payers, as a second watcher. It leaves the
+queue of undelivered operator alerts to the watcher project (its answer says
+`operatorQueue: "watcher_project"`): the app's role can add to that queue but cannot take
+or empty it, so a faulty or taken-over app cannot drop the signer's alerts. Until the
+mainnet watcher project is deployed, an operator alert whose first send failed on mainnet is
+not sent again.
 
 ## Settings of the Worker
 
@@ -78,5 +100,8 @@ called only when both its origin and its secret are set.
   reports the age of the last complete pass, not the slowest alert.
 - The Worker keeps no state, so "once an hour" is by how late the watcher is, and two
   pages can arrive close together around the hour.
-- The custody store's service key can write more than the watcher needs. A database role
-  limited to the watcher's own columns is not built yet.
+- On devnet the custody store's service key can write more than the watcher needs. On
+  mainnet the watcher has its own role, limited to what a pass writes (above).
+- The mainnet watcher's role writes a record's whole body (`record`), which also holds what
+  the relay keeps there. The signer does not trust a record's body for what it signs
+  (docs/BUDGET-RELAY-CUSTODY.md).

@@ -547,6 +547,10 @@ describe("Budget watcher: the payer hears of every reserve and post", () => {
     await watchBudgets(watchDeps(deps, chain));
     // Kept once each, however often they are queued.
     expect(store.operatorPending).toHaveLength(2);
+    // A caller whose database role may not take the queue (the mainnet app) leaves it for the watcher project.
+    const untouched = await watchBudgets({ ...watchDeps(deps, chain), operatorQueue: false });
+    expect(untouched.operatorAlertsUndelivered).toBe(false);
+    expect(store.operatorPending).toHaveLength(2);
     behaviour.set("ops@example.com", "sent");
     const third = await watchBudgets(watchDeps(deps, chain));
     expect(third.operatorAlertsUndelivered).toBe(false);

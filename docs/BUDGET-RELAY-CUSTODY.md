@@ -131,8 +131,9 @@ Values go in 1Password first, then Vercel. The thread never handles them.
    node scripts/budget-mainnet-role-tokens.mjs make ~/rap-mainnet-role-tokens
    ```
 
-   It makes a new P-256 signing key and one ES256 token for each of `budget_mainnet_signer`, `budget_mainnet_app`
-   and `budget_mainnet_judge` (the judge's role comes with migration `20261127100000`), good for 365 days
+   It makes a new P-256 signing key and one ES256 token for each of `budget_mainnet_signer`, `budget_mainnet_app`,
+   `budget_mainnet_judge` (the judge's role comes with migration `20261127100000`) and `budget_mainnet_watch`
+   (the watcher's, migration `20261130090000`), good for 365 days
    (`--days`), and prints file names and the key id only. In the Supabase dashboard (Project Settings, JWT Keys)
    import `signing-key.jwk.json` as a signing key; it need not become the key in use, a standby key is enough for
    its tokens to be accepted. Then check each token before it goes anywhere:
@@ -144,8 +145,8 @@ Values go in 1Password first, then Vercel. The thread never handles them.
 
    `status: 200` and `rows: 1` means the key is accepted and the role reads its schema. 401 means the key is not
    accepted (not imported, or the project still verifies with the legacy secret only); 406 means step 1's exposed
-   schema is missing. Put the key file and the three tokens in 1Password, then delete the directory. Revoking that
-   signing key in Supabase ends all three tokens at once. The import step has not been run against this project
+   schema is missing. Put the key file and the four tokens in 1Password, then delete the directory. Revoking that
+   signing key in Supabase ends all four tokens at once. The import step has not been run against this project
    yet (the dashboard was out of the thread's reach), so the probe is the proof.
 3. Create the Vercel project `rap-budget-signer-mainnet` (root directory `apps/budget-signer`, same repository).
 4. Create a new KMS issuer (`ES256`) and grant it to that project's Production only. Never reuse the devnet issuer:

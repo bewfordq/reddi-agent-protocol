@@ -864,6 +864,108 @@ begin
   if (select count(*) from public.jobs where tx_signature like 'sig-x%') <> 0 then raise exception 'a refused mainnet app job was stored'; end if;
 end $$;
 
+-- The mainnet watcher's role and pass time, and the app's narrower rights on the controls row
+-- (20261130090000_budget_mainnet_watch.sql; security round at 934d6d0, S5-934-01 and S5-934-02).
+do $$
+declare r text; n bigint; got jsonb; queue_before jsonb;
+begin
+  -- The mainnet pass time lives in budget_mainnet and only the watcher's role marks it.
+  if exists (select 1 from public.budget_watch_passes where network <> 'solana-devnet') then raise exception 'public.budget_watch_passes still holds a mainnet row'; end if;
+  begin
+    insert into public.budget_watch_passes (network) values ('solana-mainnet-beta');
+    raise exception 'a mainnet pass row was added to the devnet table';
+  exception when check_violation then null;
+  end;
+  set role service_role;
+  update public.budget_watch_passes set watched_at = now() where network = 'solana-mainnet-beta';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'the service role marked a mainnet watcher pass'; end if;
+  update public.budget_watch_passes set watched_at = now() where network = 'solana-devnet';
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'the devnet watcher could not mark its pass'; end if;
+  reset role;
+  foreach r in array array['service_role', 'anon', 'authenticated', 'budget_mainnet_app', 'budget_mainnet_signer', 'budget_mainnet_judge'] loop
+    execute format('set role %I', r);
+    perform pg_temp.expect_no_access(r || ' reads the mainnet watcher pass', 'select count(*) from budget_mainnet.budget_watch_passes');
+    perform pg_temp.expect_no_access(r || ' marks the mainnet watcher pass', 'update budget_mainnet.budget_watch_passes set watched_at = now()');
+    reset role;
+  end loop;
+  if not pg_has_role('authenticator', 'budget_mainnet_watch', 'member') then raise exception 'the API cannot switch to the mainnet watcher role'; end if;
+  if exists (select 1 from pg_roles where rolname = 'budget_mainnet_watch' and (rolsuper or rolbypassrls or rolcanlogin or rolcreaterole)) then raise exception 'the mainnet watcher role has more than it needs'; end if;
+  if pg_has_role('service_role', 'budget_mainnet_watch', 'member') or pg_has_role('budget_mainnet_app', 'budget_mainnet_watch', 'member') then raise exception 'another role can become the mainnet watcher'; end if;
+
+  -- S5-934-02: the app keeps the pause and its own watch time, and can queue an operator alert,
+  -- but cannot move the ceiling-alert times, rewrite or empty the queue, or take it.
+  set role budget_mainnet_app;
+  update budget_mainnet.budget_controls set paused = true, reason = 'app pause', at = now(), watched_at = now() where id = 1;
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'the mainnet app could not write its own columns of the controls row'; end if;
+  perform pg_temp.expect_no_access('mainnet app pushes call_ceiling_alerted_at forward', $q$update budget_mainnet.budget_controls set call_ceiling_alerted_at = '2999-01-01' where id = 1$q$);
+  perform pg_temp.expect_no_access('mainnet app pushes ceiling_alerted_at forward', $q$update budget_mainnet.budget_controls set ceiling_alerted_at = '2999-01-01' where id = 1$q$);
+  perform pg_temp.expect_no_access('mainnet app empties the operator queue', $q$update budget_mainnet.budget_controls set operator_pending = '[]'::jsonb where id = 1$q$);
+  perform pg_temp.expect_no_access('mainnet app takes the operator queue', 'select budget_mainnet.budget_operator_alert_take()');
+  if not budget_mainnet.budget_operator_alert_queue('{"kind":"budget_frozen","subject":"from the app","text":"t","detail":{},"firstAt":"2026-11-30T00:00:00Z","tries":1}'::jsonb) then raise exception 'the mainnet app could not queue an operator alert'; end if;
+  begin
+    perform budget_mainnet.budget_operator_alert_queue(jsonb_build_object('kind', 'x', 'subject', 's', 'text', repeat('x', 20000)));
+    raise exception 'an oversized operator alert was queued';
+  exception when raise_exception then
+    if sqlerrm like '%was queued%' then raise; end if;
+  end;
+  reset role;
+
+  -- The signer still queues, and its alert sits beside the app's.
+  set role budget_mainnet_signer;
+  if not budget_mainnet.budget_operator_alert_queue('{"kind":"record_untrusted","subject":"from the signer","text":"t","detail":{},"firstAt":"2026-11-30T00:00:00Z","tries":1}'::jsonb) then raise exception 'the mainnet signer could not queue an operator alert'; end if;
+  reset role;
+  select operator_pending into queue_before from budget_mainnet.budget_controls where id = 1;
+  if jsonb_array_length(queue_before) <> 2 then raise exception 'the operator queue holds % alerts, not 2', jsonb_array_length(queue_before); end if;
+  foreach r in array array['service_role', 'anon', 'authenticated', 'budget_mainnet_judge'] loop
+    execute format('set role %I', r);
+    perform pg_temp.expect_no_access(r || ' queues a mainnet operator alert', $q$select budget_mainnet.budget_operator_alert_queue('{"kind":"k","subject":"s"}'::jsonb)$q$);
+    reset role;
+  end loop;
+
+  -- S5-934-01: the watcher's role does what a pass does (lib/budget/watch.ts) and nothing else.
+  set role budget_mainnet_watch;
+  select count(*) into n from budget_mainnet.budget_spenders where status in ('open', 'frozen', 'closing');
+  if n < 3 then raise exception 'the mainnet watcher sees % records', n; end if;
+  update budget_mainnet.budget_spenders set status = 'closing', record = '{"seen":{}}'::jsonb, version = version + 1, updated_at = now() where id = repeat('b', 32);
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'the mainnet watcher could not save what it saw'; end if;
+  insert into budget_mainnet.budget_alerts (spender_id, audience, kind, detail, delivered) values (repeat('b', 32), 'payer', 'slice_posted', '{}', '{"email":"sent"}');
+  update budget_mainnet.budget_watch_passes set watched_at = now() where network = 'solana-mainnet-beta';
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'the mainnet watcher could not mark its pass'; end if;
+  if (select watched_at from budget_mainnet.budget_watch_passes) is null then raise exception 'the mainnet watcher cannot read its pass time'; end if;
+  got := budget_mainnet.budget_operator_alert_take();
+  if jsonb_array_length(got) <> 2 then raise exception 'the mainnet watcher took % operator alerts, not 2', jsonb_array_length(got); end if;
+  if not budget_mainnet.budget_operator_alert_queue(got -> 1) then raise exception 'the mainnet watcher could not keep an undelivered operator alert'; end if;
+  perform pg_temp.expect_no_access('mainnet watcher changes a record''s spender key', $q$update budget_mainnet.budget_spenders set spender_key = '03' || repeat('1', 64) where id = repeat('b', 32)$q$);
+  perform pg_temp.expect_no_access('mainnet watcher changes a record''s spender', $q$update budget_mainnet.budget_spenders set spender = 'OTHER' where id = repeat('b', 32)$q$);
+  perform pg_temp.expect_no_access('mainnet watcher adds a record', $q$insert into budget_mainnet.budget_spenders (id, spender, spender_key, payer, budget, network, status, record, version) values (repeat('f', 32), 'S', '02' || repeat('0', 64), 'P', 'BUDGET-F', 'solana-mainnet-beta', 'open', '{}', 1)$q$);
+  perform pg_temp.expect_no_access('mainnet watcher deletes a record', 'delete from budget_mainnet.budget_spenders');
+  perform pg_temp.expect_no_access('mainnet watcher unpauses', 'update budget_mainnet.budget_controls set paused = false where id = 1');
+  perform pg_temp.expect_no_access('mainnet watcher reads the pause', 'select paused from budget_mainnet.budget_controls');
+  perform pg_temp.expect_no_access('mainnet watcher moves a ceiling-alert time', $q$update budget_mainnet.budget_controls set ceiling_alerted_at = '2999-01-01' where id = 1$q$);
+  perform pg_temp.expect_no_access('mainnet watcher reads the use log', 'select count(*) from budget_mainnet.budget_spender_uses');
+  perform pg_temp.expect_no_access('mainnet watcher logs a use', $q$select budget_mainnet.budget_spender_use(repeat('a', 32), 'close', null, repeat('a', 64), '{}'::jsonb, true, 3, 100, 1000)$q$);
+  perform pg_temp.expect_no_access('mainnet watcher numbers a call', $q$select budget_mainnet.budget_spender_call(repeat('a', 32), 'X', repeat('a', 64), '{}'::jsonb, 3, 100, 1000)$q$);
+  perform pg_temp.expect_no_access('mainnet watcher reads the hold log', 'select count(*) from budget_mainnet.budget_signer_holds');
+  perform pg_temp.expect_no_access('mainnet watcher adds a hold', $q$insert into budget_mainnet.budget_signer_holds (scope, kind, reason) values ('all', 'hold', 'x')$q$);
+  perform pg_temp.expect_no_access('mainnet watcher reads the alert log', 'select count(*) from budget_mainnet.budget_alerts');
+  perform pg_temp.expect_no_access('mainnet watcher reads the receipts', 'select count(*) from budget_mainnet.budget_call_receipts');
+  perform pg_temp.expect_no_access('mainnet watcher reads the judge log', 'select count(*) from budget_mainnet.budget_judge_log');
+  perform pg_temp.expect_no_access('mainnet watcher counts a rate-limit hit', $q$select budget_mainnet.budget_rate_hit('route:1.2.3.4', 60, 2)$q$);
+  perform pg_temp.expect_no_access('mainnet watcher reads the devnet records', 'select count(*) from public.budget_spenders');
+  perform pg_temp.expect_no_access('mainnet watcher marks the devnet pass', 'update public.budget_watch_passes set watched_at = now()');
+  perform pg_temp.expect_no_access('mainnet watcher reads the jobs', 'select count(*) from public.jobs');
+  -- A record still keeps its id, payer, Budget and network (the trigger), whoever writes it.
+  reset role;
+  if (select count(*) from budget_mainnet.budget_alerts where kind = 'slice_posted') <> 1 then raise exception 'the mainnet watcher''s alert row was not stored'; end if;
+  if (select jsonb_array_length(operator_pending) from budget_mainnet.budget_controls where id = 1) <> 1 then raise exception 'the operator queue is not what the watcher left'; end if;
+  if (select paused from budget_mainnet.budget_controls where id = 1) is not true then raise exception 'the pause changed'; end if;
+end $$;
+
 -- The devnet records and use log are untouched by all of the above.
 do $$ begin
   if exists (select 1 from public.budget_spenders where budget like 'BUDGET-%') then raise exception 'a mainnet record reached the devnet table'; end if;
