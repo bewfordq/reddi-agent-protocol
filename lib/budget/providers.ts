@@ -5,11 +5,15 @@
  * - SOL: the devnet sandbox providers that take real devnet payments for
  *   text. The app's own sandbox gateway serves them, so the relay calls them
  *   in process.
- * - USDC: RAP's own providers (the provider kit on `apps/providers`), listed
- *   in `BUDGET_USDC_PROVIDERS` as a JSON array of
- *   `{ id, name, tagline?, model?, url, payee, inputPerMillionUsd, outputPerMillionUsd }`.
- *   `url` is the provider's https chat endpoint, `payee` its wallet. Empty
- *   until those providers are set up; a Budget then holds SOL only.
+ * - Kit providers: RAP's own providers (the provider kit on `apps/providers`),
+ *   listed in `BUDGET_USDC_PROVIDERS` as a JSON array of
+ *   `{ id, name, tagline?, model?, url, payee, token?, inputPerMillionUsd, outputPerMillionUsd }`.
+ *   `url` is the provider's https chat endpoint, `payee` its wallet and
+ *   `token` the one it is paid in: "USDC" (the default) or "AUDD". (The name
+ *   predates AUDD; it lists every kit provider.) The prices are what the page
+ *   shows, in US dollars; a provider paid in AUDD charges its own listed AUDD
+ *   price. Each payee is listed once: a provider paid in two tokens uses a
+ *   wallet for each, so each has its own registry listing and price.
  *
  * A Budget holds one token, so a provider only shows for the token it is paid in.
  */
@@ -18,7 +22,9 @@ import { PublicKey } from "@solana/web3.js";
 import { SANDBOX_PROVIDERS } from "@/lib/sandbox/catalog";
 import { isMainnetEnv } from "@/lib/config/mainnet-provider-guard";
 
-export type BudgetTokenName = "SOL" | "USDC";
+import type { BudgetTokenName } from "./network";
+
+export type { BudgetTokenName };
 
 export type BudgetProvider = {
   id: string;
@@ -37,7 +43,9 @@ export type BudgetProvider = {
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const PRICE = /^\d{1,6}(\.\d{1,6})?$/;
-const MAX_USDC_PROVIDERS = 8;
+const MAX_KIT_PROVIDERS = 16;
+/** The tokens a kit provider may be listed in. SOL waits for the provider kit to take SOL Budgets. */
+const KIT_TOKENS: readonly BudgetTokenName[] = ["USDC", "AUDD"];
 
 function sandboxProviders(): BudgetProvider[] {
   return SANDBOX_PROVIDERS.filter((p) => p.behaviour !== "offline" && !p.simulatedOnly && !p.studio && !p.media).map((p) => ({
@@ -65,7 +73,7 @@ export function parseUsdcProviders(raw: string | undefined, taken: Set<string> =
   const out: BudgetProvider[] = [];
   const ids = new Set(taken);
   const payees = new Set<string>();
-  for (const entry of parsed.slice(0, MAX_USDC_PROVIDERS)) {
+  for (const entry of parsed.slice(0, MAX_KIT_PROVIDERS)) {
     if (!entry || typeof entry !== "object") continue;
     const e = entry as Record<string, unknown>;
     if (typeof e.id !== "string" || !ID.test(e.id) || ids.has(e.id)) continue;
@@ -86,6 +94,8 @@ export function parseUsdcProviders(raw: string | undefined, taken: Set<string> =
     if (url.protocol !== "https:" || url.username || url.password || url.hash) continue;
     if (typeof e.inputPerMillionUsd !== "string" || !PRICE.test(e.inputPerMillionUsd)) continue;
     if (typeof e.outputPerMillionUsd !== "string" || !PRICE.test(e.outputPerMillionUsd)) continue;
+    const token = e.token === undefined ? "USDC" : e.token;
+    if (typeof token !== "string" || !KIT_TOKENS.includes(token as BudgetTokenName)) continue;
     ids.add(e.id);
     payees.add(e.payee);
     out.push({
@@ -94,7 +104,7 @@ export function parseUsdcProviders(raw: string | undefined, taken: Set<string> =
       tagline: typeof e.tagline === "string" ? e.tagline.slice(0, 120) : "",
       model: typeof e.model === "string" && e.model.trim() ? e.model.trim().slice(0, 100) : e.id,
       payee: e.payee,
-      token: "USDC",
+      token: token as BudgetTokenName,
       pricing: { inputPerMillionUsd: e.inputPerMillionUsd, outputPerMillionUsd: e.outputPerMillionUsd },
       endpoint: { kind: "url", url: url.toString() },
     });

@@ -1,5 +1,5 @@
 import { emailConfirmRequired } from "@/lib/budget/email-confirm";
-import { budgetProviders, budgetProviderView, BUDGET_TOKENS, defaultBudgetJudge, prepareBudget } from "@/lib/budget/page";
+import { budgetProviders, budgetProviderView, budgetTokens, defaultBudgetJudge, prepareBudget } from "@/lib/budget/page";
 import { BUDGET_NETWORK_LABEL } from "@/lib/budget/network";
 import { budgetOpenProblem } from "@/lib/budget/cluster-gate";
 import { openBudgetRoom } from "@/lib/budget/open-limits";
@@ -14,14 +14,16 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const limited = rateLimited(request, "call");
   if (limited) return limited;
+  // Read per request: on mainnet each token is switched on by BUDGET_MAINNET_TOKENS.
+  const tokens = budgetTokens(BUDGET_NETWORK);
   return tryJson({
     network: BUDGET_NETWORK,
     networkLabel: BUDGET_NETWORK_LABEL[BUDGET_NETWORK],
     open: budgetOpenProblem(BUDGET_NETWORK) === undefined,
-    // Only providers paid in a token this network offers: on mainnet, no sandbox (SOL) desks.
-    providers: budgetProviders().filter((p) => BUDGET_TOKENS[p.token].offered).map(budgetProviderView),
+    // Only providers paid in a token this network offers now: on mainnet, no sandbox (SOL) desks.
+    providers: budgetProviders().filter((p) => tokens[p.token].offered).map(budgetProviderView),
     tokens: Object.fromEntries(
-      Object.entries(BUDGET_TOKENS)
+      Object.entries(tokens)
         .filter(([, t]) => t.offered)
         .map(([name, t]) => [name, { decimals: t.decimals, min: t.min.toString(), max: t.max.toString(), defaultTotal: t.defaultTotal.toString(), mint: t.mint?.toBase58() ?? null }]),
     ),

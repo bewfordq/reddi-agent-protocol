@@ -59,6 +59,7 @@ import type { ApprovalRequest, Approved, CallRequest, CustodyFailure, SignedCall
 import { budgetProviderDirectory, type BudgetProvider } from "./providers";
 import { readSliceReceipt } from "./judge/receipts";
 import { GENESIS_HASH, type BudgetCustodyStore, type BudgetNetwork, type SpenderRecord } from "./store";
+import { budgetTokenForMint } from "./network";
 
 const HEX32 = /^[0-9a-f]{32}$/;
 const SECRET = /^rap_budget_[A-Za-z0-9_-]{20,100}$/;
@@ -192,8 +193,8 @@ function errorCode(answer: ProviderAnswer): { code?: string; body?: Record<strin
 
 /** The provider for a call: by model or id, among those the payer named, in the Budget's token. */
 export function pickProvider(record: SpenderRecord, model: string, env?: Record<string, string | undefined>): BudgetProvider | { code: string; message: string } {
-  const token = record.mint ? "USDC" : "SOL";
-  const named = budgetProviderDirectory(env).filter((p) => record.expectedPayees.includes(p.payee) && p.token === token);
+  const token = budgetTokenForMint(record.network, record.mint ?? null);
+  const named = token ? budgetProviderDirectory(env).filter((p) => record.expectedPayees.includes(p.payee) && p.token === token) : [];
   const provider = named.find((p) => p.model === model || p.id === model);
   if (provider) return provider;
   const list = named.map((p) => `${p.model} (${p.name})`).join(", ");

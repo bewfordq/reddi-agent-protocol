@@ -33,7 +33,7 @@ import {
   waiveInstruction,
 } from "@redditech/x402-solana/budget";
 import { ESCROW_PROTOCOL_TREASURY } from "@redditech/x402-solana/token-escrow";
-import { BUDGET_USDC_MINT, budgetNetwork, budgetProgramIdFor } from "./network";
+import { budgetNetwork, budgetProgramIdFor, budgetTokenForMint } from "./network";
 
 const NETWORK = budgetNetwork();
 export const BUDGET_PAGE_PROGRAM_ID = budgetProgramIdFor(NETWORK);
@@ -115,7 +115,7 @@ export function checkBudgetTransaction(
   if (allowlist.length !== wanted.length || [...allowlist].sort().some((a, i) => a !== wanted[i])) return "it names other providers";
   const payerIndex = o.mint ? 2 : 1;
   if (ix.keys[payerIndex]?.pubkey.toBase58() !== expect.wallet) return "it takes the money from another wallet";
-  if (o.mint && o.mint !== BUDGET_USDC_MINT[NETWORK].toBase58()) return "it locks a token this page does not know";
+  if (o.mint && !budgetTokenForMint(NETWORK, o.mint)) return "it locks a token this page does not know";
   if (o.mint && ix.keys[3]?.pubkey.toBase58() !== o.mint) return "it locks another token";
   return undefined;
 }

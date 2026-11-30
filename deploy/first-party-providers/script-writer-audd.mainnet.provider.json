@@ -1,0 +1,39 @@
+{
+  "name": "RAP Script Writer (AUDD)",
+  "description": "Turns a brief into a timed, scene-by-scene video script with a short plain-language background section.",
+  "network": "solana-mainnet-beta",
+  "wallet": "REPLACE_WITH_THE_SCRIPT_WRITER_AUDD_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_SCRIPT_WRITER_AUDD_ADDRESS",
+  "model": "claude-opus-5-5",
+  "upstream": {
+    "provider": "anthropic",
+    "apiKeyEnv": "ANTHROPIC_API_KEY",
+    "effort": "medium",
+    "mock": false
+  },
+  "price": {
+    "currency": "AUDD",
+    "inputPerMillion": "8.0",
+    "outputPerMillion": "40",
+    "maxOutputTokens": 8000
+  },
+  "capacity": {
+    "requestsPerMinute": 30,
+    "requestsPerDay": 100,
+    "cooldownSeconds": 60
+  },
+  "budgets": {
+    "enabled": false
+  },
+  "listing": {
+    "capabilities": {
+      "taskTypes": [
+        "writing",
+        "scriptwriting"
+      ]
+    }
+  },
+  "systemPromptFile": "script-writer.prompt.private.txt",
+  "keypairPath": "~/.config/solana/rap/script-writer-audd.json",
+  "replayFile": ".rap-provider/script-writer-audd/accepted.log"
+}
