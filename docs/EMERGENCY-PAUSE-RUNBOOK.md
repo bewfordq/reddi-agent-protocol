@@ -45,37 +45,53 @@ once. The same key can pause again as soon as a pause ends or is lifted, so if
 the guardian key may be the cause, the vault names a new guardian
 (`set_guardian`) before it unpauses, or in the same Squads transaction. The guardian may not be the zero key or the admin.
 
-Guardian key creation is the owner's step and needs the owner's typed go. Make
-it on a machine the owner controls without printing the seed phrase
-(`solana-keygen new --no-bip39-passphrase --silent --outfile <file>`), store the
-file's contents in 1Password, and share only the address. Agents never create,
-read or hold the key. Then send the address 0.01 SOL: the guardian is the fee
-payer of its pause, and a key with no SOL is refused before the program runs
-("This account may not be used to pay transaction fees"). `status` prints the
-guardian's balance and warns under 0.005 SOL.
+Guardian key creation is the owner's step and needs the owner's typed go. The
+key never rests on an ordinary disk: make it on a RAM disk, store it in
+1Password, then delete the RAM disk. On the owner's Mac:
+
+```bash
+dev=$(hdiutil attach -nomount ram://16384 | awk '{print $1}')
+diskutil erasevolume HFS+ rap-guardian "$dev" >/dev/null
+solana-keygen new --no-bip39-passphrase --silent --outfile /Volumes/rap-guardian/guardian.json
+solana-keygen pubkey /Volumes/rap-guardian/guardian.json   # the address to share
+op document create /Volumes/rap-guardian/guardian.json \
+  --title "RAP mainnet guardian keypair" --vault OpenClaw-Agents
+hdiutil detach "$dev"                                     # the key file is gone
+```
+
+No seed phrase is printed and none exists. Share only the address. Agents
+never create, read or hold the key. Then send the address 0.01 SOL: the
+guardian is the fee payer of its pause, and a key with no SOL is refused
+before the program runs ("This account may not be used to pay transaction
+fees"). `status` prints the guardian's balance and warns under 0.005 SOL.
 
 ## Set up (once per deploy)
 
 Until the pause account exists, a build with the pause refuses every lock,
-Budget open, reserve and payout (3012). So right after the deploy and the
+Budget open, reserve and payout (3012). Creating the account opens them, so on
+mainnet it is created already paused, and opened only when the launch is ready
+(`docs/MAINNET-LAUNCH-RUNBOOK.md` §3a). Right after the deploy and the
 upgrade-authority handover, before the treasury is prepared and before any
 buyer:
 
-1. Print the instruction:
+1. Print both instructions:
    `node scripts/emergency-pause.mjs vault-ix init --guardian <guardian address> --network mainnet`
-2. Propose it in Squads as a vault transaction (program, accounts and data
-   exactly as printed); two of three approve and execute. The vault is the
+   `node scripts/emergency-pause.mjs vault-ix pause --network mainnet`
+2. Propose them in Squads as ONE vault transaction, `init` then `pause`
+   (program, accounts and data exactly as printed); two of three approve and
+   execute. Never execute a proposal with `init` alone. The vault is the
    payer: it needs about 0.0015 SOL for the rent and must stay rent-exempt, so
    send it 0.01 SOL first.
 3. `node scripts/emergency-pause.mjs status --network mainnet --url <rpc>` must
-   say `not paused`, name the guardian, and print no balance warning.
-4. Drill: guardian pauses, `status` says paused, vault unpauses. Record the
-   signatures on the launch issue.
+   say `paused`, name the guardian, and print no balance warning.
+4. Drill and open, when the launch runbook says: vault unpauses, guardian
+   pauses straight after (`pause --network mainnet`), `status` says paused,
+   vault unpauses. Record the signatures on the launch issue.
 
 Devnet: the same, with the devnet admin signing directly, straight after the
 upgrade lands (until then a refund-only payout that carries the pause account
 fails with 3012 too):
-`node scripts/emergency-pause.mjs devnet-admin init --guardian <address> --keypair <devnet admin keypair> --network devnet`.
+`node scripts/emergency-pause.mjs devnet-admin init --network devnet --guardian <address> --keypair <devnet admin keypair>`.
 
 Before the program deploy, publish `@redditech/x402-solana` 0.2.2 and then
 `@redditech/provider-kit` 0.4.2: they are the first releases whose builders add
@@ -89,7 +105,7 @@ then pauses at once; it is cheap to undo:
 
 ```bash
 node scripts/emergency-pause.mjs pause --network mainnet --url <mainnet rpc> \
-  --keypair <(op read 'op://OpenClaw-Agents/<guardian item>/keypair')
+  --keypair <(op document get 'RAP mainnet guardian keypair' --vault OpenClaw-Agents)
 ```
 
 Keep the key off disk: read it from 1Password through `<( … )` as above, or

@@ -6,7 +6,7 @@
 //   node scripts/emergency-pause.mjs status [--network mainnet|devnet] [--url <rpc>] [--json]
 //       Read-only. Prints whether the program is paused, until which slot, and the guardian.
 //
-//   node scripts/emergency-pause.mjs pause --keypair <guardian keypair file> [--fee-payer <keypair file>] [--network ...] [--url <rpc>] [--yes]
+//   node scripts/emergency-pause.mjs pause --network <mainnet|devnet> --keypair <guardian keypair file> [--fee-payer <keypair file>] [--url <rpc>] [--yes]
 //       The guardian pauses for about 7 days. Prints the plan and asks first unless --yes.
 //       The guardian pays the fee unless --fee-payer names another funded key; it refuses an unfunded payer.
 //       The keypair file is read only to sign; it is never printed.
@@ -15,7 +15,7 @@
 //       Prints one instruction for the Squads vault to propose (program, accounts, data in
 //       hex and base58). Signs and sends nothing.
 //
-//   node scripts/emergency-pause.mjs devnet-admin <init|pause|unpause|set-guardian> --keypair <devnet admin keypair> [--guardian <address>] [--yes]
+//   node scripts/emergency-pause.mjs devnet-admin <init|pause|unpause|set-guardian> --network devnet --keypair <devnet admin keypair> [--guardian <address>] [--yes]
 //       Devnet drills only: signs the same instruction with the devnet admin key
 //       (hbr2Fee…tt, the devnet build's PAUSE_ADMIN) and sends it. Refused on mainnet,
 //       where only the Squads vault can act.
@@ -75,6 +75,12 @@ const sol = (lamports) => (Number(lamports) / 1e9).toFixed(4);
 const selector = (name) => createHash('sha256').update(`global:${name}`).digest().subarray(0, 8);
 
 const command = process.argv[2];
+// A command that signs names its cluster: `pause` and `devnet-admin` refuse to run without
+// --network, so nobody signs on mainnet by default (Codex blue-team review, 1 Dec 2026).
+if ((command === 'pause' || command === 'devnet-admin') && arg('network') === undefined) {
+  console.error(`${command} signs a transaction: pass --network mainnet or --network devnet`);
+  process.exit(2);
+}
 const network = arg('network') ?? 'mainnet';
 if (network !== 'mainnet' && network !== 'devnet') {
   console.error('--network must be mainnet or devnet');
