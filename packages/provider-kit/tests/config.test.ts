@@ -11,7 +11,7 @@ const errorsOf = (file: unknown, env: Record<string, string | undefined> = {}) =
 test("a devnet USDC config resolves the program, the mint and the public devnet RPC", () => {
   const parsed = parseProviderConfig(configFile(), {});
   assert.ok(parsed.ok);
-  assert.equal(parsed.config.terms.mint.toBase58(), USDC.toBase58());
+  assert.equal(parsed.config.terms.mint!.toBase58(), USDC.toBase58());
   assert.equal(parsed.config.terms.programId.toBase58(), "DcfW3CxtZ6GnDU9xgA3sB7X4iFSvKRneYJ2Kvgdj5Ucu");
   assert.equal(parsed.config.rpcUrl, "https://api.devnet.solana.com");
   assert.equal(parsed.config.upstream.model, "test/model-1");
@@ -23,7 +23,7 @@ test("mainnet fixes the mint and the program, and needs an RPC endpoint", () => 
   assert.match(errorsOf(mainnet).join("\n"), /rpcUrl: on mainnet/);
   const ok = parseProviderConfig(mainnet, { SOLANA_RPC_URL: "https://rpc.example/key" });
   assert.ok(ok.ok);
-  assert.equal(ok.config.terms.mint.toBase58(), "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+  assert.equal(ok.config.terms.mint!.toBase58(), "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
   const env = { SOLANA_RPC_URL: "https://rpc.example" };
   assert.match(errorsOf({ ...mainnet, mint: USDC.toBase58() }, env).join("\n"), /cannot be changed/);
   assert.match(errorsOf({ ...mainnet, programId: provider.publicKey.toBase58() }, env).join("\n"), /programId: cannot be changed on mainnet/);
@@ -33,13 +33,12 @@ test("mainnet fixes the mint and the program, and needs an RPC endpoint", () => 
   assert.ok(parseProviderConfig(configFile({ sessions: { enabled: true } }), {}).ok, "devnet may still offer sessions");
   const audd = parseProviderConfig({ ...mainnet, price: { currency: "AUDD", inputPerMillion: "1", outputPerMillion: "2" } }, env);
   assert.ok(audd.ok);
-  assert.equal(audd.config.terms.mint.toBase58(), "AUDDttiEpCydTm7joUMbYddm72jAWXZnCpPZtDoxqBSw");
+  assert.equal(audd.config.terms.mint!.toBase58(), "AUDDttiEpCydTm7joUMbYddm72jAWXZnCpPZtDoxqBSw");
 });
 
 test("every bad field is named, and nothing starts on a bad config", () => {
   const errors = errorsOf({ name: "", network: "solana-testnet", wallet: "nope", publicUrl: "http://example.com", model: "", upstream: {}, price: { currency: "SOL" } });
   for (const field of ["name:", "network:", "wallet:", "publicUrl:", "model:", "upstream.baseUrl:"]) assert.ok(errors.some((e) => e.startsWith(field)), `${field} ${errors.join(" | ")}`);
-  assert.match(errorsOf(configFile({ price: { currency: "SOL", inputPerMillion: "1", outputPerMillion: "1" } })).join("\n"), /not a token currency/);
   assert.match(errorsOf(configFile({ price: { currency: "USDC", inputPerMillion: "0", outputPerMillion: "0" } })).join("\n"), /above zero/);
   assert.match(errorsOf(configFile({ price: { currency: "USDC", inputPerMillion: "abc", outputPerMillion: "1" } })).join("\n"), /price:/);
   assert.match(errorsOf(configFile({ price: { currency: "AUDD", inputPerMillion: "1", outputPerMillion: "1" } })).join("\n"), /mint: on devnet/);
@@ -126,4 +125,21 @@ test("pooled budgets are off by default, and their settings are read in the pric
   assert.deepEqual(errorsOf(configFile({ budgets: { maxFrontedRent: "0.001" } })), ["budgets.maxFrontedRent: must be an amount of SOL from 0.002 to 10"]);
   assert.deepEqual(errorsOf(configFile({ budgets: { maxFrontedRent: "lots" } })), ["budgets.maxFrontedRent: must be an amount of SOL from 0.002 to 10"]);
   assert.deepEqual(errorsOf(configFile({ budgets: { maxPayerAccountsPerDay: 1.5 } })), ["budgets.maxPayerAccountsPerDay: must be a whole number from 0 to 1000"]);
+});
+
+test("a SOL provider is paid from Budgets only: no mint, payout account, sessions, subsidy or lock delegations", () => {
+  const sol = { currency: "SOL", inputPerMillion: "0.001", outputPerMillion: "0.005" };
+  const parsed = parseProviderConfig(configFile({ price: sol, budgets: { enabled: true } } as never), {});
+  assert.ok(parsed.ok, parsed.ok ? "" : parsed.errors.join("; "));
+  assert.equal(parsed.config.terms.mint, null);
+  assert.equal(parsed.config.terms.tokenProgram, null);
+  assert.equal(parsed.config.terms.maxOutputTokens, 1000);
+  const refused = (extra: Record<string, unknown>, pattern: RegExp) => assert.match(errorsOf(configFile({ price: sol, ...extra } as never)).join("\n"), pattern);
+  refused({ mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" }, /mint: a SOL provider has no mint/);
+  refused({ payoutAccount: provider.publicKey.toBase58() }, /payoutAccount: a SOL provider/);
+  refused({ sessions: { enabled: true } }, /sessions.enabled: a SOL provider/);
+  refused({ refundAccountSubsidy: "0.01" }, /refundAccountSubsidy: a SOL provider/);
+  refused({ lockBoundDelegations: true }, /lockBoundDelegations: a SOL provider/);
+  refused({ price: { currency: "SOL", inputPerMillion: "0", outputPerMillion: "0" } }, /above zero/);
+  assert.match(errorsOf(configFile({ price: { currency: "EUR", inputPerMillion: "1", outputPerMillion: "1" } })).join("\n"), /must be SOL, USDC, AUDD, PYUSD or USDG/);
 });

@@ -107,9 +107,10 @@ export interface ProviderAdlInput {
     /** The model the provider declares it serves; receipts name it. Optional for a listing that names none. */
     model?: string;
     network: AdlNetwork;
-    /** USDC, AUDD, PYUSD or USDG. */
+    /** SOL, USDC, AUDD, PYUSD or USDG. */
     currency: string;
-    mint: string;
+    /** The token's mint. Left out for SOL, which has none. */
+    mint?: string;
     /** The provider wallet that is paid. */
     payTo: string;
     /** Per token, settled through metered escrow; or per call (a fixed-price job), settled through escrow. */
@@ -148,7 +149,8 @@ export interface ProviderAdlTerms {
     mode: "live" | "dry-run";
     network: AdlNetwork;
     currency: string;
-    mint: string;
+    /** The token's mint; undefined for SOL. */
+    mint?: string;
     payTo: string;
     price: AdlPrice;
     /** `extensions.x402.intents[].budget`, when the provider takes pooled Budgets. */
@@ -156,8 +158,8 @@ export interface ProviderAdlTerms {
 }
 /**
  * A provider's listing terms from its ADL: the document must pass Level 3 and
- * hold exactly one charge intent on the Solana rail, in a token, priced per
- * token (metered escrow) or per call (escrow).
+ * hold exactly one charge intent on the Solana rail, in SOL or a token, priced
+ * per token (metered escrow) or per call (escrow).
  */
 export declare function providerTermsFromAdl(doc: AdlDocument): {
     ok: true;

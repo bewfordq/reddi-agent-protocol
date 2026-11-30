@@ -3,7 +3,7 @@ import { FileBudgetSliceStore } from "./budgets.js";
 import { createServer, type Server } from "node:http";
 import { Readable } from "node:stream";
 import { createProviderChain, type ProviderChain } from "./chain.js";
-import type { ProviderConfig } from "./config.js";
+import { tokenTerms, type ProviderConfig } from "./config.js";
 import { createProviderHandler } from "./handler.js";
 import { loadProviderKey } from "./keys.js";
 import { FileReplayStore } from "./replay.js";
@@ -85,7 +85,7 @@ export async function startProvider(config: ProviderConfig, options: { log?: (ev
   if (config.sessions.enabled) {
     try {
       sessionStore = new FileSessionStore(config.sessions.file);
-      sessions = new MeteredSessionLedger(config.terms, sessionStore);
+      sessions = new MeteredSessionLedger(tokenTerms(config.terms), sessionStore);
       const restored = await sessions.restore();
       if (restored > 0) options.log?.({ event: "sessions_restored", count: restored });
     } catch (error) {

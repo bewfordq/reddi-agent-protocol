@@ -58,17 +58,19 @@ const refusal = (name: ProviderName, e: Record<string, string | undefined>, p: (
 };
 
 const AUDD_NAMES = ["humaniser-audd", "writing-style-audd", "script-writer-audd"] as const;
+const SOL_NAMES = ["humaniser-sol", "writing-style-sol", "script-writer-sol"] as const;
 const isAudd = (name: ProviderName) => (AUDD_NAMES as readonly string[]).includes(name);
+const isSol = (name: ProviderName) => (SOL_NAMES as readonly string[]).includes(name);
 
-test("only the three first-party providers and their AUDD instances are providers", () => {
-  assert.deepEqual(Object.keys(PROVIDERS), ["humaniser", "writing-style", "script-writer", ...AUDD_NAMES]);
+test("only the three first-party providers and their AUDD and SOL instances are providers", () => {
+  assert.deepEqual(Object.keys(PROVIDERS), ["humaniser", "writing-style", "script-writer", ...AUDD_NAMES, ...SOL_NAMES]);
   assert.equal(isProviderName("humaniser"), true);
   assert.equal(isProviderName("api"), false);
   assert.equal(isProviderName("constructor"), false);
   assert.equal(isProviderName("__proto__"), false);
 });
 
-for (const name of (Object.keys(PROVIDERS) as ProviderName[]).filter((n) => !isAudd(n))) {
+for (const name of (Object.keys(PROVIDERS) as ProviderName[]).filter((n) => !isAudd(n) && !isSol(n))) {
   test(`${name} starts on devnet by default, at its own path, and on mainnet only when asked`, () => {
     const devnet = loadProvider(name, env(name), () => pool);
     assert.ok(devnet.ok, devnet.ok ? "" : devnet.message);
@@ -101,7 +103,7 @@ for (const name of AUDD_NAMES) {
     assert.equal(c.network, "solana-mainnet-beta");
     assert.equal(c.publicUrl, `https://providers.example.com/${name}`);
     assert.equal(c.terms.price.currency, "AUDD");
-    assert.equal(c.terms.mint.toBase58(), "AUDDttiEpCydTm7joUMbYddm72jAWXZnCpPZtDoxqBSw");
+    assert.equal(c.terms.mint!.toBase58(), "AUDDttiEpCydTm7joUMbYddm72jAWXZnCpPZtDoxqBSw");
     assert.match(c.name, /^RAP .* \(AUDD\)$/);
     assert.equal(c.budgets.enabled, false);
     // Same model and limits as the USDC provider it prices in AUDD.
@@ -111,6 +113,30 @@ for (const name of AUDD_NAMES) {
     assert.deepEqual(c.capacity, usdc.provider.config.capacity);
     assert.notEqual(c.wallet, usdc.provider.config.wallet);
     assert.ok(Number(c.terms.price.inputPerMillion) > Number(usdc.provider.config.terms.price.inputPerMillion));
+  });
+}
+
+for (const name of SOL_NAMES) {
+  const usdcName = name.replace(/-sol$/, "") as ProviderName;
+  test(`${name} serves mainnet only, priced in SOL and paid from Budgets only, with its own wallet and the ${usdcName} prompt`, () => {
+    assert.match(refusal(name, env(name)), /mainnet only/);
+    const mainnet = loadProvider(name, env(name, { PROVIDERS_NETWORK: "mainnet" }), () => pool);
+    assert.ok(mainnet.ok, mainnet.ok ? "" : mainnet.message);
+    const c = mainnet.provider.config;
+    assert.equal(c.network, "solana-mainnet-beta");
+    assert.equal(c.publicUrl, `https://providers.example.com/${name}`);
+    assert.equal(c.terms.price.currency, "SOL");
+    assert.equal(c.terms.mint, null);
+    assert.equal(c.sessions.enabled, false);
+    assert.match(c.name, /^RAP .* \(SOL\)$/);
+    assert.equal(c.budgets.enabled, false);
+    // A slice of at least 0.001 SOL, not the default 0.10.
+    assert.equal(c.budgets.minReservationBaseUnits, 1_000_000n);
+    const usdc = loadProvider(usdcName, env(usdcName, { PROVIDERS_NETWORK: "mainnet" }), () => pool);
+    assert.ok(usdc.ok);
+    assert.equal(c.model, usdc.provider.config.model);
+    assert.deepEqual(c.capacity, usdc.provider.config.capacity);
+    assert.notEqual(c.wallet, usdc.provider.config.wallet);
   });
 }
 

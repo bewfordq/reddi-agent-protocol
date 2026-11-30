@@ -6,7 +6,8 @@ import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, type Transaction
 import { MemoryNonceReplayStore, SOLANA_GENESIS_HASHES } from "@redditech/x402-solana";
 import { budgetApprovalMessage, compressP256PublicKey, p256SpenderAddress, reserveInstruction, reservationAddress, secp256r1ApprovalInstruction, MIN_REVIEW_SLOTS } from "@redditech/x402-solana/budget";
 import { budgetRequestHeaders, budgetRequestHeadersP256, spenderSignedReserve, BUDGET_RESERVE_HEADER, type PooledBudgetOffer } from "@redditech/x402-solana/budget-provider";
-import { createProviderHandler, PROVIDER_RECEIPT_HEADER, type BudgetCallPricingInput, type ProviderDeps } from "../src/handler.js";
+import { createProviderHandler, PROVIDER_RECEIPT_HEADER, providerMetadata, type BudgetCallPricingInput, type ProviderDeps } from "../src/handler.js";
+import { providerAdl } from "../src/adl.js";
 import { MemoryBudgetSliceStore } from "../src/budgets.js";
 import { verifyReddiReceiptV2, type SignedReddiReceiptV2 } from "@redditech/agent-protocol/receipt-v2";
 import type { Upstream } from "../src/upstream.js";
@@ -26,14 +27,15 @@ const CREATED = CURRENT_SLOT - 1_000n;
 const GENESIS = SOLANA_GENESIS_HASHES["solana-devnet"];
 const BODY = JSON.stringify({ messages: [{ role: "user", content: "x".repeat(400) }] });
 
-interface BudgetFields { mint?: PublicKey; judge?: PublicKey | null; total?: bigint; unreserved?: bigint; closed?: boolean; closedSlot?: bigint; createdSlot?: bigint; openSlots?: bigint; disputeSlots?: bigint; reservations?: number; reviewFromOpenEnd?: boolean; p256Spender?: PublicKey }
+interface BudgetFields { mint?: PublicKey | null; judge?: PublicKey | null; total?: bigint; unreserved?: bigint; closed?: boolean; closedSlot?: bigint; createdSlot?: bigint; openSlots?: bigint; disputeSlots?: bigint; reservations?: number; reviewFromOpenEnd?: boolean; p256Spender?: PublicKey }
 function budgetBytes(f: BudgetFields = {}): Uint8Array {
   const data = Buffer.alloc(349);
   disc("account:Budget").copy(data, 0);
   payer.toBuffer().copy(data, 8);
   (f.p256Spender ?? spender.publicKey).toBuffer().copy(data, 40);
   if (f.judge !== null) (f.judge ?? judge).toBuffer().copy(data, 72);
-  (f.mint ?? USDC).toBuffer().copy(data, 104);
+  // A SOL Budget (mint null) holds the all-zero key.
+  (f.mint === null ? PublicKey.default : f.mint ?? USDC).toBuffer().copy(data, 104);
   data.writeBigUInt64LE(f.createdSlot ?? CREATED, 152);
   data.writeBigUInt64LE(f.openSlots ?? 648_000n, 160);
   data.writeBigUInt64LE(f.disputeSlots ?? 216_000n, 168);
@@ -46,14 +48,14 @@ function budgetBytes(f: BudgetFields = {}): Uint8Array {
   return data;
 }
 
-interface ReservationFields { reserved: bigint; state?: number; waived?: boolean; postedSlot?: bigint; finalAmount?: bigint; budgetCreatedSlot?: bigint }
+interface ReservationFields { payoutAccount?: PublicKey; reserved: bigint; state?: number; waived?: boolean; postedSlot?: bigint; finalAmount?: bigint; budgetCreatedSlot?: bigint }
 function reservationBytes(f: ReservationFields): Uint8Array {
   const data = Buffer.alloc(147);
   disc("account:Reservation").copy(data, 0);
   budgetKey.toBuffer().copy(data, 8);
   data.writeBigUInt64LE(f.budgetCreatedSlot ?? CREATED, 40);
   provider.publicKey.toBuffer().copy(data, 48);
-  ata(provider.publicKey).toBuffer().copy(data, 80);
+  (f.payoutAccount ?? ata(provider.publicKey)).toBuffer().copy(data, 80);
   data.writeBigUInt64LE(f.reserved, 112);
   data.writeBigUInt64LE(f.finalAmount ?? 0n, 120);
   data.writeBigUInt64LE(f.postedSlot ?? 0n, 128);
@@ -67,7 +69,7 @@ const setBudget = (chain: FakeChain, f: BudgetFields = {}) => chain.accounts.set
 const setReservation = (chain: FakeChain, f: ReservationFields) => chain.accounts.set(reservationKey.toBase58(), { owner: PROGRAM, data: reservationBytes(f), lamports: 1_500_000n, executable: false });
 
 type Chain = FakeChain & { cosigned: Transaction[]; failCosign?: boolean };
-function setup(options: { budgets?: Record<string, unknown>; upstream?: Upstream; budgetCallPricing?: ProviderDeps["budgetCallPricing"]; extra?: Partial<ProviderDeps>; store?: MemoryBudgetSliceStore; now?: () => Date; network?: "solana-mainnet-beta" } = {}) {
+function setup(options: { budgets?: Record<string, unknown>; upstream?: Upstream; budgetCallPricing?: ProviderDeps["budgetCallPricing"]; extra?: Partial<ProviderDeps>; store?: MemoryBudgetSliceStore; now?: () => Date; network?: "solana-mainnet-beta"; sol?: boolean } = {}) {
   const chain = fakeChain(null) as Chain;
   chain.cosigned = [];
   chain.cosignAndSend = async (tx) => {
@@ -76,14 +78,14 @@ function setup(options: { budgets?: Record<string, unknown>; upstream?: Upstream
     assert.equal(tx.verifySignatures(), true);
     chain.cosigned.push(tx);
     const reserveData = tx.instructions[tx.instructions.length - 1].data;
-    setReservation(chain, { reserved: reserveData.readBigUInt64LE(16), budgetCreatedSlot: reserveData.readBigUInt64LE(8) });
+    setReservation(chain, { reserved: reserveData.readBigUInt64LE(16), budgetCreatedSlot: reserveData.readBigUInt64LE(8), ...(options.sol ? { payoutAccount: provider.publicKey } : {}) });
     return "reserve-sig";
   };
   const upstreamCalls = { n: 0 };
   const upstream: Upstream = options.upstream ?? { async createChatCompletion() { upstreamCalls.n += 1; return { id: "c", choices: [{ message: { role: "assistant", content: "hi" } }], usage: { prompt_tokens: 120, completion_tokens: 333 } }; } };
   const store = options.store ?? new MemoryBudgetSliceStore();
   const events: Record<string, unknown>[] = [];
-  const base = config({ budgets: { enabled: true, acceptedJudges: [judge.toBase58()], ...options.budgets } } as never);
+  const base = config({ ...(options.sol ? { price: { currency: "SOL", inputPerMillion: "0.02", outputPerMillion: "0.1", maxOutputTokens: 500 } } : {}), budgets: { enabled: true, acceptedJudges: [judge.toBase58()], ...(options.sol ? { minReservation: "0.001" } : {}), ...options.budgets } } as never);
   if (options.network) chain.genesis = SOLANA_GENESIS_HASHES[options.network];
   const genesis = options.network ? SOLANA_GENESIS_HASHES[options.network] : GENESIS;
   const handler = createProviderHandler(options.network ? { ...base, network: options.network } : base, {
@@ -953,4 +955,70 @@ test("a payout refused while paused alerts once per slice, and again in a later 
   chain.sendInstructions = pausedSend;
   assert.deepEqual(await handler.settleDueBudgets(), [{ budget: budgetKey.toBase58(), status: "paused" }]);
   assert.equal(alerts(), 2, "a slice refused in a later pause did not alert");
+});
+
+test("a SOL provider is paid from Budgets locked in SOL only: it offers no lock, refuses one, and is paid out to its wallet with no token accounts", async () => {
+  const { chain, call, reserve, handler, store } = setup({ sol: true });
+  // No Budget header: the 402 offers a Budget slice in SOL and no lock.
+  const asked = await handler(new Request("http://localhost:8787/v1/chat/completions", { method: "POST", body: BODY }));
+  assert.equal(asked.status, 402);
+  const askedBody = (await asked.json()) as Record<string, unknown> & { budget: PooledBudgetOffer; error: { code: string } };
+  assert.equal(askedBody.error.code, "payment_required");
+  assert.equal(askedBody.budget.mint, null);
+  assert.equal(askedBody.budget.payoutAccount, provider.publicKey.toBase58());
+  assert.equal(askedBody.accepts, undefined);
+  // A lock header is refused before anything is read or signed.
+  const locked = await handler(new Request("http://localhost:8787/v1/chat/completions", { method: "POST", headers: { "x-payment": "anything" }, body: BODY }));
+  assert.equal(locked.status, 402);
+  assert.equal(((await locked.json()) as { error: { code: string } }).error.code, "budget_required");
+  assert.equal(chain.sent.length, 0);
+
+  // A Budget locked in a token cannot pay it: its reserve is refused unsigned.
+  setBudget(chain);
+  const tokenOffer = ((await (await call(1)).json()) as { budget: PooledBudgetOffer }).budget;
+  const token = await call(1, await reserve(tokenOffer));
+  assert.notEqual(token.status, 200);
+  assert.equal(((await token.json()) as { error: { code: string } }).error.code, "budget_currency_not_accepted");
+  assert.equal(chain.cosigned.length, 0);
+
+  // A Budget locked in SOL: reserve, serve, post, pay out.
+  setBudget(chain, { mint: null });
+  const first = await call(1);
+  assert.equal(first.status, 402);
+  const offer = ((await first.json()) as { budget: PooledBudgetOffer }).budget;
+  assert.equal(offer.mint, null);
+  const served = await call(1, await reserve(offer));
+  assert.equal(served.status, 200, await served.clone().text());
+  const receipt = JSON.parse(Buffer.from(served.headers.get(PROVIDER_RECEIPT_HEADER)!, "base64url").toString("utf8")) as { receipt: { session: Record<string, string> } };
+  assert.equal(receipt.receipt.session.currency, "SOL");
+  assert.equal(receipt.receipt.session.mint, undefined);
+  const spent = BigInt((await store.get(budgetKey.toBase58()))!.spent);
+  assert.ok(spent > 0n);
+
+  setBudget(chain, { mint: null, closed: true, closedSlot: CURRENT_SLOT - 216_000n });
+  setReservation(chain, { reserved: BigInt(offer.reservation), state: 1, finalAmount: spent, postedSlot: CURRENT_SLOT - MIN_REVIEW_SLOTS, payoutAccount: provider.publicKey });
+  assert.deepEqual(await handler.settleDueBudgets(), [{ budget: budgetKey.toBase58(), status: "paid" }]);
+  const payout = chain.sent.at(-1)!;
+  // Only the payout: no token account is created, and it is the SOL payout.
+  assert.equal(payout.length, 1);
+  assert.ok(payout[0].data.subarray(0, 8).equals(disc("global:payout_budget")));
+  assert.ok(payout[0].keys.every((k) => k.pubkey.toBase58() !== ATA_PROGRAM));
+});
+
+test("a SOL provider's metadata and ADL name no mint, and its handler takes no session ledger", () => {
+  const sol = config({ price: { currency: "SOL", inputPerMillion: "0.02", outputPerMillion: "0.1" }, budgets: { enabled: true } } as never);
+  const adl = providerAdl(sol) as unknown as { extensions: { x402: { intents: { asset: Record<string, unknown> }[] } } };
+  assert.deepEqual(adl.extensions.x402.intents[0].asset, { symbol: "SOL", network: "solana-devnet" });
+  const meta = providerMetadata(sol) as { pricing: Record<string, unknown> };
+  assert.equal(meta.pricing.mint, null);
+  assert.equal(meta.pricing.settlement, "budget");
+  assert.throws(() => createProviderHandler(sol, { chain: fakeChain(null), upstream: { async createChatCompletion() { return {}; } }, replayStore: new MemoryNonceReplayStore(), signMessage: () => new Uint8Array(64), sessions: {} as never }), /Budgets only/);
+});
+
+test("a SOL provider with Budgets off takes no payment at all", async () => {
+  const sol = config({ price: { currency: "SOL", inputPerMillion: "0.02", outputPerMillion: "0.1" } });
+  const handler = createProviderHandler(sol, { chain: fakeChain(null), upstream: { async createChatCompletion() { return {}; } }, replayStore: new MemoryNonceReplayStore(), signMessage: () => new Uint8Array(64) });
+  const r = await handler(new Request("http://localhost:8787/v1/chat/completions", { method: "POST", body: BODY }));
+  assert.equal(r.status, 503);
+  assert.equal(((await r.json()) as { error: { code: string } }).error.code, "budgets_off");
 });

@@ -81,19 +81,19 @@ export const MAINNET_BUDGET_CAPS: Record<BudgetTokenName, { min: bigint; max: bi
 /**
  * The tokens a Budget may ever hold on each network. Mainnet's list is the
  * most it can offer; each one is also switched on by `BUDGET_MAINNET_TOKENS`
- * (`budgetTokensOn`), so USDC can open alone. SOL is left out of mainnet in
- * code, not only in config, until the provider kit takes SOL Budgets: no
- * provider could be paid from a mainnet SOL Budget (audit delta L-1297-01).
- * Its mainnet cap above is Nissan's, for when it is added.
+ * (`budgetTokensOn`), so USDC can open alone. The provider kit takes SOL
+ * Budgets (a SOL provider is paid from Budgets only, to its wallet), which is
+ * what audit delta L-1297-01 waited for; a mainnet SOL Budget still needs a
+ * SOL provider listed in `BUDGET_USDC_PROVIDERS` before anyone can spend it.
  */
 export const BUDGET_NETWORK_TOKENS: Record<BudgetNetwork, readonly BudgetTokenName[]> = {
   "solana-devnet": ["SOL", "USDC"],
-  "solana-mainnet-beta": ["USDC", "AUDD"],
+  "solana-mainnet-beta": ["USDC", "AUDD", "SOL"],
 };
 
 /**
  * The tokens Budgets may hold now. Devnet: all of its tokens. Mainnet: those
- * named in `BUDGET_MAINNET_TOKENS` (comma separated, such as "USDC,AUDD"),
+ * named in `BUDGET_MAINNET_TOKENS` (comma separated, such as "USDC,AUDD,SOL"),
  * USDC alone when it is unset. A value with any name that is not a mainnet
  * token is refused as a whole and leaves USDC alone, so a typo never opens a
  * token nobody chose.

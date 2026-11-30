@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
+## Unreleased
+
+### Added
+
+- A provider can be priced in `SOL`. The escrow has no metered SOL lock for a provider, so a SOL provider is paid only from pooled Budgets locked in SOL: it offers no lock (a 402 offers a Budget slice only), refuses a lock header with `budget_required`, refuses every paid call with `budgets_off` while `budgets.enabled` is off, and takes no session ledger. Its slices are paid out to its wallet with no token account created. Its ADL names SOL with no mint, its listing's price mint is `"SOL"`, `/.well-known/reddi-agent.json` reports `settlement: "budget"` and `mint: null`, and `rap-provider doctor` checks the treasury's SOL account instead of token accounts. The config refuses `mint`, `payoutAccount`, `sessions.enabled`, `refundAccountSubsidy` and `lockBoundDelegations` for SOL. Needs the in-repo `@redditech/agent-protocol` with SOL ADL support.
+
 ## 0.5.0 — 2026-11-29
 
 ### Added

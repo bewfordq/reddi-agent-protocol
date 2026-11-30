@@ -13,7 +13,9 @@
  *   provider, such as HUMANISER_WALLET. The AUDD providers (mainnet only:
  *   devnet has no AUDD) have their own wallet and key, such as
  *   HUMANISER_AUDD_WALLET, so each is its own registry listing priced in
- *   AUDD, and share the prompt of the provider they price in AUDD.
+ *   AUDD, and share the prompt of the provider they price in AUDD. The SOL
+ *   providers (mainnet only) work the same way (HUMANISER_SOL_WALLET); they
+ *   are paid from Budgets locked in SOL only.
  * - The model keys named in the configs (OPENROUTER_API_KEY on devnet;
  *   OPENAI_API_KEY and ANTHROPIC_API_KEY on mainnet), and on mainnet
  *   SOLANA_RPC_URL (sensitive: it carries the RPC key).
@@ -35,6 +37,9 @@ import scriptWriterMainnet from "../../../deploy/first-party-providers/script-wr
 import humaniserAuddMainnet from "../../../deploy/first-party-providers/humaniser-audd.mainnet.provider.json" with { type: "json" };
 import writingStyleAuddMainnet from "../../../deploy/first-party-providers/writing-style-audd.mainnet.provider.json" with { type: "json" };
 import scriptWriterAuddMainnet from "../../../deploy/first-party-providers/script-writer-audd.mainnet.provider.json" with { type: "json" };
+import humaniserSolMainnet from "../../../deploy/first-party-providers/humaniser-sol.mainnet.provider.json" with { type: "json" };
+import writingStyleSolMainnet from "../../../deploy/first-party-providers/writing-style-sol.mainnet.provider.json" with { type: "json" };
+import scriptWriterSolMainnet from "../../../deploy/first-party-providers/script-writer-sol.mainnet.provider.json" with { type: "json" };
 
 type Entry = { prefix: string; promptPrefix?: string; devnet?: unknown; mainnet: unknown };
 
@@ -45,6 +50,9 @@ export const PROVIDERS = {
   "humaniser-audd": { prefix: "HUMANISER_AUDD", promptPrefix: "HUMANISER", mainnet: humaniserAuddMainnet },
   "writing-style-audd": { prefix: "WRITING_STYLE_AUDD", promptPrefix: "WRITING_STYLE", mainnet: writingStyleAuddMainnet },
   "script-writer-audd": { prefix: "SCRIPT_WRITER_AUDD", promptPrefix: "SCRIPT_WRITER", mainnet: scriptWriterAuddMainnet },
+  "humaniser-sol": { prefix: "HUMANISER_SOL", promptPrefix: "HUMANISER", mainnet: humaniserSolMainnet },
+  "writing-style-sol": { prefix: "WRITING_STYLE_SOL", promptPrefix: "WRITING_STYLE", mainnet: writingStyleSolMainnet },
+  "script-writer-sol": { prefix: "SCRIPT_WRITER_SOL", promptPrefix: "SCRIPT_WRITER", mainnet: scriptWriterSolMainnet },
 } as const satisfies Record<string, Entry>;
 
 export type ProviderName = keyof typeof PROVIDERS;

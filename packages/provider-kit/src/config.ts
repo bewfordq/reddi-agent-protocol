@@ -8,13 +8,34 @@
  */
 import { ADL_V03_OUTPUT_UNITS, type AdlOutputUnit } from "@redditech/agent-protocol/adl";
 import { PublicKey } from "@solana/web3.js";
-import { directPaymentCurrency, ESCROW_DEVNET_MINTS, ESCROW_MAINNET_MINTS, providerMeteredTerms, type MeteredTerms } from "@redditech/x402-solana";
+import { DEFAULT_MAX_OUTPUT_TOKENS, directPaymentCurrency, ESCROW_DEVNET_MINTS, ESCROW_MAINNET_MINTS, providerMeteredTerms, tokenCostBaseUnits, type MeteredTerms } from "@redditech/x402-solana";
 import type { ClaudeEffort, ClaudeThinking } from "./upstream.js";
 import type { CapacityLimits } from "./capacity.js";
 
 const CLAUDE_EFFORTS: readonly ClaudeEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
 export type ProviderNetwork = "solana-devnet" | "solana-mainnet-beta";
+
+/**
+ * A provider priced in SOL. The escrow has no metered SOL path for a
+ * provider, so a SOL provider is paid only from pooled Budgets locked in SOL:
+ * no per-call locks and no sessions. Its slices are paid out to its wallet.
+ */
+export type SolBudgetTerms = Omit<MeteredTerms, "mint" | "tokenProgram" | "payoutAccount"> & { mint: null; tokenProgram: null; payoutAccount?: undefined };
+
+/** A provider's terms: a token currency (`MeteredTerms`), or SOL for Budgets only. */
+export type ProviderTerms = MeteredTerms | SolBudgetTerms;
+
+/** True for a provider priced in SOL, which is paid from Budgets only. */
+export function isSolTerms(terms: ProviderTerms): terms is SolBudgetTerms {
+  return terms.mint === null;
+}
+
+/** The terms of a token provider. Throws for a SOL provider: callers on the per-call path check `isSolTerms` first. */
+export function tokenTerms(terms: ProviderTerms): MeteredTerms {
+  if (isSolTerms(terms)) throw new Error("a SOL provider has no per-call terms: it is paid from Budgets only");
+  return terms;
+}
 
 /** The V1 escrow and registry program. The same id on devnet and mainnet. */
 export const DEFAULT_ESCROW_PROGRAM_ID = "DcfW3CxtZ6GnDU9xgA3sB7X4iFSvKRneYJ2Kvgdj5Ucu";
@@ -163,7 +184,7 @@ export interface ProviderConfig {
   publicUrl: string;
   model: string;
   upstream: { provider: "openai-compatible" | "anthropic"; baseUrl?: string; model: string; apiKey?: string; apiKeyEnv: string; mock: boolean; timeoutMs: number; effort?: ClaudeEffort; thinking?: ClaudeThinking };
-  terms: MeteredTerms;
+  terms: ProviderTerms;
   /** What one output unit is, when the provider counts output in units of what it makes. */
   outputUnit?: AdlOutputUnit;
   /** True while the price currency is in the paused list: no new locks are taken. */
@@ -270,10 +291,16 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
   if (network === "solana-mainnet-beta" && programId !== DEFAULT_ESCROW_PROGRAM_ID) errors.push("programId: cannot be changed on mainnet");
 
   let mint = text(file.mint);
+  const sol = currency === "SOL";
   if (!directPaymentCurrency(currency)) {
-    errors.push("price.currency: must be USDC, AUDD, PYUSD or USDG");
-  } else if (!directPaymentCurrency(currency)?.tokenProgram) {
-    errors.push(`price.currency: ${currency} is not a token currency; use USDC, AUDD, PYUSD or USDG`);
+    errors.push("price.currency: must be SOL, USDC, AUDD, PYUSD or USDG");
+  } else if (sol) {
+    // A SOL provider is paid from Budgets only: nothing it is paid through takes a mint, a payout account or a session.
+    if (text(file.mint)) errors.push("mint: a SOL provider has no mint");
+    if (text(file.payoutAccount)) errors.push("payoutAccount: a SOL provider is paid to its wallet");
+    if (isRecord(file.sessions) && file.sessions.enabled === true) errors.push("sessions.enabled: a SOL provider is paid from Budgets only, so it has no sessions");
+    if (file.refundAccountSubsidy !== undefined) errors.push("refundAccountSubsidy: a SOL provider makes no token accounts");
+    if (file.lockBoundDelegations === true) errors.push("lockBoundDelegations: a SOL provider takes no locks");
   } else if (network === "solana-devnet" || network === "solana-mainnet-beta") {
     const known = knownMint(network, currency);
     if (network === "solana-mainnet-beta") {
@@ -368,8 +395,18 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
     else outputUnit = { unit: unitRaw.unit as AdlOutputUnit["unit"], tokensPerUnit: String(tokensPerUnit) };
   }
 
-  let terms: MeteredTerms | undefined;
-  if (errors.length === 0) {
+  let terms: ProviderTerms | undefined;
+  if (errors.length === 0 && sol) {
+    const price = { currency, inputPerMillion: text(priceRaw.inputPerMillion), outputPerMillion: text(priceRaw.outputPerMillion) };
+    const maxOutputTokens = priceRaw.maxOutputTokens === undefined ? DEFAULT_MAX_OUTPUT_TOKENS : Number(priceRaw.maxOutputTokens);
+    try {
+      if (tokenCostBaseUnits(price, { inputTokens: 1_000_000, outputTokens: 1_000_000 }) <= 0n) throw new Error("a metered price must be above zero");
+      if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens <= 0) throw new Error("maxOutputTokens must be a positive whole number");
+      terms = { price, programId: new PublicKey(programId), mint: null, tokenProgram: null, payee: new PublicKey(wallet), maxOutputTokens };
+    } catch (error) {
+      errors.push(`price: ${error instanceof Error ? error.message : "could not be read"}`);
+    }
+  } else if (errors.length === 0) {
     try {
       terms = providerMeteredTerms({
         currency,

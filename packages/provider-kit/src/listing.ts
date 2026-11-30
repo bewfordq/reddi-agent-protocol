@@ -52,7 +52,8 @@ export function listingBody(config: ProviderConfig): ListingResult<{ body: Listi
       capabilities: config.listingCapabilities,
       priceInputPerMillionBaseUnits: input.toString(),
       priceOutputPerMillionBaseUnits: output.toString(),
-      priceMint: terms.mint.toBase58(),
+      // The app records a SOL price as "SOL".
+      priceMint: terms.mint ? terms.mint.toBase58() : "SOL",
       status: config.paused ? "paused" : "listed",
       adl: adl.text,
     },

@@ -1,0 +1,41 @@
+{
+  "name": "RAP Writing Style (SOL)",
+  "description": "Checks and rewrites a draft against a house style guide: tone, word choice, headings and structure, with the facts unchanged.",
+  "network": "solana-mainnet-beta",
+  "wallet": "REPLACE_WITH_THE_WRITING_STYLE_SOL_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_WRITING_STYLE_SOL_ADDRESS",
+  "model": "claude-sonnet-5-5",
+  "upstream": {
+    "provider": "anthropic",
+    "apiKeyEnv": "ANTHROPIC_API_KEY",
+    "effort": "low",
+    "thinking": "off",
+    "mock": false
+  },
+  "price": {
+    "currency": "SOL",
+    "inputPerMillion": "0.02",
+    "outputPerMillion": "0.1",
+    "maxOutputTokens": 3000
+  },
+  "capacity": {
+    "requestsPerMinute": 30,
+    "requestsPerDay": 200,
+    "cooldownSeconds": 60
+  },
+  "budgets": {
+    "enabled": false,
+    "minReservation": "0.001"
+  },
+  "listing": {
+    "capabilities": {
+      "taskTypes": [
+        "writing",
+        "editing"
+      ]
+    }
+  },
+  "systemPromptFile": "writing-style.prompt.private.txt",
+  "keypairPath": "~/.config/solana/rap/writing-style-sol.json",
+  "replayFile": ".rap-provider/writing-style-sol/accepted.log"
+}

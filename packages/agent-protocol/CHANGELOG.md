@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
+## Unreleased
+
+### Added
+
+- `buildProviderAdl` and `providerTermsFromAdl` take a provider priced in SOL: its charge intent's asset names SOL with no mint (as the ADL v0.3 schema requires), and `ProviderAdlTerms.mint` is undefined for it. A token with no mint is still refused.
+
 ## 0.4.0 — 2026-11-29
 
 ### Added

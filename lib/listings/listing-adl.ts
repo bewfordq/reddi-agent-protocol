@@ -56,7 +56,8 @@ function mismatches(input: ListingInput, terms: ReturnType<typeof providerTermsF
   if (t.mode !== "live") problems.push("extensions.x402.mode must be live for a listing");
   if (t.network !== adlNetwork(owner.network)) problems.push(`the ADL is for ${t.network}, and this app lists ${adlNetwork(owner.network)} providers`);
   if (t.payTo !== owner.wallet) problems.push("payTo must be the signed-in wallet");
-  if (t.mint !== input.priceMint) problems.push("the ADL asset mint is not the listing's price mint");
+  // A SOL listing's price mint is "SOL", and its ADL names no mint.
+  if ((t.currency === "SOL" ? "SOL" : t.mint) !== input.priceMint) problems.push("the ADL asset mint is not the listing's price mint");
   const decimals = directPaymentCurrency(t.currency)?.decimals;
   if (decimals === undefined) problems.push(`${t.currency} is not a currency the protocol takes`);
   else if (t.price.per === "token") {
