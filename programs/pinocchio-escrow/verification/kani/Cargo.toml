@@ -1,0 +1,14 @@
+[package]
+name = "rap-kani-proofs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+pinocchio-escrow = { path = "../../program" }
+pinocchio = { version = "0.12.0", default-features = false, features = ["cpi", "copy"] }
+
+[workspace]
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }
