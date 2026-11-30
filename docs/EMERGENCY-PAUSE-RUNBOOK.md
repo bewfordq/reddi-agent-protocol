@@ -36,7 +36,7 @@ registry is never gated.
 
 | Role | Who | Can |
 | --- | --- | --- |
-| Guardian | one hot key the owner holds (1Password, Reddi account, OpenClaw-Agents vault), funded with 0.01 SOL to pay its own fee | pause once, for about 7 days, when not already paused |
+| Guardian | one hot key held by the owner and a second holder in another time zone (owner decision, 1 December 2026), shared through 1Password (Reddi account, OpenClaw-Agents vault), funded with 0.01 SOL to pay its own fee. Either holder pauses alone | pause once, for about 7 days, when not already paused |
 | Admin | mainnet: the Squads vault `5CsBuTBFKu12JSs4CUbmv5MR218RYtNmAoQmLf5x3Hxe` (2 of 3). Devnet build: the devnet deployer `hbr2Fee3ewDbm33wTDrdEF3e7byNCzNgQ57CwJWaPtt` | create the pause account, pause, renew a running pause, unpause, name a new guardian |
 
 The guardian cannot unpause, renew, or rotate itself, so one pause by a lost

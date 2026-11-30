@@ -212,7 +212,16 @@ Refunds and cancels work throughout. Full detail in
    deployment check of §3 step 3 again, without `--pause-optional`: the
    `pause account` line must say `ok` (the `pause state` line reports the
    pause; that is expected until §6). Record the outputs on #1212.
-4. Do §4 (treasury) and §5 (app switch) while paused. The app keeps mainnet
+   A pause lifts by itself after `PAUSE_SLOTS` (about 7 days). If the
+   opening has not happened by day 6, the vault renews it (`vault-ix pause`
+   again through Squads; the admin may extend a running pause), and `status`
+   shows the new end slot.
+4. Before the opening, a second guardian holder (owner decision, 1 December
+   2026) can pause on their own: the 1Password item is shared with them, they
+   have run `status` and a devnet pause drill with the devnet guardian, and
+   their name and time zone are in the private contact list (never in this
+   repository).
+   Do §4 (treasury) and §5 (app switch) while paused. The app keeps mainnet
    Budget opens refused until `BUDGETS_MAINNET=open` anyway.
 5. Drill, then open, at the start of §6, once §4's treasury check has passed,
    §5 is done with Budgets still closed, and the deployment watch of §6.5 is
