@@ -6,8 +6,9 @@ on are in [CUSTODY-POLICY.md](CUSTODY-POLICY.md).
 
 ## 0. First five minutes
 
-1. **Stop new money** (section 2). It is always safe: it never blocks a refund,
-   a cancel or the settle of an escrow that is already locked.
+1. **Stop new money** (section 2). It is always safe: it never blocks a refund
+   or a cancel. If funds are moving that should not (SEV1), pause the program
+   first (section 2, "On-chain pause"): that also holds payouts to providers.
 2. Open a private record: a GitHub security advisory draft (Security, Advisories)
    or a private note. Write the time (UTC), what was seen, and who is acting.
 3. Decide the severity (section 1) and follow its playbook (section 3).
@@ -24,9 +25,23 @@ on are in [CUSTODY-POLICY.md](CUSTODY-POLICY.md).
 
 ## 2. Stop switches
 
-The escrow program has no pause. Locked funds can always be refunded by the
-buyer once the escrow's refund window opens, and settled by the provider before
-then. Stopping new money is done off-chain, at three places:
+### On-chain pause (the program itself)
+
+Since #1251 the program has an emergency pause, run by the guardian key (pause
+for about 7 days, once) and the Squads vault (unpause, extend, rotate the
+guardian). While paused the program refuses every lock, Budget open, reserve,
+release, claim and settle, and every judge resolve or Budget payout that would
+pay a provider; refunds, cancels, closes, disputes and a judge's ruling of 0
+still go ahead. Steps, keys and the drill: `docs/EMERGENCY-PAUSE-RUNBOOK.md`.
+Use it for SEV1 (funds moving that should not, an upgrade nobody approved, a
+leaked key that can move money). The hourly deployment watch reports a pause or
+a guardian change.
+
+### Off-chain switches
+
+Locked funds can always be refunded by the buyer once the escrow's refund
+window opens, even while the program is paused. Stopping new money off-chain
+is done at three places:
 
 | Where | Switch | Effect | Time to apply |
 |---|---|---|---|
@@ -110,6 +125,14 @@ in one currency fail.
 1. Pause that currency (section 2).
 2. Fund the vault or recreate the token account (anyone can pay). Rerun the
    check until it passes, then reopen.
+3. Token fees can land in any token account the vault owns, not only its
+   associated account (the program checks the owner only; audit finding
+   S1-A-04 / S1-codex-01, accepted for V1). Once a month, and after this
+   playbook, list them: `getTokenAccountsByOwner` for
+   `5CsBuTBFKu12JSs4CUbmv5MR218RYtNmAoQmLf5x3Hxe` with
+   `programId` set to each token program (Token and Token-2022), and sweep any
+   non-associated account with a balance into the associated one through
+   Squads.
 
 ### 3.7 Leaked service credential
 
@@ -161,7 +184,7 @@ pass workflow failing; a "dispute is past the automatic window" email.
 | Token-2022 mint watch (`token2022-mint-watch.yml`) | Daily | Issue assigned to the repository owner |
 | Marketing and app uptime (`marketing-uptime.yml`, `app-live-check.mjs`) | Hourly | Issue and email to the owner |
 | Treasury check (`check-escrow-treasury.mjs --network mainnet`) | To be scheduled after deploy (launch runbook §6) | Owner |
-| Program deployment check (`check-escrow-deployment.mjs`; weekly by `escrow-deployment-watch.yml` against its `MAINNET_RECORD`) | At every release; weekly (Monday 22:23 UTC) once the record has a `deployedSlot` | `deployment-watch` issue assigned to the repository owner; verdict lines only, RPC URL scrubbed |
+| Program deployment check (`check-escrow-deployment.mjs`; hourly by `escrow-deployment-watch.yml` against its `MAINNET_RECORD`, including the pause state and guardian) | At every release; hourly (minute 23) once the record has a `deployedSlot` | `deployment-watch` issue assigned to the repository owner; verdict lines only, RPC URL scrubbed |
 | Budget watcher (`docs/BUDGET-WATCHER.md`) | Pass every 5 minutes; health read by the Cloudflare Worker after each pass | Owner by phone push and email when a watcher is behind its 10-minute alert promise, then hourly |
 | RAP judge pass (`budget-judge-pass.yml`) | Every 10 minutes | Failed workflow run; operator email for every dispute seen, held or past the automatic window |
 | Providers' `alert: true` log events (sweep failures, answers not held, cluster check) | Continuous: Vercel logs, plus an email per event (`apps/providers/lib/alerts.ts`), at most one per event name per 15 minutes per instance | Owner by email, once `PROVIDER_ALERT_RESEND_API_KEY`, `PROVIDER_ALERT_EMAIL_TO` and `PROVIDER_ALERT_EMAIL_FROM` are set in the providers project |
