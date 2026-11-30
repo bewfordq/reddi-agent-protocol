@@ -4,8 +4,9 @@ A Budget's money is held by the on-chain program, not by Reddi Agent Protocol (R
 at a Budget, close it and collect what is owed back with their own wallet, even if the RAP app or relay is offline.
 This page is the payer's runbook. It needs the Budget's address, a Solana RPC endpoint and the payer's wallet.
 
-The command ships in `@redditech/x402-solana` (0.2.1 and later). It reads public chain data and sends
-ordinary transactions. Your keypair file is read on your machine only, to sign; it is never sent anywhere.
+The command ships in `@redditech/x402-solana`; use 0.2.2 or later. The program refuses a payout from 0.2.1 (it was
+built before the emergency pause and leaves out the pause account), although its `status` and `close` still work.
+The command reads public chain data and sends ordinary transactions. Your keypair file is read on your machine only, to sign; it is never sent anywhere.
 
 ```bash
 npx @redditech/x402-solana budget status <budget address> --rpc <your RPC url>
