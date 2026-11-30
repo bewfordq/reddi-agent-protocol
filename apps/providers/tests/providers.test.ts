@@ -35,7 +35,8 @@ const pool: PgPool = {
 };
 
 function env(name: ProviderName, overrides: Record<string, string | undefined> = {}) {
-  const prefix = PROVIDERS[name].prefix;
+  const entry: { prefix: string; promptPrefix?: string } = PROVIDERS[name];
+  const prefix = entry.prefix;
   const w = wallet();
   return {
     PROVIDERS_PUBLIC_ORIGIN: "https://providers.example.com",
@@ -45,7 +46,7 @@ function env(name: ProviderName, overrides: Record<string, string | undefined> =
     SOLANA_RPC_URL: "https://rpc.example.com",
     [`${prefix}_WALLET`]: w.address,
     [`${prefix}_KEYPAIR`]: w.keypair,
-    [`${prefix}_PROMPT`]: "Private instructions.",
+    [`${entry.promptPrefix ?? prefix}_PROMPT`]: "Private instructions.",
     ...overrides,
   };
 }
@@ -56,15 +57,18 @@ const refusal = (name: ProviderName, e: Record<string, string | undefined>, p: (
   return (loaded as { message: string }).message;
 };
 
-test("only the three first-party names are providers", () => {
-  assert.deepEqual(Object.keys(PROVIDERS), ["humaniser", "writing-style", "script-writer"]);
+const AUDD_NAMES = ["humaniser-audd", "writing-style-audd", "script-writer-audd"] as const;
+const isAudd = (name: ProviderName) => (AUDD_NAMES as readonly string[]).includes(name);
+
+test("only the three first-party providers and their AUDD instances are providers", () => {
+  assert.deepEqual(Object.keys(PROVIDERS), ["humaniser", "writing-style", "script-writer", ...AUDD_NAMES]);
   assert.equal(isProviderName("humaniser"), true);
   assert.equal(isProviderName("api"), false);
   assert.equal(isProviderName("constructor"), false);
   assert.equal(isProviderName("__proto__"), false);
 });
 
-for (const name of Object.keys(PROVIDERS) as ProviderName[]) {
+for (const name of (Object.keys(PROVIDERS) as ProviderName[]).filter((n) => !isAudd(n))) {
   test(`${name} starts on devnet by default, at its own path, and on mainnet only when asked`, () => {
     const devnet = loadProvider(name, env(name), () => pool);
     assert.ok(devnet.ok, devnet.ok ? "" : devnet.message);
@@ -86,6 +90,33 @@ for (const name of Object.keys(PROVIDERS) as ProviderName[]) {
     assert.equal(mainnet.provider.config.budgets.enabled, false);
   });
 }
+
+for (const name of AUDD_NAMES) {
+  const usdcName = name.replace(/-audd$/, "") as ProviderName;
+  test(`${name} serves mainnet only, priced in AUDD, with its own wallet and the ${usdcName} prompt`, () => {
+    assert.match(refusal(name, env(name)), /mainnet only/);
+    const mainnet = loadProvider(name, env(name, { PROVIDERS_NETWORK: "mainnet" }), () => pool);
+    assert.ok(mainnet.ok, mainnet.ok ? "" : mainnet.message);
+    const c = mainnet.provider.config;
+    assert.equal(c.network, "solana-mainnet-beta");
+    assert.equal(c.publicUrl, `https://providers.example.com/${name}`);
+    assert.equal(c.terms.price.currency, "AUDD");
+    assert.equal(c.terms.mint.toBase58(), "AUDDttiEpCydTm7joUMbYddm72jAWXZnCpPZtDoxqBSw");
+    assert.match(c.name, /^RAP .* \(AUDD\)$/);
+    assert.equal(c.budgets.enabled, false);
+    // Same model and limits as the USDC provider it prices in AUDD.
+    const usdc = loadProvider(usdcName, env(usdcName, { PROVIDERS_NETWORK: "mainnet" }), () => pool);
+    assert.ok(usdc.ok);
+    assert.equal(c.model, usdc.provider.config.model);
+    assert.deepEqual(c.capacity, usdc.provider.config.capacity);
+    assert.notEqual(c.wallet, usdc.provider.config.wallet);
+    assert.ok(Number(c.terms.price.inputPerMillion) > Number(usdc.provider.config.terms.price.inputPerMillion));
+  });
+}
+
+test("an AUDD provider needs its own wallet", () => {
+  assert.match(refusal("humaniser-audd", env("humaniser-audd", { PROVIDERS_NETWORK: "mainnet", HUMANISER_AUDD_WALLET: undefined })), /HUMANISER_AUDD_WALLET/);
+});
 
 test("a provider that is not fully set up does not start, and says which setting is missing", () => {
   assert.match(refusal("humaniser", env("humaniser", { PROVIDERS_NETWORK: "testnet" })), /PROVIDERS_NETWORK/);

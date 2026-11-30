@@ -372,7 +372,8 @@ The "Where" column says which project: **app** is `reddi-agent-protocol`, **sign
 | `BUDGET_SPENDER_MAX_GLOBAL_PER_10_MIN` | signer, optional | Ceiling across all relay Budgets on one network, default 300; past it approvals are refused until the count drops. |
 | `BUDGET_LINK_ORIGIN` | app, optional | Origin of dispute links, default the production app. |
 | `BUDGET_CALLS_MAX_PER_10_MIN`, `BUDGET_CALLS_MAX_PER_PAYER_PER_10_MIN`, `BUDGET_CALLS_MAX_GLOBAL_PER_10_MIN` | signer, optional | Limits on paid-call signatures, counted apart from approvals: per Budget (default 300; past it the Budget is frozen), per payer (600) and across all Budgets (6,000). The operator is alerted when a payer hits its limit, when the ceiling is first hit (its own alert marker, apart from the approval ceiling's), and when KMS fails to sign. |
-| `BUDGET_USDC_PROVIDERS` | app, optional | JSON array of RAP's own USDC providers a Budget can name: `{ id, name, tagline?, model?, url, payee, inputPerMillionUsd, outputPerMillionUsd }`, `url` the provider's https chat endpoint. Empty: Budgets hold SOL only. |
+| `BUDGET_USDC_PROVIDERS` | app, optional | JSON array of RAP's own kit providers a Budget can name, in USDC or AUDD: `{ id, name, tagline?, model?, url, payee, token?, inputPerMillionUsd, outputPerMillionUsd }`, `url` the provider's https chat endpoint, `token` "USDC" (default) or "AUDD"; an AUDD provider gives `inputPerMillionAudd` and `outputPerMillionAudd` instead, its listed AUDD price, and the page shows it in AUDD. Each payee once: a provider in two tokens has a wallet for each. Empty: Budgets hold SOL only on devnet, and no mainnet Budget can name a provider. |
+| `BUDGET_MAINNET_TOKENS` | app (mainnet), optional | Which tokens mainnet Budgets may hold now, comma separated, from `USDC`, `AUDD`. Unset: USDC alone. A value naming anything else is refused as a whole and leaves USDC alone. Each token opens and closes on its own; Budgets already open in a token switched off are still served (the signer does not read this switch). Caps per Budget: 1 to 100 USDC, 1.5 to 150 AUDD (`MAINNET_BUDGET_CAPS`; 1 SOL is set for later), checked by the page and again by the signer on every approval. SOL is not a mainnet Budget token in code (`BUDGET_NETWORK_TOKENS`) until the provider kit takes SOL Budgets, so naming it here refuses the whole value. Before AUDD goes on, the treasury's AUDD token account must exist (`MAINNET-LAUNCH-RUNBOOK.md`). |
 
 Grant the issuer to the signer's Production only, never Preview and never the main app: any deployment it is granted
 to can approve for every relay Budget. The limits above bound only what the signer's path approves, not what a
@@ -449,7 +450,7 @@ rent each, from their `SANDBOX_DEVNET_PAYEE_KEYS` wallets), keep their ledger in
 collect through `/api/cron/sandbox-budgets`, which the Budget watcher workflow calls after the watcher. So the app holds
 those providers' payee wallets, their slice ledger and the cron that posts and pays them out. That is devnet test SOL
 only; a mainnet version must run those providers apart from the relay. The sweep reads every page of slices, stops
-within 240 s, and lets a slice go only when its Budget account is still missing five minutes later. USDC Budgets pay
+within 240 s, and lets a slice go only when its Budget account is still missing five minutes later. USDC and AUDD Budgets pay
 RAP's own providers (provider kit) listed in `BUDGET_USDC_PROVIDERS`.
 
 ## Recording paid work

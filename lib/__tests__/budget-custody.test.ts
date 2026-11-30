@@ -179,8 +179,13 @@ function setup(env: Record<string, string | undefined> = {}, signer: SpenderSign
 const WALLET = () => Keypair.generate().publicKey;
 
 type AuthOpts = { network?: BudgetNetwork; payer?: Keypair; signer?: Keypair; providers?: string[]; maxReserve?: bigint; contact?: BudgetContact; issuedAt?: number; nonce?: string; judge?: PublicKey; mint?: PublicKey; tamper?: (input: Record<string, unknown>) => void };
+/** A mainnet Budget holds USDC by default here: no mainnet Budget holds SOL yet (audit delta L-1297-01). */
+const MAINNET_USDC = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+const mintFor = (opts: AuthOpts) => opts.mint ?? (opts.network === "solana-mainnet-beta" ? MAINNET_USDC : undefined);
+
 /** The payer's signed authorization for a new Budget, as a wallet would produce it. */
 function authorization(opts: AuthOpts = {}) {
+  const mint = mintFor(opts);
   const payer = opts.payer ?? Keypair.generate();
   const nonce = opts.nonce ?? randomBytes(16).toString("hex");
   const budget = budgetAddress(payer.publicKey, Buffer.from(nonce, "hex"), PROGRAM).toBase58();
@@ -196,8 +201,8 @@ function authorization(opts: AuthOpts = {}) {
     terms: {
       site: "app.example",
       programId: PROGRAM.toBase58(),
-      mint: opts.mint?.toBase58() ?? null,
-      tokenName: opts.mint ? "USDC" : "SOL",
+      mint: mint?.toBase58() ?? null,
+      tokenName: mint ? "USDC" : "SOL",
       total: BigInt(10_000_000),
       judge: opts.judge?.toBase58() ?? null,
       openSlots: BigInt(20_000),
@@ -220,7 +225,7 @@ async function openBudget(deps: CustodyDeps, accounts: Accounts, opts: AuthOpts 
   const made = await createSpender(input, deps);
   if (!made.ok) throw new Error(made.message);
   const budget = new PublicKey(input.budget);
-  accounts.set(budget.toBase58(), { owner: PROGRAM, data: budgetBytes({ payer: payer.publicKey, spender: new PublicKey(made.record.spender), judge: opts.judge, mint: opts.mint, cap: input.maxReserve, allowlist: input.providers }) });
+  accounts.set(budget.toBase58(), { owner: PROGRAM, data: budgetBytes({ payer: payer.publicKey, spender: new PublicKey(made.record.spender), judge: opts.judge, mint: mintFor(opts), cap: input.maxReserve, allowlist: input.providers }) });
   const active = await activateSpender({ id: made.record.id, programId: PROGRAM }, deps);
   if (!active.ok) throw new Error(active.message);
   return { payer: payer.publicKey, budget, record: active.record, spender: new PublicKey(made.record.spender), secret: made.agentSecret, providers: input.providers.map((p) => new PublicKey(p)) };

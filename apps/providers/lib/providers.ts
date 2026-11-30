@@ -10,7 +10,10 @@
  * - PROVIDER_KIT_DATABASE_URL (sensitive): the server-side Postgres connection
  *   for the provider_kit schema.
  * - <NAME>_WALLET, <NAME>_KEYPAIR (sensitive) and <NAME>_PROMPT (sensitive) per
- *   provider, such as HUMANISER_WALLET.
+ *   provider, such as HUMANISER_WALLET. The AUDD providers (mainnet only:
+ *   devnet has no AUDD) have their own wallet and key, such as
+ *   HUMANISER_AUDD_WALLET, so each is its own registry listing priced in
+ *   AUDD, and share the prompt of the provider they price in AUDD.
  * - The model keys named in the configs (OPENROUTER_API_KEY on devnet;
  *   OPENAI_API_KEY and ANTHROPIC_API_KEY on mainnet), and on mainnet
  *   SOLANA_RPC_URL (sensitive: it carries the RPC key).
@@ -29,12 +32,20 @@ import writingStyleDevnet from "../../../deploy/first-party-providers/writing-st
 import writingStyleMainnet from "../../../deploy/first-party-providers/writing-style.mainnet.provider.json" with { type: "json" };
 import scriptWriterDevnet from "../../../deploy/first-party-providers/script-writer.devnet.provider.json" with { type: "json" };
 import scriptWriterMainnet from "../../../deploy/first-party-providers/script-writer.mainnet.provider.json" with { type: "json" };
+import humaniserAuddMainnet from "../../../deploy/first-party-providers/humaniser-audd.mainnet.provider.json" with { type: "json" };
+import writingStyleAuddMainnet from "../../../deploy/first-party-providers/writing-style-audd.mainnet.provider.json" with { type: "json" };
+import scriptWriterAuddMainnet from "../../../deploy/first-party-providers/script-writer-audd.mainnet.provider.json" with { type: "json" };
+
+type Entry = { prefix: string; promptPrefix?: string; devnet?: unknown; mainnet: unknown };
 
 export const PROVIDERS = {
   humaniser: { prefix: "HUMANISER", devnet: humaniserDevnet, mainnet: humaniserMainnet },
   "writing-style": { prefix: "WRITING_STYLE", devnet: writingStyleDevnet, mainnet: writingStyleMainnet },
   "script-writer": { prefix: "SCRIPT_WRITER", devnet: scriptWriterDevnet, mainnet: scriptWriterMainnet },
-} as const;
+  "humaniser-audd": { prefix: "HUMANISER_AUDD", promptPrefix: "HUMANISER", mainnet: humaniserAuddMainnet },
+  "writing-style-audd": { prefix: "WRITING_STYLE_AUDD", promptPrefix: "WRITING_STYLE", mainnet: writingStyleAuddMainnet },
+  "script-writer-audd": { prefix: "SCRIPT_WRITER_AUDD", promptPrefix: "SCRIPT_WRITER", mainnet: scriptWriterAuddMainnet },
+} as const satisfies Record<string, Entry>;
 
 export type ProviderName = keyof typeof PROVIDERS;
 export type Loaded = { ok: true; provider: ServerlessProvider } | { ok: false; message: string };
@@ -83,14 +94,16 @@ export function loadProvider(name: ProviderName, env: Env, pool: () => PgPool | 
   if (!net) return { ok: false, message: 'PROVIDERS_NETWORK must be "devnet" or "mainnet"' };
   const base = origin(env);
   if (!base) return { ok: false, message: "PROVIDERS_PUBLIC_ORIGIN must be an https origin, such as https://providers.example.com" };
-  const entry = PROVIDERS[name];
+  const entry: Entry = PROVIDERS[name];
+  const reviewedConfig = entry[net];
+  if (!reviewedConfig) return { ok: false, message: `${name} serves mainnet only` };
   const wallet = env[`${entry.prefix}_WALLET`]?.trim();
   if (!wallet) return { ok: false, message: `${entry.prefix}_WALLET is not set` };
   const db = pool();
   if (!db) return { ok: false, message: "PROVIDER_KIT_DATABASE_URL is not set" };
   // The key and replay files are for a long-running server; here the key, the
   // prompt and the records come from the environment and the database.
-  const { keypairPath: _k, replayFile: _r, systemPromptFile: _s, ...reviewed } = entry[net] as ProviderConfigFile & Record<string, unknown>;
+  const { keypairPath: _k, replayFile: _r, systemPromptFile: _s, ...reviewed } = reviewedConfig as ProviderConfigFile & Record<string, unknown>;
   const file = { ...reviewed, wallet, publicUrl: `${base}/${name}` } as ProviderConfigFile;
   const bonusSettings = launchBonusSettings(env);
   if (!bonusSettings.ok && !bonusSettings.off) log?.({ event: "launch_bonus_settings_invalid", provider: name, reason: bonusSettings.message, alert: true });
@@ -107,7 +120,7 @@ export function loadProvider(name: ProviderName, env: Env, pool: () => PgPool | 
     budgetCallPricingVoided: bonus.budgetCallPricingVoided,
     onBudgetDone: bonus.onBudgetDone,
     keyEnv: `${entry.prefix}_KEYPAIR`,
-    promptEnv: `${entry.prefix}_PROMPT`,
+    promptEnv: `${entry.promptPrefix ?? entry.prefix}_PROMPT`,
     basePath: `/${name}`,
     ...(log ? { log } : {}),
   });

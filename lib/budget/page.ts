@@ -59,7 +59,7 @@ import { AGENT_SECRET, createSpender, newAgentSecret, relayAuthorizationMessage,
 import { emailConfirmRequired, emailProofProblem } from "./email-confirm";
 import { budgetLinkOrigin } from "./watch";
 import type { SpenderRecord } from "./store";
-import { BUDGET_NETWORK_TOKENS, BUDGET_USDC_MINT, budgetNetwork, MAINNET_BUDGET_CAPS, type BudgetNetwork } from "./network";
+import { BUDGET_TOKEN_NAMES, BUDGET_USDC_MINT, budgetMintFor, budgetNetwork, budgetTokenForMint, budgetTokensOn, MAINNET_BUDGET_CAPS, type BudgetNetwork } from "./network";
 
 /** The cluster this build serves Budgets on (`./network`). */
 export const BUDGET_NETWORK: BudgetNetwork = budgetNetwork();
@@ -86,10 +86,26 @@ function roundUp(value: bigint, step: bigint): bigint {
 export type { BudgetTokenName };
 export type BudgetTokenTerms = { decimals: number; min: bigint; max: bigint; mint: PublicKey | null; defaultTotal: bigint; offered: boolean };
 
-/** Each token on a network: its mint there, the caps, the default total, and whether a Budget may hold it there. */
-export function budgetTokens(network: BudgetNetwork): Record<BudgetTokenName, BudgetTokenTerms> {
+/** About $5 in AUDD, the default AUDD Budget. */
+export const BUDGET_DEFAULT_AUDD = BigInt(7_500_000);
+
+/**
+ * Each token on a network: its mint there, the caps, the default total, and
+ * whether a Budget may hold it there now (`budgetTokensOn`: on mainnet each
+ * token is switched on by `BUDGET_MAINNET_TOKENS`).
+ */
+export function budgetTokens(network: BudgetNetwork, env: Record<string, string | undefined> = process.env): Record<BudgetTokenName, BudgetTokenTerms> {
   const mainnet = network === "solana-mainnet-beta";
-  const offered = (t: BudgetTokenName) => BUDGET_NETWORK_TOKENS[network].includes(t);
+  const on = budgetTokensOn(network, env);
+  const offered = (t: BudgetTokenName) => on.includes(t) && budgetMintFor(network, t) !== undefined;
+  const stable = (t: "USDC" | "AUDD", defaultTotal: bigint): BudgetTokenTerms => ({
+    decimals: 6,
+    min: mainnet ? MAINNET_BUDGET_CAPS[t].min : BigInt(1),
+    max: mainnet ? MAINNET_BUDGET_CAPS[t].max : MAX_TOKEN_BUDGET_BASE_UNITS,
+    mint: budgetMintFor(network, t) ?? null,
+    defaultTotal,
+    offered: offered(t),
+  });
   return {
     SOL: {
       decimals: 9,
@@ -99,14 +115,8 @@ export function budgetTokens(network: BudgetNetwork): Record<BudgetTokenName, Bu
       defaultTotal: roundUp(microUsdToLamports(BUDGET_DEFAULT_MICRO_USD), BigInt(100_000)),
       offered: offered("SOL"),
     },
-    USDC: {
-      decimals: 6,
-      min: mainnet ? MAINNET_BUDGET_CAPS.USDC.min : BigInt(1),
-      max: mainnet ? MAINNET_BUDGET_CAPS.USDC.max : MAX_TOKEN_BUDGET_BASE_UNITS,
-      mint: BUDGET_USDC_MINT[network],
-      defaultTotal: BUDGET_DEFAULT_MICRO_USD,
-      offered: offered("USDC"),
-    },
+    USDC: stable("USDC", BUDGET_DEFAULT_MICRO_USD),
+    AUDD: stable("AUDD", BUDGET_DEFAULT_AUDD),
   };
 }
 
@@ -219,9 +229,13 @@ function checkTerms(input: Partial<Record<keyof BudgetTerms, unknown>>, programI
     console.error(JSON.stringify({ source: "budget-page", event: "judge_not_configured", problem: judgeProblem }));
     return fail(503, "judge_not_configured", "New Budgets are paused while the RAP judge is set up. Try again later.");
   }
-  if (input.token !== "SOL" && input.token !== "USDC") return fail(400, "invalid_token", "Pick SOL or USDC.");
-  const token = budgetTokens(network)[input.token];
-  if (!token.offered) return fail(400, "token_not_offered", `Budgets on this network hold ${BUDGET_NETWORK_TOKENS[network].join(" or ")} only.`);
+  if (typeof input.token !== "string" || !BUDGET_TOKEN_NAMES.includes(input.token as BudgetTokenName)) return fail(400, "invalid_token", `Pick ${BUDGET_TOKEN_NAMES.join(", ")}.`);
+  const tokens = budgetTokens(network, env);
+  const token = tokens[input.token as BudgetTokenName];
+  if (!token.offered) {
+    const held = BUDGET_TOKEN_NAMES.filter((t) => tokens[t].offered);
+    return fail(400, "token_not_offered", `Budgets on this network hold ${held.join(" or ") || "no token"} only for now.`);
+  }
   if (typeof input.total !== "string" || !/^\d{1,20}$/.test(input.total)) return fail(400, "invalid_amount", "Give the Budget an amount.");
   const total = BigInt(input.total);
   if (total <= BigInt(0)) return fail(400, "invalid_amount", "Give the Budget an amount.");
@@ -248,7 +262,7 @@ function checkTerms(input: Partial<Record<keyof BudgetTerms, unknown>>, programI
   if (cap < minReservation(total)) return fail(400, "amount_too_small", "That Budget is too small to split between providers.");
   const nonceHex = typeof input.nonce === "string" && /^[0-9a-f]{32}$/.test(input.nonce) ? input.nonce : undefined;
   const nonce = nonceHex ? Buffer.from(nonceHex, "hex") : randomBytes(16);
-  return { network, payer, token: input.token, total, cap, providers: providers as BudgetProvider[], email, ...(typeof input.emailProof === "string" ? { emailProof: input.emailProof } : {}), nonce, budget: budgetAddress(payer, nonce, programId), judge: judged ? defaultBudgetJudge(env) : null, releaseOnCompletion: !judged };
+  return { network, payer, token: input.token as BudgetTokenName, total, cap, providers: providers as BudgetProvider[], email, ...(typeof input.emailProof === "string" ? { emailProof: input.emailProof } : {}), nonce, budget: budgetAddress(payer, nonce, programId), judge: judged ? defaultBudgetJudge(env) : null, releaseOnCompletion: !judged };
 }
 
 export function formatBase(units: bigint, decimals: number): string {
@@ -273,7 +287,7 @@ function authorizationOf(t: CheckedTerms, issuedAt: number, programId: PublicKey
     terms: {
       site: new URL(budgetLinkOrigin(env)).host,
       programId: programId.toBase58(),
-      mint: budgetTokens(t.network)[t.token].mint?.toBase58() ?? null,
+      mint: budgetMintFor(t.network, t.token)?.toBase58() ?? null,
       tokenName: t.token,
       total: t.total,
       judge: t.judge?.toBase58() ?? null,
@@ -342,7 +356,7 @@ export async function startBudget(
   if (!deps.signer) return fail(503, "custody_not_configured", "Budgets are not switched on for this server yet.");
   const env = input.env ?? process.env;
   const spender = await p256SpenderAddress(deps.signer.publicKey);
-  const mint = budgetTokens(t.network)[t.token].mint;
+  const mint = budgetMintFor(t.network, t.token) ?? null;
   const open = openBudgetInstruction({
     programId: input.programId,
     payer: t.payer,
@@ -497,7 +511,9 @@ export async function budgetStatus(address: string, programId: PublicKey, chain:
       actions: sliceActions(budget, r, slot),
     });
   }
-  const token: BudgetTokenName = budget.mint ? "USDC" : "SOL";
+  // A Budget in a mint this page does not know is not one of its Budgets.
+  const token = budgetTokenForMint(BUDGET_NETWORK, budget.mint);
+  if (!token) return undefined;
   return {
     address,
     payer: budget.payer.toBase58(),

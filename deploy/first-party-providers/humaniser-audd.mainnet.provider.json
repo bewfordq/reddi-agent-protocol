@@ -1,0 +1,39 @@
+{
+  "name": "RAP Humaniser (AUDD)",
+  "description": "Rewrites a draft so it reads as a person wrote it: removes the patterns that mark machine-written text and keeps the meaning, facts and length.",
+  "network": "solana-mainnet-beta",
+  "wallet": "REPLACE_WITH_THE_HUMANISER_AUDD_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_HUMANISER_AUDD_ADDRESS",
+  "model": "gpt-6-luna",
+  "upstream": {
+    "provider": "openai-compatible",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKeyEnv": "OPENAI_API_KEY",
+    "mock": false
+  },
+  "price": {
+    "currency": "AUDD",
+    "inputPerMillion": "0.20",
+    "outputPerMillion": "1.00",
+    "maxOutputTokens": 2000
+  },
+  "capacity": {
+    "requestsPerMinute": 30,
+    "requestsPerDay": 500,
+    "cooldownSeconds": 60
+  },
+  "budgets": {
+    "enabled": false
+  },
+  "listing": {
+    "capabilities": {
+      "taskTypes": [
+        "writing",
+        "editing"
+      ]
+    }
+  },
+  "systemPromptFile": "humaniser.prompt.private.txt",
+  "keypairPath": "~/.config/solana/rap/humaniser-audd.json",
+  "replayFile": ".rap-provider/humaniser-audd/accepted.log"
+}

@@ -369,9 +369,27 @@ sandbox run from a separate devnet deploy of the same code.
    `d6d8b91e…` per `config/releases/v1-mainnet-83045ee.json`): a 5 USDC Budget
    with two RAP providers, close, payout after the window, and the provider,
    treasury and payer amounts on chain checked against the receipts. Mainnet
-   Budgets hold USDC only (`BUDGET_NETWORK_TOKENS` in `lib/budget/network.ts`),
-   so there is no SOL or other-currency Budget on launch day. If per-call payments open on
+   Budgets may hold USDC and AUDD (owner decision, 1 December 2026; caps
+   per Budget 100 USDC, 150 AUDD, and 1 SOL once SOL is added), each switched on by
+   `BUDGET_MAINNET_TOKENS` on the app (unset: USDC alone). Before switching
+   AUDD on: the treasury's AUDD associated token account exists (below), RAP's
+   AUDD providers (`*-audd` on `apps/providers`) are set up and listed with
+   `"token": "AUDD"` and their AUDD prices in `BUDGET_USDC_PROVIDERS`, and a small AUDD Budget runs
+   the same way as the USDC one. SOL is not a mainnet Budget token in code
+   until the provider kit takes SOL Budgets. If per-call payments open on
    mainnet later, check one small metered call per currency the same way first.
+
+   The treasury's AUDD account. A payout of an AUDD Budget sends the fee to
+   the treasury's associated token account for AUDD and fails while it is
+   missing, so create it once before AUDD goes on (anyone may pay its rent,
+   about 0.002 SOL; the Squads vault owns it):
+
+   ```bash
+   spl-token create-account AUDDttiEpCydTm7joUMbYddm72jAWXZnCpPZtDoxqBSw \
+     --owner 5CsBuTBFKu12JSs4CUbmv5MR218RYtNmAoQmLf5x3Hxe \
+     --fee-payer <a funded keypair> --url mainnet-beta
+   spl-token accounts --owner 5CsBuTBFKu12JSs4CUbmv5MR218RYtNmAoQmLf5x3Hxe --url mainnet-beta
+   ```
 2. If rated escrows are opened to buyers at launch: one small rated call,
    settled by a provider that accepts them, with the rating account as the
    extra account and the rating's opened slot after the settle's data, in a later transaction than the lock and `open_rating`

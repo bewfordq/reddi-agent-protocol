@@ -196,7 +196,9 @@ describe("Budget page: prepare", () => {
     [{ total: "0" }, "invalid_amount"],
     [{ total: "500000001" }, "amount_too_large"],
     [{ token: "USDC", total: "100000001" }, "amount_too_large"],
-    [{ token: "AUDD" }, "invalid_token"],
+    // Devnet has no AUDD mint, so no devnet Budget holds it.
+    [{ token: "AUDD" }, "token_not_offered"],
+    [{ token: "PYUSD" }, "invalid_token"],
     [{ payer: "nope" }, "invalid_payer"],
   ])("refuses %j", (change, code) => {
     const prepared = prepareBudget({ ...base, ...change }, PROGRAM, NOW_MS);

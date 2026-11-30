@@ -37,8 +37,10 @@ const RECOVERY_DOC_URL = "https://github.com/nissan/reddi-agent-protocol/blob/ma
 const noopSubscribe = () => () => {};
 const budgetInUrl = () => new URLSearchParams(window.location.search).get("b");
 
-type TokenName = "SOL" | "USDC";
-type Provider = { id: string; name: string; model: string; tagline: string; payTo: string; token: TokenName; pricing: { inputPerMillionUsd: string; outputPerMillionUsd: string } };
+type TokenName = "SOL" | "USDC" | "AUDD";
+/** The order the token picker lists them in: on mainnet the stablecoins first, so USDC is the default. */
+const TOKEN_ORDER: TokenName[] = MAINNET ? ["USDC", "AUDD", "SOL"] : ["SOL", "USDC", "AUDD"];
+type Provider = { id: string; name: string; model: string; tagline: string; payTo: string; token: TokenName; pricing: { inputPerMillionUsd: string; outputPerMillionUsd: string } | { inputPerMillionAudd: string; outputPerMillionAudd: string } };
 type Offer = { providers: Provider[]; tokens: Partial<Record<TokenName, { decimals: number; min?: string; max: string; defaultTotal: string; mint: string | null }>>; judge: string | null; open?: boolean; signerOrigin?: string | null; emailConfirm?: boolean };
 type SliceAction = "approve" | "dispute" | "payout";
 type Slice = {
@@ -235,7 +237,7 @@ export default function BudgetConsole() {
           setMessage(errorText(body, "Budgets are not available right now."));
           return;
         }
-        const first = (["SOL", "USDC"] as TokenName[]).find((name) => body.tokens[name]);
+        const first = TOKEN_ORDER.find((name) => body.tokens[name]);
         setOffer(body);
         if (!first) return;
         const firstToken = body.tokens[first]!;
@@ -603,7 +605,7 @@ export default function BudgetConsole() {
                 <legend className="text-sm font-semibold text-white">1. How much, in one token</legend>
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   <div className="flex overflow-hidden rounded-xl border border-white/15" role="radiogroup" aria-label="Token">
-                    {(["SOL", "USDC"] as TokenName[]).filter((name) => offer.tokens[name]).map((name) => (
+                    {TOKEN_ORDER.filter((name) => offer.tokens[name]).map((name) => (
                       <button
                         key={name}
                         type="button"
@@ -643,7 +645,7 @@ export default function BudgetConsole() {
                         <span>
                           <span className="font-semibold text-white">{p.name}</span>
                           <span className="block text-sm text-gray-300">{p.tagline}</span>
-                          <span className="mt-1 block text-xs text-gray-400">${p.pricing.inputPerMillionUsd} per million tokens in, ${p.pricing.outputPerMillionUsd} out</span>
+                          <span className="mt-1 block text-xs text-gray-400">{"inputPerMillionAudd" in p.pricing ? `${p.pricing.inputPerMillionAudd} AUDD per million tokens in, ${p.pricing.outputPerMillionAudd} AUDD out` : `$${p.pricing.inputPerMillionUsd} per million tokens in, $${p.pricing.outputPerMillionUsd} out`}</span>
                         </span>
                       </label>
                     );
