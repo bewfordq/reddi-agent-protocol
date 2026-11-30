@@ -183,7 +183,9 @@ impl Run {
         }
         let r = self.world.send(&[ix], &all);
         if std::env::var("RAP_FUZZ_DEBUG").is_ok() {
-            if let Err(e) = &r { eprintln!("  fail: {}", &e[..e.len().min(400)]); }
+            if let Err(e) = &r {
+                eprintln!("  fail: {}", &e[..e.len().min(400)]);
+            }
         }
         r.is_ok()
     }
@@ -193,8 +195,12 @@ impl Run {
     }
 
     fn check(&self, what: &str, allowed: bool, ok: bool) {
-        if std::env::var("RAP_FUZZ_DEBUG").is_ok() { eprintln!("{what}: allowed={allowed} ok={ok}"); }
-        if ok { OKS.with(|c| *c.borrow_mut().entry(what.to_string()).or_insert(0) += 1); }
+        if std::env::var("RAP_FUZZ_DEBUG").is_ok() {
+            eprintln!("{what}: allowed={allowed} ok={ok}");
+        }
+        if ok {
+            OKS.with(|c| *c.borrow_mut().entry(what.to_string()).or_insert(0) += 1);
+        }
         assert!(
             allowed || !ok,
             "seed {} step {}: program accepted `{what}` that the rules refuse",
@@ -227,7 +233,11 @@ impl Run {
             _ => 9,
         };
         // closes (honest or not) only in the second half, so slices build up
-        let op = if op == 8 && self.step < self.steps / 2 { 9 } else { op };
+        let op = if op == 8 && self.step < self.steps / 2 {
+            9
+        } else {
+            op
+        };
         let i = self.rng.below(3) as usize;
         let payee = self.providers[i].pubkey();
         let payee_kp = self.providers[i].insecure_clone();
@@ -254,7 +264,11 @@ impl Run {
                     _ => self.m.cap,
                 };
                 let real_spender = !self.rng.chance(15);
-                let signer = if real_spender { spender.insecure_clone() } else { mallory.insecure_clone() };
+                let signer = if real_spender {
+                    spender.insecure_clone()
+                } else {
+                    mallory.insecure_clone()
+                };
                 let ix = reserve_ix(&budget, created, &signer.pubkey(), &payee, &payee, amount);
                 let ok = self.send(ix, &[&signer, &payee_kp]);
                 let allowlisted = self.m.allow.is_empty() || self.m.allow.contains(&i);
@@ -273,7 +287,11 @@ impl Run {
                 if ok {
                     if fresh {
                         self.m.count += 1;
-                        self.m.slices[i] = Slice { st: St::Open, reserved: amount, ..EMPTY };
+                        self.m.slices[i] = Slice {
+                            st: St::Open,
+                            reserved: amount,
+                            ..EMPTY
+                        };
                     } else {
                         self.m.slices[i].reserved = amount;
                     }
@@ -289,7 +307,11 @@ impl Run {
                     _ => s.final_amount.saturating_sub(self.rng.below(3)),
                 };
                 let forged = self.rng.chance(15);
-                let signer = if forged { mallory.insecure_clone() } else { payee_kp.insecure_clone() };
+                let signer = if forged {
+                    mallory.insecure_clone()
+                } else {
+                    payee_kp.insecure_clone()
+                };
                 let ix = post_ix(&budget, created, &signer.pubkey(), amount);
                 // a forged post names mallory's own reservation address
                 let ix = if forged {
@@ -322,8 +344,16 @@ impl Run {
             4 => {
                 let s = self.m.slices[i];
                 let who = self.rng.below(3);
-                let signer = [payer.insecure_clone(), spender.insecure_clone(), mallory.insecure_clone()][who as usize].insecure_clone();
-                let ok = self.send(hold_ix("waive", &budget, created, &payee, &signer.pubkey()), &[&signer]);
+                let signer = [
+                    payer.insecure_clone(),
+                    spender.insecure_clone(),
+                    mallory.insecure_clone(),
+                ][who as usize]
+                    .insecure_clone();
+                let ok = self.send(
+                    hold_ix("waive", &budget, created, &payee, &signer.pubkey()),
+                    &[&signer],
+                );
                 let auth = who == 0 || (who == 1 && self.m.spender_waives);
                 let allowed = live && auth && s.st == St::Posted && !s.waived;
                 self.check("waive", allowed, ok);
@@ -335,10 +365,22 @@ impl Run {
             5 => {
                 let s = self.m.slices[i];
                 let by_payer = !self.rng.chance(20);
-                let signer = if by_payer { payer.insecure_clone() } else { mallory.insecure_clone() };
-                let ok = self.send(hold_ix("dispute", &budget, created, &payee, &signer.pubkey()), &[&signer]);
+                let signer = if by_payer {
+                    payer.insecure_clone()
+                } else {
+                    mallory.insecure_clone()
+                };
+                let ok = self.send(
+                    hold_ix("dispute", &budget, created, &payee, &signer.pubkey()),
+                    &[&signer],
+                );
                 let window_ok = self.m.closed.is_none() || slot < self.m.dispute_ends(&s);
-                let allowed = live && by_payer && self.m.has_judge && s.st == St::Posted && !s.waived && window_ok;
+                let allowed = live
+                    && by_payer
+                    && self.m.has_judge
+                    && s.st == St::Posted
+                    && !s.waived
+                    && window_ok;
                 self.check("dispute", allowed, ok);
                 if ok {
                     self.m.slices[i].st = St::Disputed;
@@ -351,9 +393,20 @@ impl Run {
                 let s = self.m.slices[i];
                 let ruling = self.rng.below(s.final_amount + 2);
                 let by_judge = !self.rng.chance(20);
-                let jk = if by_judge { judge.insecure_clone() } else { mallory.insecure_clone() };
+                let jk = if by_judge {
+                    judge.insecure_clone()
+                } else {
+                    mallory.insecure_clone()
+                };
                 let ix = if resolve {
-                    resolve_ix(&budget, created, &payee, &payer.pubkey(), &jk.pubkey(), ruling)
+                    resolve_ix(
+                        &budget,
+                        created,
+                        &payee,
+                        &payer.pubkey(),
+                        &jk.pubkey(),
+                        ruling,
+                    )
                 } else {
                     payout_ix(&budget, created, &payee, &payer.pubkey())
                 };
@@ -364,8 +417,12 @@ impl Run {
                 let signers: Vec<&Keypair> = if resolve { vec![&jk] } else { vec![] };
                 let ok = self.send(ix, &signers);
                 let expected = if resolve {
-                    (live && by_judge && self.m.has_judge && s.st == St::Disputed
-                        && slot < s.disputed + self.m.judge_slots && ruling <= s.final_amount)
+                    (live
+                        && by_judge
+                        && self.m.has_judge
+                        && s.st == St::Disputed
+                        && slot < s.disputed + self.m.judge_slots
+                        && ruling <= s.final_amount)
                         .then_some(ruling)
                 } else if s.st == St::Paid && !stale {
                     None // close_paid path, handled below
@@ -376,20 +433,38 @@ impl Run {
                 };
                 if !resolve && s.st == St::Paid && ok {
                     // close of an early-paid reservation: only rent moves, to the payee
-                    assert!(self.m.closed.is_some() || self.m.gone, "seed {}: paid reservation closed while its budget is open", self.seed);
+                    assert!(
+                        self.m.closed.is_some() || self.m.gone,
+                        "seed {}: paid reservation closed while its budget is open",
+                        self.seed
+                    );
                     assert_eq!(self.world.lamports(&payee), before[0] + res_before);
                     self.m.slices[i].st = St::Gone;
                 } else {
-                    self.check(if resolve { "resolve" } else { "payout" }, expected.is_some(), ok);
+                    self.check(
+                        if resolve { "resolve" } else { "payout" },
+                        expected.is_some(),
+                        ok,
+                    );
                     if ok {
                         let paid = expected.unwrap();
                         let f = fee(paid);
                         let closes = self.m.closed.is_some();
                         let rent_back = if closes { res_before } else { 0 };
-                        assert_eq!(self.world.lamports(&payee), before[0] + paid - f + rent_back,
-                            "seed {} step {}: provider got the wrong amount", self.seed, self.step);
-                        assert_eq!(self.world.lamports(&PROTOCOL_TREASURY), before[2] + f,
-                            "seed {} step {}: treasury got the wrong fee", self.seed, self.step);
+                        assert_eq!(
+                            self.world.lamports(&payee),
+                            before[0] + paid - f + rent_back,
+                            "seed {} step {}: provider got the wrong amount",
+                            self.seed,
+                            self.step
+                        );
+                        assert_eq!(
+                            self.world.lamports(&PROTOCOL_TREASURY),
+                            before[2] + f,
+                            "seed {} step {}: treasury got the wrong fee",
+                            self.seed,
+                            self.step
+                        );
                         self.paid_total[i] += paid;
                         self.net[i] += paid - f;
                         self.fees += f;
@@ -403,8 +478,16 @@ impl Run {
             // close by payer / spender / mallory
             8 => {
                 let who = self.rng.below(3);
-                let signer = [payer.insecure_clone(), spender.insecure_clone(), mallory.insecure_clone()][who as usize].insecure_clone();
-                let ok = self.send(close_ix(&budget, created, &signer.pubkey(), &payer.pubkey()), &[&signer]);
+                let signer = [
+                    payer.insecure_clone(),
+                    spender.insecure_clone(),
+                    mallory.insecure_clone(),
+                ][who as usize]
+                    .insecure_clone();
+                let ok = self.send(
+                    close_ix(&budget, created, &signer.pubkey(), &payer.pubkey()),
+                    &[&signer],
+                );
                 let auth = who == 0 || who == 1 || slot >= self.m.open_ends;
                 let allowed = live && self.m.closed.is_none() && auth;
                 self.check("close_budget", allowed, ok);
@@ -419,7 +502,14 @@ impl Run {
             // mallory reserves for itself, posing as the spender (or with no
             // spender signature at all): must always fail
             11 => {
-                let ix = reserve_ix(&budget, created, &mallory.pubkey(), &mallory.pubkey(), &mallory.pubkey(), self.m.total / 50 + 1);
+                let ix = reserve_ix(
+                    &budget,
+                    created,
+                    &mallory.pubkey(),
+                    &mallory.pubkey(),
+                    &mallory.pubkey(),
+                    self.m.total / 50 + 1,
+                );
                 let ok = self.send(ix, &[&mallory]);
                 self.check("mallory self-reserve", false, ok);
             }
@@ -428,17 +518,25 @@ impl Run {
                 // land on and around every window edge the model knows of
                 let mut edges = vec![self.m.open_ends];
                 for sl in &self.m.slices {
-                    if sl.st == St::Disputed { edges.push(sl.disputed + self.m.judge_slots); }
-                    if self.m.closed.is_some() && matches!(sl.st, St::Open | St::Posted) { edges.push(self.m.dispute_ends(sl)); }
+                    if sl.st == St::Disputed {
+                        edges.push(sl.disputed + self.m.judge_slots);
+                    }
+                    if self.m.closed.is_some() && matches!(sl.st, St::Open | St::Posted) {
+                        edges.push(self.m.dispute_ends(sl));
+                    }
                 }
                 let edge = edges[self.rng.below(edges.len() as u64) as usize];
                 let early = self.step < self.steps / 2;
-                let to = if early && self.rng.chance(90) { slot + 1 + self.rng.below(150) } else { match self.rng.below(10) {
-                    0..=3 => slot + 1 + self.rng.below(200),
-                    4..=5 => slot + 1 + self.rng.below(2_000),
-                    6..=8 if edge > slot + 1 => edge - 1 + self.rng.below(3),
-                    _ => slot + 1 + self.rng.below(30_000),
-                } };
+                let to = if early && self.rng.chance(90) {
+                    slot + 1 + self.rng.below(150)
+                } else {
+                    match self.rng.below(10) {
+                        0..=3 => slot + 1 + self.rng.below(200),
+                        4..=5 => slot + 1 + self.rng.below(2_000),
+                        6..=8 if edge > slot + 1 => edge - 1 + self.rng.below(3),
+                        _ => slot + 1 + self.rng.below(30_000),
+                    }
+                };
                 self.world.warp(to);
             }
         }
@@ -458,7 +556,10 @@ impl Run {
                     .filter(|s| matches!(s.st, St::Open | St::Posted | St::Disputed))
                     .map(|s| s.reserved)
                     .sum::<u64>();
-            let rent = self.world.svm.minimum_balance_for_rent_exemption(BUDGET_LEN);
+            let rent = self
+                .world
+                .svm
+                .minimum_balance_for_rent_exemption(BUDGET_LEN);
             assert!(
                 self.world.lamports(&self.budget) >= rent + owed,
                 "seed {} step {}: budget holds less than it owes",
@@ -486,7 +587,10 @@ fn run_seed(seed: u64, steps: usize) {
     world.register(&judge, AgentType::Attestation);
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
 
-    let start: Vec<u64> = providers.iter().map(|p| world.lamports(&p.pubkey())).collect();
+    let start: Vec<u64> = providers
+        .iter()
+        .map(|p| world.lamports(&p.pubkey()))
+        .collect();
     let payer_start = world.lamports(&payer.pubkey());
     let treasury_start = world.lamports(&PROTOCOL_TREASURY);
 
@@ -500,10 +604,18 @@ fn run_seed(seed: u64, steps: usize) {
     // and leftover early-paid reservations get exercised
     for round in 0..2 {
         let has_judge = round == 0 || rng.chance(60);
-        let allow: Vec<usize> = if !has_judge || rng.chance(50) { vec![0, 1] } else { vec![] };
+        let allow: Vec<usize> = if !has_judge || rng.chance(50) {
+            vec![0, 1]
+        } else {
+            vec![]
+        };
         let spender_waives = !allow.is_empty() && rng.chance(50);
         let total = 10_000_000 + rng.below(490_000_000);
-        let cap = if rng.chance(50) { 0 } else { total / 2 + rng.below(total / 2) };
+        let cap = if rng.chance(50) {
+            0
+        } else {
+            total / 2 + rng.below(total / 2)
+        };
         let mut allowlist = [ZERO; 4];
         for (k, i) in allow.iter().enumerate() {
             allowlist[k] = providers[*i].pubkey();
@@ -522,7 +634,11 @@ fn run_seed(seed: u64, steps: usize) {
         };
         // an open never shares a slot with the previous generation's last call
         world.next_slot();
-        world.ok("open_budget", terms.open_ix(&payer.pubkey()), &[&relayer, &payer]);
+        world.ok(
+            "open_budget",
+            terms.open_ix(&payer.pubkey()),
+            &[&relayer, &payer],
+        );
         let budget = budget_address(&payer.pubkey(), terms.nonce);
         let created = read_budget(&world, &budget).created;
         world.next_slot();
@@ -572,11 +688,19 @@ fn run_seed(seed: u64, steps: usize) {
         if !run.m.gone && run.m.closed.is_none() {
             let created = run.m.created;
             let slot = run.world.slot();
-            if slot == created { run.world.next_slot(); }
+            if slot == created {
+                run.world.next_slot();
+            }
             let slot = run.world.slot();
-            run.world.ok("final close", close_ix(&budget, created, &payer_kp.pubkey(), &payer_kp.pubkey()), &[&relayer_kp, &payer_kp]);
+            run.world.ok(
+                "final close",
+                close_ix(&budget, created, &payer_kp.pubkey(), &payer_kp.pubkey()),
+                &[&relayer_kp, &payer_kp],
+            );
             run.m.closed = Some((slot, true));
-            if run.m.unsettled() == 0 { run.m.gone = true; }
+            if run.m.unsettled() == 0 {
+                run.m.gone = true;
+            }
         }
         // then jump past every window
         let slot = run.world.slot();
@@ -586,8 +710,18 @@ fn run_seed(seed: u64, steps: usize) {
             if run.world.exists(&reservation_address(&budget, &payee)) {
                 let before = run.world.lamports(&payee);
                 let st = run.m.slices[i].st;
-                let paid = if st == St::Paid { 0 } else { run.m.payout(i, run.world.slot()).expect("everything is payable at the end") };
-                run.world.ok("final payout", payout_ix(&budget, run.m.created, &payee, &payer_kp.pubkey()), &[&relayer_kp]);
+                let paid = if st == St::Paid {
+                    0
+                } else {
+                    run.m
+                        .payout(i, run.world.slot())
+                        .expect("everything is payable at the end")
+                };
+                run.world.ok(
+                    "final payout",
+                    payout_ix(&budget, run.m.created, &payee, &payer_kp.pubkey()),
+                    &[&relayer_kp],
+                );
                 if st != St::Paid {
                     run.paid_total[i] += paid;
                     run.net[i] += paid - fee(paid);
@@ -596,9 +730,15 @@ fn run_seed(seed: u64, steps: usize) {
                 assert!(run.world.lamports(&payee) >= before + paid - fee(paid));
             }
         }
-        assert!(!run.world.exists(&budget), "seed {seed}: budget account left behind");
+        assert!(
+            !run.world.exists(&budget),
+            "seed {seed}: budget account left behind"
+        );
         for p in &run.providers {
-            assert!(!run.world.exists(&reservation_address(&budget, &p.pubkey())), "seed {seed}: reservation left behind");
+            assert!(
+                !run.world.exists(&reservation_address(&budget, &p.pubkey())),
+                "seed {seed}: reservation left behind"
+            );
         }
         stale = Some(created);
         world = run.world;
@@ -613,19 +753,40 @@ fn run_seed(seed: u64, steps: usize) {
     // the ledger balances exactly
     let paid: u64 = paid_total.iter().sum();
     assert_eq!(paid_total[3], 0, "seed {seed}: mallory was paid");
-    assert_eq!(world.lamports(&PROTOCOL_TREASURY), treasury_start + fees, "seed {seed}: treasury total");
-    assert_eq!(payer_start - world.lamports(&payer.pubkey()), paid, "seed {seed}: payer lost more than providers were paid");
+    assert_eq!(
+        world.lamports(&PROTOCOL_TREASURY),
+        treasury_start + fees,
+        "seed {seed}: treasury total"
+    );
+    assert_eq!(
+        payer_start - world.lamports(&payer.pubkey()),
+        paid,
+        "seed {seed}: payer lost more than providers were paid"
+    );
     for (k, p) in providers.iter().enumerate() {
-        assert_eq!(world.lamports(&p.pubkey()), start[k] + net[k], "seed {seed}: provider {k} final balance");
+        assert_eq!(
+            world.lamports(&p.pubkey()),
+            start[k] + net[k],
+            "seed {seed}: provider {k} final balance"
+        );
     }
     eprintln!("seed {seed}: ok, paid {paid_total:?}, fees {fees}");
 }
 
 #[test]
 fn randomised_budget_attacks_never_beat_the_rules() {
-    let seeds: u64 = std::env::var("RAP_FUZZ_SEEDS").ok().and_then(|v| v.parse().ok()).unwrap_or(16);
-    let steps: usize = std::env::var("RAP_FUZZ_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
-    let base: u64 = std::env::var("RAP_FUZZ_BASE").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let seeds: u64 = std::env::var("RAP_FUZZ_SEEDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(16);
+    let steps: usize = std::env::var("RAP_FUZZ_STEPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(200);
+    let base: u64 = std::env::var("RAP_FUZZ_BASE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
     for seed in base..base + seeds {
         run_seed(seed, steps);
     }
