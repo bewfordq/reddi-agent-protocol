@@ -971,4 +971,81 @@ do $$ begin
   if exists (select 1 from public.budget_spenders where budget like 'BUDGET-%') then raise exception 'a mainnet record reached the devnet table'; end if;
 end $$;
 
+-- #1303 item 6: the open-Budget caps are counted and the record stored in one step.
+do $$
+declare r text;
+begin
+  foreach r in array array['anon', 'authenticated'] loop
+    execute format('set role %I', r);
+    perform pg_temp.expect_no_access(r || ' stores a capped devnet record', $q$select public.budget_spender_create('{"network":"solana-devnet","payer":"P"}'::jsonb, 10, 10)$q$);
+    reset role;
+  end loop;
+  foreach r in array array['service_role', 'anon', 'authenticated', 'budget_mainnet_signer'] loop
+    execute format('set role %I', r);
+    perform pg_temp.expect_no_access(r || ' stores a capped mainnet record', $q$select budget_mainnet.budget_spender_create('{"network":"solana-mainnet-beta","payer":"P"}'::jsonb, 10, 10)$q$);
+    reset role;
+  end loop;
+end $$;
+
+set role service_role;
+do $$
+declare
+  base integer := (select count(*) from public.budget_spenders where network = 'solana-devnet' and status in ('pending', 'open'));
+  got text;
+  row_of jsonb;
+begin
+  -- Rows as the app's toRow makes them; the cap for all payers is two more than are open now, one per payer.
+  row_of := jsonb_build_object('spender', 'CAP-S1', 'spender_key', '02' || repeat('1', 64), 'payer', 'CAP-PAYER-A', 'budget', 'CAP-BUDGET-1',
+    'network', 'solana-devnet', 'status', 'pending', 'record', '{}'::jsonb, 'version', 1);
+  got := public.budget_spender_create(row_of || jsonb_build_object('id', repeat('1', 32)), base + 2, 1);
+  if got <> 'ok' then raise exception 'a capped devnet record within the caps: %', got; end if;
+  -- The same payer again: its own cap.
+  got := public.budget_spender_create(row_of || jsonb_build_object('id', repeat('2', 32), 'spender', 'CAP-S2', 'budget', 'CAP-BUDGET-2'), base + 2, 1);
+  if got <> 'payer_budgets_full' then raise exception 'a payer went past its open cap: %', got; end if;
+  -- The same Budget again under another payer's cap: taken, not a second record.
+  got := public.budget_spender_create(row_of || jsonb_build_object('id', repeat('3', 32), 'spender', 'CAP-S3', 'payer', 'CAP-PAYER-B'), base + 2, 1);
+  if got <> 'budget_taken' then raise exception 'a second record for one Budget: %', got; end if;
+  got := public.budget_spender_create(row_of || jsonb_build_object('id', repeat('4', 32), 'spender', 'CAP-S4', 'payer', 'CAP-PAYER-B', 'budget', 'CAP-BUDGET-4'), base + 2, 1);
+  if got <> 'ok' then raise exception 'another payer within the caps: %', got; end if;
+  -- Now the network cap is reached for everyone.
+  got := public.budget_spender_create(row_of || jsonb_build_object('id', repeat('5', 32), 'spender', 'CAP-S5', 'payer', 'CAP-PAYER-C', 'budget', 'CAP-BUDGET-5'), base + 2, 1);
+  if got <> 'budgets_full' then raise exception 'the network went past its open cap: %', got; end if;
+  -- No cap set (0) stores nothing.
+  got := public.budget_spender_create(row_of || jsonb_build_object('id', repeat('6', 32), 'spender', 'CAP-S6', 'payer', 'CAP-PAYER-D', 'budget', 'CAP-BUDGET-6'), 0, 1);
+  if got <> 'budgets_full' then raise exception 'a zero cap stored a record: %', got; end if;
+  -- A closed Budget frees its slot.
+  update public.budget_spenders set status = 'closed' where id = repeat('1', 32);
+  got := public.budget_spender_create(row_of || jsonb_build_object('id', repeat('5', 32), 'spender', 'CAP-S5', 'payer', 'CAP-PAYER-C', 'budget', 'CAP-BUDGET-5'), base + 2, 1);
+  if got <> 'ok' then raise exception 'a closed Budget still held its slot: %', got; end if;
+  if (select count(*) from public.budget_spenders where budget like 'CAP-BUDGET-%') <> 3 then raise exception 'refused capped starts stored records'; end if;
+end $$;
+reset role;
+
+set role budget_mainnet_app;
+do $$
+declare got text;
+begin
+  -- Mainnet: three records open for PAYER-A/B from the checks above (whatever their status now), so count afresh.
+  got := budget_mainnet.budget_spender_create(jsonb_build_object('id', repeat('7', 32), 'spender', 'S', 'spender_key', '02' || repeat('0', 64), 'payer', 'CAP-PAYER-M',
+    'budget', 'CAP-BUDGET-M1', 'network', 'solana-mainnet-beta', 'status', 'pending', 'record', '{}'::jsonb, 'version', 1), 1000, 1);
+  if got <> 'ok' then raise exception 'the mainnet app could not store a capped record: %', got; end if;
+  got := budget_mainnet.budget_spender_create(jsonb_build_object('id', repeat('8', 32), 'spender', 'S', 'spender_key', '02' || repeat('0', 64), 'payer', 'CAP-PAYER-M',
+    'budget', 'CAP-BUDGET-M2', 'network', 'solana-mainnet-beta', 'status', 'pending', 'record', '{}'::jsonb, 'version', 1), 1000, 1);
+  if got <> 'payer_budgets_full' then raise exception 'a mainnet payer went past its open cap: %', got; end if;
+  -- A mainnet record still needs a Budget and the mainnet network.
+  begin
+    perform budget_mainnet.budget_spender_create(jsonb_build_object('id', repeat('9', 32), 'spender', 'S', 'spender_key', '02' || repeat('0', 64), 'payer', 'CAP-PAYER-N',
+      'network', 'solana-mainnet-beta', 'status', 'pending', 'record', '{}'::jsonb, 'version', 1), 1000, 1);
+    raise exception 'a capped mainnet record without a Budget was stored';
+  exception when not_null_violation then null;
+  end;
+  begin
+    perform budget_mainnet.budget_spender_create(jsonb_build_object('id', repeat('9', 32), 'spender', 'S', 'spender_key', '02' || repeat('0', 64), 'payer', 'CAP-PAYER-N',
+      'budget', 'CAP-BUDGET-N', 'network', 'solana-devnet', 'status', 'pending', 'record', '{}'::jsonb, 'version', 1), 1000, 1);
+    raise exception 'a capped devnet record was stored in the mainnet schema';
+  exception when check_violation then null;
+  end;
+end $$;
+reset role;
+
 select 'access rules: all checks passed' as result;

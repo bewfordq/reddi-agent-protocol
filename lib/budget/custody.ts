@@ -64,7 +64,8 @@ import { addHold, HOLD_LOG_FULL, signerHold } from "./holds";
 import { signApproval, type SpenderSigner } from "./kms";
 import { alertConfigProblem, contactProblem, sendBudgetAlert, type AlertSender } from "./alerts";
 import { BUDGET_NETWORK_TOKENS, budgetTokenForMint, MAINNET_BUDGET_CAPS } from "./network";
-import { GENESIS_HASH, type BudgetContact, type BudgetCustodyStore, type BudgetNetwork, type SpenderRecord } from "./store";
+import { openLimitRefusal } from "./open-limits";
+import { GENESIS_HASH, type BudgetContact, type BudgetCustodyStore, type BudgetNetwork, type OpenBudgetCaps, type SpenderRecord } from "./store";
 
 export const DEFAULT_MAX_USES_PER_10_MIN = 30;
 /** All relay Budgets together, in ten minutes: past this, Budget spending is paused (R5-M2). */
@@ -313,6 +314,8 @@ export async function createSpender(
     /** The agent secret whose hash (`agentKeySha256`) the payer signed. */
     agentSecret: string;
     programId: PublicKey;
+    /** With caps, the record is stored only within them, counted in the same atomic step (#1303 item 6). */
+    openCaps?: OpenBudgetCaps;
   },
   deps: CustodyDeps,
 ): Promise<{ ok: true; record: SpenderRecord; agentSecret: string } | CustodyFailure> {
@@ -389,8 +392,12 @@ export async function createSpender(
     version: 1,
     createdAt: new Date(deps.nowMs ?? Date.now()).toISOString(),
   };
-  const created = await deps.store.create(record);
+  const created = await deps.store.create(record, input.openCaps);
   if (!created.ok) {
+    if (created.code === "budgets_full" || created.code === "payer_budgets_full") {
+      const full = openLimitRefusal(created.code, input.openCaps?.perPayer ?? 0);
+      return refuse(full.code, full.message);
+    }
     return created.code === "budget_taken"
       ? refuse("budget_taken", "The relay already holds a record for that Budget.")
       : refuse("store_unavailable", "The Budget record could not be stored. Nothing was made; try again.");

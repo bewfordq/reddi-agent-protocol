@@ -174,9 +174,19 @@ export const MAX_SIGNED_CALL_NUMBER = 1_000_000;
 
 export type Write<T> = { ok: true; value: T } | { ok: false; code: "conflict" | "store_unavailable" };
 
+/** The open-Budget caps (`./open-limits`): pending and open records on one network, in all and per payer. */
+export type OpenBudgetCaps = { total: number; perPayer: number };
+
+export type CreateRefusal = "store_unavailable" | "budget_taken" | "budgets_full" | "payer_budgets_full";
+
 export interface BudgetCustodyStore {
-  /** Refuses (`budget_taken`) a record for a Budget another record already names. */
-  create(record: SpenderRecord): Promise<{ ok: true } | { ok: false; code: "store_unavailable" | "budget_taken" }>;
+  /**
+   * Refuses (`budget_taken`) a record for a Budget another record already
+   * names. With `caps`, counts the pending and open records on the record's
+   * network and stores it in one atomic step (#1303 item 6), refusing
+   * (`budgets_full`, `payer_budgets_full`) when it would pass a cap.
+   */
+  create(record: SpenderRecord, caps?: OpenBudgetCaps): Promise<{ ok: true } | { ok: false; code: CreateRefusal }>;
   byId(id: string): Promise<SpenderRecord | undefined>;
   byBudget(budget: string): Promise<SpenderRecord | undefined>;
   /** Every record in these statuses (no cap), oldest first. */
@@ -252,9 +262,15 @@ export class MemoryBudgetCustodyStore implements BudgetCustodyStore {
   /** Tests set this to make the log refuse writes. */
   failLogs = false;
 
-  async create(record: SpenderRecord) {
-    if (this.failLogs) return { ok: false as const, code: "store_unavailable" as const };
-    if (record.budget && [...this.records.values()].some((r) => r.budget === record.budget)) return { ok: false as const, code: "budget_taken" as const };
+  async create(record: SpenderRecord, caps?: OpenBudgetCaps): Promise<{ ok: true } | { ok: false; code: CreateRefusal }> {
+    if (this.failLogs) return { ok: false, code: "store_unavailable" };
+    if (record.budget && [...this.records.values()].some((r) => r.budget === record.budget)) return { ok: false, code: "budget_taken" };
+    // One process, and no await between the count and the write: atomic like the database function.
+    if (caps) {
+      const live = [...this.records.values()].filter((r) => r.network === record.network && (r.status === "pending" || r.status === "open"));
+      if (caps.total < 1 || caps.perPayer < 1 || live.length >= caps.total) return { ok: false, code: "budgets_full" };
+      if (live.filter((r) => r.payer === record.payer).length >= caps.perPayer) return { ok: false, code: "payer_budgets_full" };
+    }
     this.records.set(record.id, structuredClone(record));
     return { ok: true as const };
   }
@@ -443,7 +459,20 @@ export class SupabaseBudgetCustodyStore implements BudgetCustodyStore {
     return ((await response.json()) as Row[]).map(fromRow);
   }
 
-  async create(record: SpenderRecord) {
+  async create(record: SpenderRecord, caps?: OpenBudgetCaps): Promise<{ ok: true } | { ok: false; code: CreateRefusal }> {
+    if (caps) {
+      // Counted and stored in one step under a lock per network (migration 20261201210000).
+      try {
+        const response = await this.fetch("rpc/budget_spender_create", { method: "POST", headers: this.headers(), body: JSON.stringify({ p_row: toRow(record), p_max_total: caps.total, p_max_payer: caps.perPayer }) });
+        if (!response.ok) return { ok: false, code: "store_unavailable" };
+        const answer = await response.json();
+        if (answer === "ok") return { ok: true };
+        const refused = (["budget_taken", "budgets_full", "payer_budgets_full"] as const).find((v) => v === answer);
+        return { ok: false, code: refused ?? "store_unavailable" };
+      } catch {
+        return { ok: false, code: "store_unavailable" };
+      }
+    }
     try {
       const response = await this.fetch("budget_spenders", { method: "POST", headers: this.headers({ prefer: "return=minimal" }), body: JSON.stringify(toRow(record)) });
       if (response.ok) return { ok: true as const };

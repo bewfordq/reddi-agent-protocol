@@ -11,7 +11,7 @@ import type { SpenderSigner } from "@/lib/budget/kms";
 import { BUDGET_DISPUTE_SLOTS, BUDGET_OPEN_SLOTS, budgetProviders, prepareBudget, startBudget } from "@/lib/budget/page";
 import { signCallViaSigner } from "@/lib/budget/signer-client";
 import { handleSignCall, type SignerContext } from "@/lib/budget/signer-service";
-import { GENESIS_HASH, MemoryBudgetCustodyStore } from "@/lib/budget/store";
+import { GENESIS_HASH, MemoryBudgetCustodyStore, SupabaseBudgetCustodyStore, type SpenderRecord } from "@/lib/budget/store";
 
 const PROGRAM = Keypair.generate().publicKey;
 const NOW_MS = Date.UTC(2026, 10, 25, 5, 0, 0);
@@ -185,5 +185,60 @@ describe("Budget calls: the spender signs one paid call", () => {
     expect(ceiling.ok ? "ok" : ceiling.code).toBe("global_overuse");
     expect(sent.some((s) => /call ceiling/.test(s))).toBe(true);
     expect(store.control.callCeilingAlertedAt).toBeDefined();
+  });
+});
+
+describe("Budget starts: the open caps hold under starts at the same moment (#1303 item 6)", () => {
+  /** Prepares and signs one Budget for this payer, ready for `startBudget`. */
+  function signedStart(payer: Keypair) {
+    const prepared = prepareBudget({ payer: payer.publicKey.toBase58(), token: "SOL", total: "30000000", providerIds: [A.id, B.id], email: "me@example.com" }, PROGRAM, NOW_MS);
+    if (!prepared.ok) throw new Error(prepared.message);
+    return { terms: prepared.terms, signature: Buffer.from(ed25519Sign(payer, Buffer.from(prepared.message, "base64"))).toString("base64"), programId: PROGRAM, blockhash: async () => Keypair.generate().publicKey.toBase58() };
+  }
+
+  it("stores no more than the caps allow, however many start at once", async () => {
+    const store = new MemoryBudgetCustodyStore();
+    const deps: CustodyDeps = { store, signer: kms(), sender: { email: async () => "sent", webhook: async () => "sent" }, env: ENV, nowMs: NOW_MS };
+    const caps = { total: 6, perPayer: 2 };
+    const codesOf = (results: Awaited<ReturnType<typeof startBudget>>[]) => results.map((r) => (r.ok ? "ok" : `${r.status}:${r.code}`));
+    // Twelve starts at once from one wallet: its own cap of 2.
+    const one = Keypair.generate();
+    const mine = codesOf(await Promise.all(Array.from({ length: 12 }, () => startBudget({ ...signedStart(one), openCaps: caps }, deps))));
+    expect(mine.filter((c) => c === "ok")).toHaveLength(2);
+    expect(mine.filter((c) => c !== "ok").every((c) => c === "429:payer_budgets_full")).toBe(true);
+    // Twenty starts at once from twenty wallets: the cap of 6 in all (2 already open).
+    const payers = Array.from({ length: 20 }, () => Keypair.generate());
+    const all = codesOf(await Promise.all(payers.map((p) => startBudget({ ...signedStart(p), openCaps: caps }, deps))));
+    expect(all.filter((c) => c === "ok")).toHaveLength(4);
+    expect(all.filter((c) => c !== "ok").every((c) => c === "503:budgets_full")).toBe(true);
+    const stored = [...store.records.values()];
+    expect(stored).toHaveLength(6);
+    // A closed Budget frees its slot.
+    const first = stored[0];
+    await store.update({ ...first, status: "closed", version: first.version + 1 });
+    const again = await startBudget({ ...signedStart(Keypair.generate()), openCaps: caps }, deps);
+    expect(again.ok).toBe(true);
+    // Without caps (the start route always passes them) the store counts nothing, as before.
+    expect((await startBudget(signedStart(one), deps)).ok).toBe(true);
+  });
+
+  it("asks the database to count and store in one step, and reads its answer", async () => {
+    const asked: { url: string; body: Record<string, unknown> }[] = [];
+    let answer: unknown = "ok";
+    const fetchImpl = async (url: string, init: RequestInit) => {
+      asked.push({ url: String(url), body: JSON.parse(String(init.body)) });
+      return new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const store = new SupabaseBudgetCustodyStore({ url: "https://x.supabase.co", serviceKey: "k", fetchImpl: fetchImpl as never });
+    const record = { id: "a".repeat(32), spender: "S", spenderKey: "02" + "0".repeat(64), payer: "P", budget: "B", network: "solana-devnet", status: "pending", version: 1 } as unknown as SpenderRecord;
+    expect(await store.create(record, { total: 5, perPayer: 2 })).toEqual({ ok: true });
+    expect(asked[0].url).toBe("https://x.supabase.co/rest/v1/rpc/budget_spender_create");
+    expect(asked[0].body).toMatchObject({ p_max_total: 5, p_max_payer: 2, p_row: { id: "a".repeat(32), payer: "P", network: "solana-devnet", status: "pending" } });
+    for (const code of ["budgets_full", "payer_budgets_full", "budget_taken"]) {
+      answer = code;
+      expect(await store.create(record, { total: 5, perPayer: 2 })).toEqual({ ok: false, code });
+    }
+    answer = "something else";
+    expect(await store.create(record, { total: 5, perPayer: 2 })).toEqual({ ok: false, code: "store_unavailable" });
   });
 });

@@ -58,7 +58,7 @@ import { budgetProviderDirectory, budgetProviderView, type BudgetProvider, type 
 import { AGENT_SECRET, createSpender, newAgentSecret, relayAuthorizationMessage, type CustodyDeps } from "./custody";
 import { emailConfirmRequired, emailProofProblem } from "./email-confirm";
 import { budgetLinkOrigin } from "./watch";
-import type { SpenderRecord } from "./store";
+import type { OpenBudgetCaps, SpenderRecord } from "./store";
 import { BUDGET_TOKEN_NAMES, BUDGET_USDC_MINT, budgetMintFor, budgetNetwork, budgetTokenForMint, budgetTokensOn, MAINNET_BUDGET_CAPS, type BudgetNetwork } from "./network";
 
 /** The cluster this build serves Budgets on (`./network`). */
@@ -342,7 +342,15 @@ export type StartedBudget = { ok: true; id: string; agentSecret: string; budget:
 
 /** Step 2: the relay's record from the payer's signature, and the open for the payer's wallet. */
 export async function startBudget(
-  input: { terms: unknown; signature: unknown; programId: PublicKey; blockhash: () => Promise<string>; env?: Record<string, string | undefined> },
+  input: {
+    terms: unknown;
+    signature: unknown;
+    programId: PublicKey;
+    blockhash: () => Promise<string>;
+    env?: Record<string, string | undefined>;
+    /** The open-Budget caps (`openBudgetLimits`), held in the same step that stores the record (#1303 item 6). */
+    openCaps?: OpenBudgetCaps;
+  },
   deps: CustodyDeps,
 ): Promise<StartedBudget | BudgetFailure> {
   const raw = (input.terms && typeof input.terms === "object" ? input.terms : {}) as Partial<Record<keyof BudgetTerms, unknown>>;
@@ -380,9 +388,16 @@ export async function startBudget(
   } catch {
     return fail(503, "chain_unavailable", "The chain could not be read. Nothing was made; try again.");
   }
-  const created = await createSpender({ ...authorizationOf(t, raw.issuedAt, input.programId, env, createHash("sha256").update(agentSecret).digest("hex")), signature: input.signature, nonce: t.nonce.toString("hex"), agentSecret, programId: input.programId }, deps);
+  const created = await createSpender({ ...authorizationOf(t, raw.issuedAt, input.programId, env, createHash("sha256").update(agentSecret).digest("hex")), signature: input.signature, nonce: t.nonce.toString("hex"), agentSecret, programId: input.programId, ...(input.openCaps ? { openCaps: input.openCaps } : {}) }, deps);
   if (!created.ok) {
-    const status = created.code === "store_unavailable" || created.code === "custody_not_configured" || created.code === "alerts_not_configured" ? 503 : created.code === "not_the_payer" ? 403 : 400;
+    const status =
+      created.code === "store_unavailable" || created.code === "custody_not_configured" || created.code === "alerts_not_configured" || created.code === "budgets_full"
+        ? 503
+        : created.code === "payer_budgets_full"
+          ? 429
+          : created.code === "not_the_payer"
+            ? 403
+            : 400;
     return fail(status, created.code, created.message);
   }
   return {

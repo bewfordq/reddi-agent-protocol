@@ -7,15 +7,23 @@
  * not yet on chain) holds a slot until it expires.
  *
  * Checked when the terms are prepared, before the wallet signs anything, and
- * again at start. Two payers starting at the same moment can pass the same
- * last slot; the ceiling is a soft one by a request or two, and the signer's
- * own approval ceilings still hold.
+ * again at start (`openBudgetRoom`, a quick early answer). The start then
+ * stores the record with the caps (`BudgetCustodyStore.create`), which counts
+ * and stores in one atomic step, so starts at the same moment cannot pass the
+ * same last slot (#1303 item 6, rtwin1 audit).
  */
 
 import type { BudgetNetwork } from "./network";
 import type { BudgetCustodyStore } from "./store";
 
 export type OpenLimitRefusal = { ok: false; status: number; code: string; message: string };
+
+/** The refusal for a full cap, the same from the early count and the atomic store. */
+export function openLimitRefusal(code: "budgets_not_open" | "budgets_full" | "payer_budgets_full", perPayer: number): OpenLimitRefusal {
+  if (code === "budgets_not_open") return { ok: false, status: 503, code, message: "New Budgets are not open here yet." };
+  if (code === "budgets_full") return { ok: false, status: 503, code, message: "RAP has as many Budgets open as it takes for now. Try again later, or close a Budget you no longer use." };
+  return { ok: false, status: 429, code, message: `This wallet already has ${perPayer} Budgets open or opening. Close one you no longer use, then open another.` };
+}
 
 const DEFAULTS: Record<BudgetNetwork, { total: number; perPayer: number }> = {
   "solana-devnet": { total: 500, perPayer: 10 },
@@ -37,18 +45,14 @@ export async function openBudgetRoom(
   input: { store: BudgetCustodyStore; network: BudgetNetwork; payer: string; env?: Record<string, string | undefined> },
 ): Promise<OpenLimitRefusal | undefined> {
   const limits = openBudgetLimits(input.network, input.env);
-  if (limits.total < 1) return { ok: false, status: 503, code: "budgets_not_open", message: "New Budgets are not open here yet." };
+  if (limits.total < 1) return openLimitRefusal("budgets_not_open", limits.perPayer);
   let records;
   try {
     records = (await input.store.withStatus(["pending", "open"])).filter((r) => r.network === input.network);
   } catch {
     return { ok: false, status: 503, code: "store_unavailable", message: "Budgets could not be counted. Nothing was signed; try again." };
   }
-  if (records.length >= limits.total) {
-    return { ok: false, status: 503, code: "budgets_full", message: "RAP has as many Budgets open as it takes for now. Try again later, or close a Budget you no longer use." };
-  }
-  if (records.filter((r) => r.payer === input.payer).length >= limits.perPayer) {
-    return { ok: false, status: 429, code: "payer_budgets_full", message: `This wallet already has ${limits.perPayer} Budgets open or opening. Close one you no longer use, then open another.` };
-  }
+  if (records.length >= limits.total) return openLimitRefusal("budgets_full", limits.perPayer);
+  if (records.filter((r) => r.payer === input.payer).length >= limits.perPayer) return openLimitRefusal("payer_budgets_full", limits.perPayer);
   return undefined;
 }
