@@ -411,6 +411,24 @@ sandbox run from a separate devnet deploy of the same code.
    vault never goes to zero lamports and its four token accounts are never
    closed, and run `node scripts/check-escrow-treasury.mjs --network mainnet` on a
    schedule that alerts the owner, before raising any cap.
+
+   Find every Budget fee. Escrow payouts send the fee only to the vault's
+   associated token account, but a token Budget's payout or ruling
+   (`payout_token_budget`, `resolve_token_budget`) checks only that the fee
+   account's owner is the vault, so whoever submits it can name any token
+   account the vault owns. The fee is still the treasury's, but it may sit in an
+   account the Squads app does not show. When reconciling fees, list every
+   token account the vault owns under both token programs, not only the
+   associated ones, and move any balance from another account to the
+   associated one through a Squads proposal:
+
+   ```bash
+   spl-token accounts --owner 5CsBuTBFKu12JSs4CUbmv5MR218RYtNmAoQmLf5x3Hxe --verbose --url mainnet-beta
+   spl-token accounts --owner 5CsBuTBFKu12JSs4CUbmv5MR218RYtNmAoQmLf5x3Hxe --verbose --url mainnet-beta \
+     --program-id TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
+   ```
+
+   An account marked "Aux" (not associated) holding a balance is such a fee.
 5. Turn on the hourly deployment watch: in the pull request that records the
    deploy, fill in `deployedSlot` and `deployer` in the mainnet release record
    (the deployer must also be under `forbiddenAuthorities`), set `pauseGuardian`

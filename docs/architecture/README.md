@@ -43,7 +43,7 @@ flowchart LR
 
 The diagrams follow the code and these documents; when they disagree, the code and these win:
 
-- [`programs/pinocchio-escrow/README.md`](../../programs/pinocchio-escrow/README.md): the program's 42 instructions,
+- [`programs/pinocchio-escrow/README.md`](../../programs/pinocchio-escrow/README.md): the program's 46 instructions,
   windows, accounts and the P-256 spender.
 - [`BUDGET-RELAY-CUSTODY.md`](../BUDGET-RELAY-CUSTODY.md): relay, signer, KMS, watcher, limits and the incident step.
 - [`PAYMENT-FLOW-ARCHITECTURE.md`](../PAYMENT-FLOW-ARCHITECTURE.md) and
