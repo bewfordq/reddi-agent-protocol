@@ -170,44 +170,71 @@ funding.
    mainnet-beta`), then send the deployer's remaining SOL back to the owner and
    retire the deployer key. From here no single hot key can change the program.
 
-## 3a. Create the pause account (before the treasury and any buyer)
+## 3a. Create the pause account, paused (before the treasury and any buyer)
 
 Until the pause account exists the program refuses every lock, Budget open,
-reserve and payout (3012), so this comes straight after the handover. Full
-detail in `docs/EMERGENCY-PAUSE-RUNBOOK.md`.
+reserve and payout (3012). Creating it opens those paths at once, so it is
+created and paused in the same Squads transaction, and the program stays
+paused until the start of §6 (Codex blue-team review, 1 December 2026).
+Refunds and cancels work throughout. Full detail in
+`docs/EMERGENCY-PAUSE-RUNBOOK.md`.
 
 1. The owner creates the guardian key on a machine they control and keeps it
-   in 1Password (never in this repository, a chat or an agent's shell; the
-   owner types the go for the key creation). Only its address is shared.
-   Send the guardian address 0.01 SOL: the guardian pays its own pause fee,
-   and an unfunded guardian cannot pause (the devnet drill of 28 Nov 2026
+   in 1Password only (never on disk after setup, in this repository, a chat or
+   an agent's shell; the owner types the go for the key creation). Follow
+   "Roles and keys" in the emergency pause runbook: the key file lives on a
+   RAM disk and is deleted once 1Password holds it. Only its address is
+   shared. Send the guardian address 0.01 SOL: the guardian pays its own pause
+   fee, and an unfunded guardian cannot pause (the devnet drill of 28 Nov 2026
    failed this way). `status` warns while it holds under 0.005 SOL.
-2. Print the instruction and propose it as a Squads vault transaction:
+2. Print both instructions and propose them as ONE Squads vault transaction,
+   `init` first, then `pause`:
 
    ```bash
    node scripts/emergency-pause.mjs vault-ix init --guardian <guardian address> --network mainnet
+   node scripts/emergency-pause.mjs vault-ix pause --network mainnet
    ```
 
-   Two of three approve and execute it. The vault pays the 0.0015 SOL rent
+   Two of three approve and execute it. If the proposal holds only `init`,
+   do not execute it: the program would take locks and payouts from that
+   slot. The vault pays the 0.0015 SOL rent
    (the vault is the payer account) and must stay rent-exempt after it, so
    send the vault 0.01 SOL first; it counts toward §4.1.
-   The instruction the tool prints is the one tested: `interface/pause-vault-ix.json`
+   The instructions the tool prints are the ones tested: `interface/pause-vault-ix.json`
    holds the tool's output, and the equivalence suite runs it as the vault
    against the mainnet build (`vault_instructions_from_the_tool_work_as_printed`).
    Check the guardian bytes in the proposal against the address the owner
    shared before approving: only `set_guardian` can fix a mistyped one.
 3. Check it: `node scripts/emergency-pause.mjs status --network mainnet --url
-   <mainnet rpc>` must say `not paused`, name the guardian address, and print
+   <mainnet rpc>` must say `paused`, name the guardian address, and print
    no guardian-balance warning. Then set
    `pauseGuardian` in the release record to that address and run the
    deployment check of §3 step 3 again, without `--pause-optional`: the
-   `pause account` and `pause state` lines must say `ok`. From then on the
-   hourly deployment watch fails, and alerts the owner, while the protocol is
-   paused or if the guardian changes. Record the outputs on #1212.
-4. Drill once on mainnet before opening to buyers: the guardian pauses
-   (`emergency-pause.mjs pause --keypair <guardian keypair>`), `status` says
-   paused, and the vault unpauses (`vault-ix unpause` through Squads). Both
-   cost only fees. Record the two signatures on #1212.
+   `pause account` line must say `ok` (the `pause state` line reports the
+   pause; that is expected until §6). Record the outputs on #1212.
+   A pause lifts by itself after `PAUSE_SLOTS` (about 7 days). If the
+   opening has not happened by day 6, the vault renews it (`vault-ix pause`
+   again through Squads; the admin may extend a running pause), and `status`
+   shows the new end slot.
+4. Before the opening, a second guardian holder (owner decision, 1 December
+   2026) can pause on their own: the 1Password item is shared with them, they
+   have run `status` and a devnet pause drill with the devnet guardian, and
+   their name and time zone are in the private contact list (never in this
+   repository).
+   Do §4 (treasury) and §5 (app switch) while paused. The app keeps mainnet
+   Budget opens refused until `BUDGETS_MAINNET=open` anyway.
+5. Drill, then open, at the start of §6, once §4's treasury check has passed,
+   §5 is done with Budgets still closed, and the deployment watch of §6.5 is
+   configured (it alerts while paused; run it by hand after the opening):
+   1. The vault unpauses (`vault-ix unpause`, through Squads).
+   2. Straight after, the guardian pauses:
+      `node scripts/emergency-pause.mjs pause --network mainnet --url <mainnet rpc> --keypair <(op document get 'RAP mainnet guardian keypair' --vault OpenClaw-Agents)`.
+      `status` must say paused. Between the two steps the program is open
+      for one or two minutes with no buyer told and the app still closed.
+   3. The vault unpauses again (`vault-ix unpause`). `status` says not
+      paused. This is the opening: only now set `BUDGETS_MAINNET=open`.
+   Record the three signatures on #1212. If any step fails, stay paused and
+   stop.
 
 Never put the mainnet build on devnet under this program id, or the devnet
 build on mainnet. Both networks use `DcfW3Cxt…5Ucu`; what keeps signed
@@ -362,6 +389,9 @@ sandbox run from a separate devnet deploy of the same code.
    only; the scripted sandbox providers are left out of mainnet Budgets in code.
 
 ## 6. Verify (by 3 December)
+
+First open the program: the drill and opening of §3a step 5. Nothing below
+runs while it is paused.
 
 1. Launch scope (owner decision, 26 November 2026): mainnet opens Budgets;
    direct per-call payments stay on devnet. The launch-day verification is the

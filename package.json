@@ -106,7 +106,7 @@
     "test:uptime-workflow": "node --test ./scripts/__tests__/uptime-workflow.test.mjs",
     "check:escrow:deployment": "node scripts/check-escrow-deployment.mjs",
     "test:escrow:deployment-check": "node --test ./scripts/__tests__/check-escrow-deployment.test.mjs",
-    "test:emergency-pause": "node --test ./scripts/__tests__/emergency-pause-cluster.test.mjs ./scripts/__tests__/emergency-pause-vault-ix.test.mjs"
+    "test:emergency-pause": "node --test ./scripts/__tests__/emergency-pause-cluster.test.mjs ./scripts/__tests__/emergency-pause-vault-ix.test.mjs ./scripts/__tests__/emergency-pause-network-flag.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.3.0",

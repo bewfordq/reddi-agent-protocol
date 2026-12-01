@@ -1020,6 +1020,65 @@ fn vault_instructions_from_the_tool_work_as_printed() {
     world.ok("lock after unpause", lock(3), &[&payer]);
 }
 
+/// Launch runbook §3a (Codex blue-team review, 1 Dec 2026): the vault
+/// creates the pause account and pauses in ONE transaction, so no slot
+/// exists where locks go through before the launch opens; and the vault
+/// renews the pause before it lifts by itself.
+#[test]
+fn init_and_pause_in_one_vault_transaction_leave_no_open_slot() {
+    let mut world = World::without_sigverify();
+    let payer = world.wallet(1);
+    let payee = world.wallet(2);
+    let fee_payer = world.wallet(3);
+    world.register(&payee, AgentType::Primary);
+    let lock = |n: u8| sol_lock(&payer.pubkey(), &payee.pubkey(), 1_000_000, nonce(n), false);
+
+    let slot = world.slot();
+    send_as(
+        &mut world,
+        &[vault_ix("init"), vault_ix("pause")],
+        &fee_payer,
+        &[ADMIN],
+    )
+    .unwrap_or_else(|e| panic!("init + pause: {e}"));
+    let view = read_pause(&world);
+    assert_eq!(view.guardian, fixture_key("guardian"));
+    assert_eq!(view.paused_until, slot + PAUSE_SLOTS);
+    world.refused(
+        "lock right after setup",
+        lock(1),
+        &[&payer],
+        PROTOCOL_PAUSED,
+    );
+
+    // Day 6: the vault renews, so the pause does not lift on day 7.
+    world.warp(slot + PAUSE_SLOTS - 1_000);
+    let renew = world.slot();
+    admin_ok(
+        &mut world,
+        "vault-ix pause (renew)",
+        vault_ix("pause"),
+        &fee_payer,
+    );
+    assert_eq!(read_pause(&world).paused_until, renew + PAUSE_SLOTS);
+    world.warp(slot + PAUSE_SLOTS + 1);
+    world.refused(
+        "lock after the first 7 days",
+        lock(2),
+        &[&payer],
+        PROTOCOL_PAUSED,
+    );
+
+    // The opening: the vault unpauses.
+    admin_ok(
+        &mut world,
+        "vault-ix unpause",
+        vault_ix("unpause"),
+        &fee_payer,
+    );
+    world.ok("lock after the opening", lock(3), &[&payer]);
+}
+
 // ── Regression tests from the S1-A review of 6413dda ─────────────────────
 
 /// Send without the harness adding the pause account.
