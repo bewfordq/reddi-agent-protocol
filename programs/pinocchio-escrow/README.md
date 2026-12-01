@@ -1196,7 +1196,7 @@ dependencies stay out of the program's lockfile):
    escrow is refused for the next one at its address, including one locked in
    the same transaction that ended the first, and no exit lands in the lock slot),
    `judge_attestation.rs`, `instruction_surface.rs` (the default
-   build answers the 42 instructions and not the two PER selectors),
+   build answers the 46 instructions and not the two PER selectors),
    `budget.rs` (every pooled-budget instruction, SOL, USDC and PYUSD, each
    window at its boundary slot, the judge's split and timeout, a budget
    re-opened at the same address, and every refusal listed below),
@@ -1246,7 +1246,7 @@ are embedded in the Anchor binary, so its size moves by a few dozen bytes with
 the checkout path. The Anchor figure is its default build, which has the 13
 escrow and registry instructions only:
 
-| | Anchor (13 instructions) | Pinocchio (42 instructions) | Change |
+| | Anchor (13 instructions) | Pinocchio (42 instructions, measured before the 4 pause instructions) | Change |
 |---|---|---|---|
 | Program size | 345,152 bytes | 195,672 bytes | 43% smaller |
 | Rent at 6,960 lamports per byte | 2.4046 SOL | 1.3642 SOL | 1.0404 SOL less |

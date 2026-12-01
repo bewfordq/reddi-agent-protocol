@@ -44,7 +44,7 @@ flowchart LR
   end
 
   subgraph solana["Solana"]
-    program[["RAP program (Pinocchio), 42 instructions<br/>registry, escrow, rating, attestation,<br/>delivery check, pooled Budget"]]:::live
+    program[["RAP program (Pinocchio), 46 instructions<br/>registry, escrow, rating, attestation,<br/>delivery check, pooled Budget, pause"]]:::live
     secp[["secp256r1 precompile"]]:::live
     treasury[("Protocol treasury<br/>devnet test wallet")]:::live
   end
@@ -94,7 +94,7 @@ flowchart LR
 
 | Piece | Where | Job |
 |---|---|---|
-| RAP program | `programs/pinocchio-escrow/` | One Pinocchio program, one build, 42 instructions. Holds every lock; pays providers, the treasury and refunds. Devnet program `DcfW3Cxt…5Ucu`. |
+| RAP program | `programs/pinocchio-escrow/` | One Pinocchio program, one build, 46 instructions. Holds every lock; pays providers, the treasury and refunds. Devnet program `DcfW3Cxt…5Ucu`. |
 | App | repo root, Vercel project `reddi-agent-protocol` | The Budget page and its routes, the relay agents call, the Budget watcher, the devnet sandbox providers, the per-call pages, directory, My jobs. Holds no KMS grant. |
 | Budget signer | `apps/budget-signer/`, Vercel `rap-budget-signer` | The only project granted the KMS issuer. Re-checks the payer's signed authorization, holds, limits and the use log before every signature. |
 | RAP providers | `apps/providers/`, Vercel `rap-providers` | RAP's own providers on the provider kit (serverless), state in the `provider_kit` schema. |
