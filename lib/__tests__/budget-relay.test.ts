@@ -381,13 +381,40 @@ describe("Budget relay: the relay's own failures are not held against a provider
         return { status: 429, headers: { "retry-after": "600" }, bodyText: JSON.stringify({ error: { code: "budget_reserve_limit", message: "Too many reserves for this Budget in an hour." } }) };
       },
     };
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < 3; i += 1) {
       const answer = await callWith(w, relay);
       expect(codeOf(answer)).toBe("429:budget_reserve_limit");
       w.clock.now += 61_000;
     }
-    expect(asked).toBe(10);
-    expect((await w.store.byId(w.started.id))!.reserves![A.payee]).toMatchObject({ unlanded: 0, handed: false });
+    expect(asked).toBe(6);
+    expect((await w.store.byId(w.started.id))!.reserves![A.payee]).toMatchObject({ unlanded: 0, handed: false, declined: 3 });
+  });
+
+  it("counts \"cannot reserve\" answers as strikes past three in a row, and forgets them after an hour (#1303 item 2)", async () => {
+    const w = await world();
+    let asked = 0;
+    const declining: RelayDeps = {
+      ...w.relay,
+      async callProvider(_p, _b, headers): Promise<{ status: number; headers: Record<string, string>; bodyText: string }> {
+        asked += 1;
+        if (!headers["x402-budget-reserve"]) return { status: 402, headers: {}, bodyText: JSON.stringify({ error: { code: "reservation_low" }, budget: OFFER(A.payee) }) };
+        return { status: 429, headers: { "retry-after": "600" }, bodyText: JSON.stringify({ error: { code: "provider_budget_slots_full" } }) };
+      },
+    };
+    const codes: string[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      codes.push(codeOf(await callWith(w, declining)));
+      w.clock.now += 61_000;
+    }
+    // Three free, then three more that each count a strike, then the provider is shut out like any other.
+    expect(codes).toEqual([...Array(6).fill("429:provider_budget_slots_full"), "402:provider_not_reserving", "402:provider_not_reserving"]);
+    // Two rounds each for the six reserves, one plain call each for the two refused.
+    expect(asked).toBe(14);
+    expect((await w.store.byId(w.started.id))!.reserves![A.payee]).toMatchObject({ unlanded: 3, declined: 6 });
+    // An hour on, the strikes and the count are forgotten together.
+    w.clock.now += 60 * 60_000;
+    expect(codeOf(await callWith(w, declining))).toBe("429:provider_budget_slots_full");
+    expect((await w.store.byId(w.started.id))!.reserves![A.payee]).toMatchObject({ unlanded: 0, declined: 1, handed: false });
   });
 
   it("counts reserves the provider was handed and did not take, and forgets them after an hour", async () => {

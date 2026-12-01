@@ -3,7 +3,7 @@
  */
 import { createHash, generateKeyPairSync, sign as nodeSign } from "crypto";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { BUDGET_DISCRIMINATORS, BUDGET_FLAG_P256_SPENDER, compressP256PublicKey, p256SpenderAddress } from "@redditech/x402-solana/budget";
+import { BUDGET_DISCRIMINATORS, BUDGET_FLAG_CLOSED, BUDGET_FLAG_P256_SPENDER, compressP256PublicKey, p256SpenderAddress } from "@redditech/x402-solana/budget";
 import { BUDGET_SIGNATURE_HEADER, verifyPooledBudgetRequest } from "@redditech/x402-solana/budget-provider";
 import { ed25519Sign } from "@redditech/x402-solana/ed25519";
 import { activateSpender, signCallAsSpender, type CustodyDeps } from "@/lib/budget/custody";
@@ -66,7 +66,7 @@ async function openRecord(env: Record<string, string> = ENV) {
   const chain = { slot: async () => CREATED + BigInt(5), genesisHash: async () => DEVNET, readAccount: async () => ({ owner: PROGRAM, data }) };
   const activated = await activateSpender({ id: started.id, programId: PROGRAM }, { ...deps, chain });
   if (!activated.ok) throw new Error(activated.message);
-  return { deps, signer, started, spender, budget: started.budget };
+  return { deps, signer, started, spender, budget: started.budget, data, chain };
 }
 
 
@@ -137,8 +137,8 @@ describe("Budget calls: the spender signs one paid call", () => {
   });
 
   it("goes through the signer project, and the main app checks what comes back", async () => {
-    const { deps, started, spender, budget } = await openRecord();
-    const ctx: SignerContext = { custody: { ...deps, network: "solana-devnet" }, chain: { genesisHash: async () => GENESIS_HASH["solana-devnet"] } as unknown as SignerContext["chain"], programId: PROGRAM, env: ENV };
+    const { deps, started, spender, budget, chain } = await openRecord();
+    const ctx: SignerContext = { custody: { ...deps, network: "solana-devnet" }, chain: chain as unknown as SignerContext["chain"], programId: PROGRAM, env: ENV };
     const viaHandler: typeof fetch = async (url, init) => handleSignCall(new Request(String(url), init as RequestInit), ctx);
     const expect_ = { budget, createdSlot: CREATED, spender: spender.toBase58(), network: "solana-devnet" as const };
     const call = { payee: A.payee, bodyHash: bodyHash("hello") };
@@ -157,6 +157,35 @@ describe("Budget calls: the spender signs one paid call", () => {
     expect((await ask({ ...call, action: "close" })).status).toBe(400);
     expect((await ask({ ...call, action: "read" })).status).toBe(400);
     expect((await ask({ ...call, sequence: 1 })).status).toBe(400);
+  });
+
+  it("through the signer, signs only for a Budget still open on chain at this instance (#1303 item 1)", async () => {
+    const { deps, started, signer, data, chain } = await openRecord();
+    const call = { payee: A.payee, bodyHash: bodyHash("x") };
+    const store = deps.store as MemoryBudgetCustodyStore;
+    const ask = async (over: Partial<typeof chain> & { owner?: PublicKey; bytes?: Buffer | null }) => {
+      const { owner, bytes, ...rest } = over;
+      const read = bytes === null ? async () => null : async () => ({ owner: owner ?? PROGRAM, data: bytes ?? data });
+      const ctx: SignerContext = { custody: { ...deps, network: "solana-devnet" }, chain: { ...chain, readAccount: read, ...rest } as unknown as SignerContext["chain"], programId: PROGRAM, env: ENV };
+      const answer = await handleSignCall(new Request("https://signer.example/api/v1/sign-call", { method: "POST", headers: { authorization: `Bearer ${ENV.BUDGET_SIGNER_TOKEN}` }, body: JSON.stringify({ id: started.id, agentSecret: started.agentSecret, call }) }), ctx);
+      return ((await answer.json()) as { ok: boolean; code?: string }).code ?? "ok";
+    };
+    const closedData = Buffer.from(data);
+    closedData[346] |= BUDGET_FLAG_CLOSED;
+    const laterData = Buffer.from(data);
+    laterData.writeBigUInt64LE(CREATED + BigInt(7), 152);
+    expect(await ask({ bytes: null })).toBe("budget_not_open");
+    expect(await ask({ bytes: closedData })).toBe("budget_not_open");
+    expect(await ask({ bytes: laterData })).toBe("budget_not_open");
+    expect(await ask({ owner: Keypair.generate().publicKey })).toBe("budget_not_open");
+    expect(await ask({ bytes: Buffer.alloc(12) })).toBe("budget_not_open");
+    expect(await ask({ readAccount: async () => { throw new Error("rpc down"); } })).toBe("chain_unavailable");
+    // Nothing was numbered or signed for any of those.
+    expect(signer.calls).toBe(0);
+    expect(store.uses.filter((u) => u.purpose === "call")).toHaveLength(0);
+    // Open on chain at the same instance: signed, as the first call.
+    expect(await ask({})).toBe("ok");
+    expect(signer.calls).toBe(1);
   });
 
   it("numbers each call once: the same body asked twice gets two numbers, never one number twice", async () => {

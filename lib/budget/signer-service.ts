@@ -158,8 +158,8 @@ export async function handleSignCall(req: Request, ctx: SignerContext): Promise<
   const offCluster = await genesisRefusal(ctx);
   if (offCluster) return offCluster;
   const result = await signCallAsSpender(
-    { id, agentSecret, call: { payee: call.payee, bodyHash: call.bodyHash }, ...(caller ? { caller } : {}) },
-    ctx.custody,
+    { id, agentSecret, call: { payee: call.payee, bodyHash: call.bodyHash }, programId: ctx.programId, ...(caller ? { caller } : {}) },
+    { ...ctx.custody, chain: ctx.chain },
   );
   if (!result.ok) return json(result, refusalStatus(result));
   return json({ ok: true, budget: result.budget, createdSlot: result.createdSlot.toString(), sequence: result.sequence, publicKey: Buffer.from(result.publicKey).toString("hex"), signature: Buffer.from(result.signature).toString("hex") });

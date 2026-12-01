@@ -38,6 +38,8 @@
  * a strike: a signer refusal, a full approval ceiling or a chain read that
  * failed is the relay's side, not the provider's, and strikes are forgotten
  * after `RESERVE_STRIKE_TTL_MS` (audit 1079ce8 S7-claude-01, S2-claude-02).
+ * A provider's plain "cannot reserve now" answer is no strike, but only
+ * `RESERVE_MAX_DECLINED` in a row (#1303 item 2).
  * Each approval is for what the provider offered (`reservation`, within the
  * per-provider maximum), never more, since a provider-kit provider refuses a
  * reserve above its offer (S7-claude-02). Tiny raises stay bounded by the
@@ -79,6 +81,14 @@ export const PROVIDER_MAX_ANSWER_BYTES = 1_048_576;
 export const RESERVE_BACKOFF_MS = 60_000;
 /** Reserves a provider may leave unused in a row before the relay approves no more for it (until the strikes expire). */
 export const RESERVE_MAX_UNLANDED = 3;
+/**
+ * "Cannot reserve now" answers (`PROVIDER_CANNOT_RESERVE`) a provider may give
+ * in a row, with its slice not growing, before the next ones count as strikes
+ * like any unused reserve (rtwin1 audit, #1303 item 2). Without it a provider
+ * could answer every reserve that way and cost the signer and relay work on
+ * every call without ever striking out.
+ */
+export const RESERVE_MAX_DECLINED = 3;
 /** Strikes older than this are forgotten, so a provider shut out by a bad hour can be paid again. */
 export const RESERVE_STRIKE_TTL_MS = 60 * 60_000;
 /** The response header that says whether this call was charged: `true`, `false` or `unknown`. */
@@ -316,11 +326,17 @@ export async function relayBudgetCall(input: { key: string | null; bodyText: str
 /** Provider refusals of a handed reserve that are about its own limits, not a reserve left unused (provider kit 0.4.1). */
 const PROVIDER_CANNOT_RESERVE = new Set(["budget_reserve_limit", "provider_budget_slots_full"]);
 
-/** Marks the reserve approved at `approvedAt` as not taken up by the provider's choice, so it is no strike. */
+/**
+ * Marks the reserve approved at `approvedAt` as not taken up by the
+ * provider's choice, so it is no strike, and counts it. Past
+ * `RESERVE_MAX_DECLINED` such answers in a row it stays handed: a strike.
+ */
 async function unhand(store: BudgetCustodyStore, id: string, payee: string, approvedAt: number): Promise<void> {
   const current = await store.byId(id).catch(() => undefined);
   const state = current?.reserves?.[payee];
-  if (state && state.approvedAt === approvedAt && state.handed !== false) await saveReserveState(store, id, payee, { ...state, handed: false });
+  if (!state || state.approvedAt !== approvedAt || state.handed === false) return;
+  const declined = (state.declined ?? 0) + 1;
+  await saveReserveState(store, id, payee, { ...state, declined, handed: declined > RESERVE_MAX_DECLINED });
 }
 
 /** True for an answer the relay wrote itself (it already carries the charged header), not the provider's. */
@@ -384,7 +400,10 @@ async function approveReserve(
   const live = prev && ctx.now - prev.approvedAt < RESERVE_STRIKE_TTL_MS ? prev : undefined;
   // A reserve handed to the provider since which the slice has not grown went unused: one strike.
   // An approval that never reached the provider (signer or chain failure) is not the provider's doing.
-  const strikes = live && live.reservedBefore === reserved.toString() ? live.unlanded + (live.handed === false ? 0 : 1) : 0;
+  const sameSlice = live !== undefined && live.reservedBefore === reserved.toString();
+  const strikes = sameSlice ? live.unlanded + (live.handed === false ? 0 : 1) : 0;
+  // "Cannot reserve" answers in a row since the slice last grew (`unhand`); a slice that grew starts over.
+  const declined = sameSlice ? (live.declined ?? 0) : 0;
   const notReserving = () => refuse(402, "provider_not_reserving", `${provider.name} was handed reserves it did not take. This Budget approves no more for it for now; use another provider or try again in an hour.`);
   if (live && live.unlanded >= RESERVE_MAX_UNLANDED) return notReserving();
   if (live && ctx.now - live.approvedAt < RESERVE_BACKOFF_MS) {
@@ -401,7 +420,7 @@ async function approveReserve(
   if (amount < BigInt(offer.minReservation)) return refuse(402, "budget_share_too_small", `${provider.name} needs a share of at least ${offer.minReservation} base units for this call, more than this Budget allows each provider.`);
   if (amount <= reserved) return refuse(502, "provider_offer_refused", `${provider.name} asked for a reserve no bigger than the share it already holds.`);
   // Written before asking, so the backoff holds even if this call dies after the approval; not yet a strike.
-  if (!(await saveReserveState(deps.store, record.id, provider.payee, { approvedAt: ctx.now, reservedBefore: reserved.toString(), unlanded: strikes, handed: false }))) {
+  if (!(await saveReserveState(deps.store, record.id, provider.payee, { approvedAt: ctx.now, reservedBefore: reserved.toString(), unlanded: strikes, declined, handed: false }))) {
     return refuse(503, "store_unavailable", "The relay could not record the approval. Nothing was charged; try again.");
   }
   const approved = await deps.approve({ id: key.id, agentSecret: key.agentSecret, request: { purpose: "reserve", payee: provider.payee, amount, payoutAccount: offer.payoutAccount }, ...(ctx.caller ? { caller: ctx.caller } : {}) });
@@ -415,7 +434,7 @@ async function approveReserve(
   const transaction = reserveTransaction(new PublicKey(provider.payee), blockhash, approved.instructions);
   // From here the reserve is the provider's to take: if its slice does not grow, the next raise counts a strike.
   // Best effort: a lost write only means one strike fewer, never a call refused.
-  await saveReserveState(deps.store, record.id, provider.payee, { approvedAt: ctx.now, reservedBefore: reserved.toString(), unlanded: strikes, handed: true });
+  await saveReserveState(deps.store, record.id, provider.payee, { approvedAt: ctx.now, reservedBefore: reserved.toString(), unlanded: strikes, declined, handed: true });
   return { transaction };
 }
 

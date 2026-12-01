@@ -62,37 +62,61 @@ export function readOpsFeePayer(env: Record<string, string | undefined> = proces
   }
 }
 
+/** True only when the step answered true; a throw or a false is a step that did not take. */
+const took = (step: () => Promise<boolean | undefined>): Promise<boolean> => Promise.resolve().then(step).then((ok) => ok === true, () => false);
+
 /**
  * Lifts a hold, as the signer only (`BUDGET_INCIDENT_SECRET`): the pause of
  * every Budget, or the freeze of one record (which then opens again if its
- * status was frozen). Tells the operator.
+ * status was frozen). Tells the operator in every case, and says which part
+ * took when only part did (rtwin1 audit, #1303 item 5): the hold lifted
+ * while the database switch or the record stayed as it was is not "FAILED".
  */
 export async function releaseBudgets(target: { scope: "all" } | { scope: "spender"; spenderId: string }, reason: string, deps: CustodyDeps): Promise<boolean> {
   const env = deps.env ?? process.env;
-  let released = await releaseHold(deps.store, target, reason, env, deps.nowMs ?? Date.now()).catch(() => false);
-  if (released && target.scope === "all") released = await deps.store.setPaused(false, reason);
-  if (released && target.scope === "spender") {
-    const record = await deps.store.byId(target.spenderId);
-    if (record?.status === "frozen") released = Boolean(await update(record, deps, (r) => (r.status === "frozen" ? { ...r, status: "open", frozenReason: undefined, version: r.version + 1 } : undefined)));
+  const holdLifted = await took(() => releaseHold(deps.store, target, reason, env, deps.nowMs ?? Date.now()));
+  let rest: boolean | undefined;
+  if (holdLifted && target.scope === "all") rest = await took(() => deps.store.setPaused(false, reason));
+  if (holdLifted && target.scope === "spender") {
+    rest = await took(async () => {
+      const record = await deps.store.byId(target.spenderId);
+      if (record?.status !== "frozen") return true;
+      return Boolean(await update(record, deps, (r) => (r.status === "frozen" ? { ...r, status: "open", frozenReason: undefined, version: r.version + 1 } : undefined)));
+    });
   }
-  await sendBudgetAlert(
-    { audience: "operator", kind: "incident", subject: released ? (target.scope === "all" ? "Budget spending resumed" : `Budget record ${target.spenderId} unfrozen`) : "FAILED to lift a Budget hold", text: `Reason: ${reason}`, detail: { reason, released, ...target } },
-    undefined,
-    deps,
-  );
+  const released = holdLifted && rest !== false;
+  const what = target.scope === "all" ? "Budget spending resumed" : `Budget record ${target.spenderId} unfrozen`;
+  const subject = !holdLifted
+    ? "FAILED to lift a Budget hold"
+    : released
+      ? what
+      : target.scope === "all"
+        ? "Budget hold lifted, but the database pause switch is STILL ON"
+        : `Budget hold lifted, but record ${target.spenderId} is STILL FROZEN in the store`;
+  const text = !holdLifted
+    ? `Reason: ${reason}\nNothing changed: the hold log row could not be written (check BUDGET_INCIDENT_SECRET and the store).`
+    : released
+      ? `Reason: ${reason}`
+      : `Reason: ${reason}\nThe signer's hold is lifted, but ${target.scope === "all" ? "the database switch could not be turned off, so calls and approvals are still refused" : "the record could not be set back to open, so it still signs nothing"}. Run the resume again.`;
+  await sendBudgetAlert({ audience: "operator", kind: "incident", subject, text, detail: { reason, released, holdLifted, ...(rest === undefined ? {} : { rest }), ...target } }, undefined, deps).catch(() => undefined);
   return released;
 }
 
-/** Stops every spender approval but the close, at once, and tells the operator. */
+/**
+ * Stops every spender approval but the close, at once, and tells the
+ * operator. The signer's hold and the database switch are written apart, and
+ * the alert goes out whichever of them failed or threw (#1303 item 5), saying
+ * which took.
+ */
 export async function pauseBudgets(reason: string, deps: CustodyDeps): Promise<boolean> {
   // The hold is what the signer goes by, and only the signer can lift it (RT-M2); the switch is for the database's own check.
-  const [held, switched] = await Promise.all([addHold(deps.store, { scope: "all" }, reason, deps.nowMs ?? Date.now()), deps.store.setPaused(true, reason)]);
+  const [held, switched] = await Promise.all([took(() => addHold(deps.store, { scope: "all" }, reason, deps.nowMs ?? Date.now())), took(() => deps.store.setPaused(true, reason))]);
   const paused = held || switched;
-  await sendBudgetAlert(
-    { audience: "operator", kind: "incident", subject: paused ? "Budget spending paused" : "FAILED to pause Budget spending", text: `Reason: ${reason}\n${paused ? "The relay approves nothing but a close until this is lifted. Approvals already given expire within about a minute. If the relay itself may be compromised, also remove the KMS issuer's project grant." : "The pause switch could not be written. Set BUDGET_SPENDING_PAUSED=true and redeploy."}`, detail: { reason, paused } },
-    undefined,
-    deps,
-  );
+  const subject = held && switched ? "Budget spending paused" : paused ? `Budget spending paused, but ${held ? "the database switch" : "the signer hold"} was NOT written` : "FAILED to pause Budget spending";
+  const after = "The relay approves nothing but a close until this is lifted. Approvals already given expire within about a minute. If the relay itself may be compromised, also remove the KMS issuer's project grant.";
+  const partly = held ? "Write the database switch again (pause once more)." : "The signer's hold log row was not written, so the hold rests on the database switch alone: pause once more, or set BUDGET_SPENDING_PAUSED=true and redeploy.";
+  const text = `Reason: ${reason}\n${paused ? after : "Neither the hold nor the pause switch could be written. Set BUDGET_SPENDING_PAUSED=true and redeploy."}${paused && !(held && switched) ? `\n${partly}` : ""}`;
+  await sendBudgetAlert({ audience: "operator", kind: "incident", subject, text, detail: { reason, paused, held, switched } }, undefined, deps).catch(() => undefined);
   return paused;
 }
 

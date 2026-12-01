@@ -109,9 +109,11 @@ export type SpenderRecord = {
    * The relay's reserve bookkeeping per provider (`./relay`). `handed` is
    * whether the last approval reached the provider as a reserve transaction;
    * only those count as strikes (audit 1079ce8 S7-claude-01). Missing on
-   * records written before that rule: read as handed.
+   * records written before that rule: read as handed. `declined` counts the
+   * provider's "cannot reserve now" answers in a row since its slice last
+   * grew (#1303 item 2); missing reads as 0.
    */
-  reserves?: Record<string, { approvedAt: number; reservedBefore: string; unlanded: number; handed?: boolean }>;
+  reserves?: Record<string, { approvedAt: number; reservedBefore: string; unlanded: number; handed?: boolean; declined?: number }>;
   /** When the operator was last told this record names a key KMS no longer signs with. */
   keyRotatedAlertAt?: string;
   /** The watcher's last view of the Budget's slices, by reservation address. */

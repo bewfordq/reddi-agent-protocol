@@ -1202,6 +1202,34 @@ describe("Budget signer re-check (audit 2026-11-25, RT-M2): what the app can wri
     expect(await callOf()).toMatchObject({ ok: false, code: "budgets_paused" });
   });
 
+  it("#1303 item 5: the pause and resume alerts go out whichever write failed or threw, and say which part took", async () => {
+    const { store, deps, sent } = setup(INCIDENT);
+    const subjects = () => sent.filter((m) => m.channel === "email").map((m) => m.subject.replace("[RAP Budget ops] ", ""));
+    // The database switch throws: the hold is set, the alert still goes, and names the switch.
+    const realSetPaused = store.setPaused.bind(store);
+    store.setPaused = async () => {
+      throw new Error("store down");
+    };
+    expect(await pauseBudgets("switch throws", deps)).toBe(true);
+    expect(subjects().at(-1)).toBe("Budget spending paused, but the database switch was NOT written");
+    // The resume lifts the hold, but the switch still throws: not "FAILED", and not reported as resumed.
+    expect(await releaseBudgets({ scope: "all" }, "switch still down", deps)).toBe(false);
+    expect(subjects().at(-1)).toBe("Budget hold lifted, but the database pause switch is STILL ON");
+    store.setPaused = realSetPaused;
+    // The hold log refuses the row: the switch alone holds, and the alert says so.
+    store.failLogs = true;
+    expect(await pauseBudgets("log refuses", deps)).toBe(true);
+    expect(subjects().at(-1)).toBe("Budget spending paused, but the signer hold was NOT written");
+    // A resume whose hold row cannot be written changes nothing.
+    expect(await releaseBudgets({ scope: "all" }, "log still refuses", deps)).toBe(false);
+    expect(subjects().at(-1)).toBe("FAILED to lift a Budget hold");
+    expect(store.control.paused).toBe(true);
+    // Both writes fail: FAILED, and still an alert.
+    store.setPaused = async () => false;
+    expect(await pauseBudgets("nothing takes", deps)).toBe(false);
+    expect(subjects().at(-1)).toBe("FAILED to pause Budget spending");
+  });
+
   it("a freeze holds one record until the signer unfreezes it; the agent may still close it, and the app's status write does not lift it", async () => {
     const { store, deps, accounts } = setup(INCIDENT);
     const opened = await openBudget(deps, accounts);

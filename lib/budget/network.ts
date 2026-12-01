@@ -18,6 +18,12 @@ import { resolveNetworkProfileName } from "@/lib/config/network";
 import { resolveNetworkProfileNameFromEnv } from "@/lib/config/network-profile-name";
 
 export type BudgetNetwork = "solana-devnet" | "solana-mainnet-beta";
+/**
+ * Classic SPL tokens only (and SOL). A Token-2022 mint such as PYUSD or USDG
+ * needs the program's finish to take the mint writable and the page's
+ * `buildBudgetAction` to derive Token-2022 accounts first: both wait for the
+ * post-V1 program release (#1303 item 3).
+ */
 export type BudgetTokenName = "SOL" | "USDC" | "AUDD";
 /** Every token name, in the order the page lists them. */
 export const BUDGET_TOKEN_NAMES: readonly BudgetTokenName[] = ["SOL", "USDC", "AUDD"];

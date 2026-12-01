@@ -775,7 +775,7 @@ export type SignedCall = {
  * can choose a number.
  */
 export async function signCallAsSpender(
-  input: { id: string; agentSecret: string; call: CallRequest; caller?: string },
+  input: { id: string; agentSecret: string; call: CallRequest; caller?: string; programId?: PublicKey },
   deps: CustodyDeps,
 ): Promise<SignedCall | CustodyFailure> {
   const env = deps.env ?? process.env;
@@ -810,6 +810,12 @@ export async function signCallAsSpender(
     return refuse("unexpected_payee", "The payer did not name this provider for this Budget.");
   }
   const createdSlot = BigInt(record.createdSlot);
+  // The Budget must still be open on chain, not only in the store (rtwin1 audit, #1303 item 1): a store that
+  // lags a close would otherwise get a call signed that the provider serves and can never be paid for.
+  if (input.programId) {
+    const notOpen = await budgetOpenOnChain(record, createdSlot, input.programId, deps);
+    if (notOpen) return notOpen;
+  }
   const limits = {
     perBudget: limitFrom(env.BUDGET_CALLS_MAX_PER_10_MIN, DEFAULT_MAX_CALLS_PER_10_MIN),
     perPayer: limitFrom(env.BUDGET_CALLS_MAX_PER_PAYER_PER_10_MIN, DEFAULT_MAX_CALLS_PER_PAYER_PER_10_MIN),
@@ -859,6 +865,32 @@ export async function signCallAsSpender(
     return refuse(signed.code, signed.message);
   }
   return { ok: true, budget: record.budget, createdSlot, sequence, publicKey, signature: signed.signature };
+}
+
+/**
+ * Undefined when the record's Budget is open on chain at the record's
+ * instance (same `createdSlot`, not closed), read through the signer's own
+ * RPC on the record's cluster; else the refusal. Fails closed: no chain, a
+ * failed read or an account that does not decode signs nothing.
+ */
+async function budgetOpenOnChain(record: SpenderRecord, createdSlot: bigint, programId: PublicKey, deps: CustodyDeps): Promise<CustodyFailure | undefined> {
+  const chain = deps.chain;
+  if (!chain || !record.budget) return refuse("chain_unavailable", "The signer has no RPC to read the Budget from.");
+  let account;
+  try {
+    if ((await chain.genesisHash()) !== GENESIS_HASH[record.network]) return refuse("wrong_cluster", "The signer's RPC does not serve this Budget's network.");
+    account = await chain.readAccount(new PublicKey(record.budget));
+  } catch {
+    return refuse("chain_unavailable", "The signer could not read the chain; try again.");
+  }
+  let onChain;
+  try {
+    onChain = account && account.owner.equals(programId) ? decodeBudget(account.data) : undefined;
+  } catch {
+    onChain = undefined;
+  }
+  if (!onChain || onChain.createdSlot !== createdSlot || onChain.closed) return refuse("budget_not_open", "This Budget is not open on chain: it signs no more calls.");
+  return undefined;
 }
 
 /** A refusal while a hold from the signer's log is in force, or the log cannot be read; undefined when free. */
