@@ -215,8 +215,9 @@ describe("Budget watcher timer and outside monitor (Cloudflare Worker)", () => {
   // The Worker is plain JavaScript: its functions are typed here, with a loose fetch so tests can pass small fakes.
   type Fake = (url: string, init: RequestInit) => Promise<unknown>;
   type Env = Record<string, string>;
-  const { passes, monitors, shouldPage, page, run, httpsOrigin } = worker.internals as {
+  const { passes, judgePasses, monitors, shouldPage, page, run, httpsOrigin } = worker.internals as {
     passes(env: Env): string[][];
+    judgePasses(env: Env, scheduledMs: number): string[][];
     monitors(env: Env): string[][];
     shouldPage(health: { ok: boolean; ageSeconds: number | null; promiseSeconds: number | null }, scheduledMs: number): boolean;
     page(env: Env, subject: string, text: string, fetchImpl: Fake): Promise<string[]>;
@@ -241,6 +242,27 @@ describe("Budget watcher timer and outside monitor (Cloudflare Worker)", () => {
     expect(sweep({ CRON_SECRET: "a", DEVNET_APP_ORIGIN: "https://devnet.example.com/try", DEVNET_APP_CRON_SECRET: "d" })).toEqual(["sandbox sweep", "https://devnet.example.com/api/cron/sandbox-budgets", "d"]);
     expect(sweep({ DEVNET_APP_ORIGIN: "https://devnet.example.com", DEVNET_APP_CRON_SECRET: "d" })?.[2]).toBe("d");
     expect(sweep({})).toBeUndefined();
+  });
+
+  it("runs each judge's pass every 10 minutes, only when its https origin and secret are both set", async () => {
+    const env = { JUDGE_ORIGIN: "https://j.example.com/x", JUDGE_CRON_SECRET: "j", JUDGE_MAINNET_ORIGIN: "https://jm.example.com", JUDGE_MAINNET_CRON_SECRET: "k" };
+    expect(judgePasses(env, 0)).toEqual([["devnet judge", "https://j.example.com/api/cron/judge", "j"], ["mainnet judge", "https://jm.example.com/api/cron/judge", "k"]]);
+    expect(judgePasses(env, 300_000)).toEqual([]);
+    expect(judgePasses(env, 600_000)).toHaveLength(2);
+    expect(judgePasses({ JUDGE_MAINNET_ORIGIN: "https://jm.example.com" }, 0)).toEqual([]);
+    expect(judgePasses({ JUDGE_MAINNET_ORIGIN: "http://jm.example.com", JUDGE_MAINNET_CRON_SECRET: "k" }, 0)).toEqual([]);
+    // A judge pass that fails fails the run, like any other pass; a judge alone is not a configured timer.
+    const log = jest.spyOn(console, "log").mockImplementation(() => undefined);
+    const called: string[] = [];
+    const fetchImpl = async (url: string) => {
+      called.push(url);
+      if (url.includes("/api/cron/judge")) return { status: 503, json: async () => ({ ok: false }) } as Response;
+      return { status: 200, json: async () => ({ ok: true, lastCompletePassAgeSeconds: 10 }) } as Response;
+    };
+    await expect(run({ CRON_SECRET: "a", ...env }, 0, fetchImpl)).rejects.toThrow(/devnet judge 503, mainnet judge 503/);
+    expect(called.filter((u) => u.includes("/api/cron/judge"))).toHaveLength(2);
+    await expect(run(env, 0, fetchImpl)).rejects.toThrow(/no pass is configured/);
+    log.mockRestore();
   });
 
   it("pages once when a watcher falls behind, then once an hour", () => {

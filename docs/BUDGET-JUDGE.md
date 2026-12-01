@@ -117,7 +117,7 @@ release a dispute.
 | `BUDGET_JUDGE_RPC_URL` | Required on mainnet, https only; devnet defaults to the public RPC. Every pass first checks that the RPC serves the judge's own network (503 `wrong_cluster` otherwise) |
 | `BUDGET_JUDGE_PROGRAM_ID` | Devnet only (default: `config/networks/devnet.json`). A mainnet judge always rules for the program of the release record (`config/releases/v1-mainnet-83045ee.json`) and refuses to run when this names another |
 | `BUDGET_JUDGE_APP_URL` | The origin of the app that lists this network's providers (https, no path), for the price check of rule version 2. Unset: no price is checked and the judge rules on receipts alone. `/api/v1/health` shows `priceCheck` |
-| `BUDGET_JUDGE_CRON_SECRET` | The pass; also the repository secret of the same name, with variable `BUDGET_JUDGE_ORIGIN` (`.github/workflows/budget-judge-pass.yml`) |
+| `BUDGET_JUDGE_CRON_SECRET` | The pass. The Cloudflare Worker `rap-budget-watch` calls it every 10 minutes with `JUDGE_ORIGIN` / `JUDGE_CRON_SECRET` (devnet) or `JUDGE_MAINNET_ORIGIN` / `JUDGE_MAINNET_CRON_SECRET` (mainnet; `ops/budget-watch-worker/README.md`). For devnet it is also the repository secret of the same name, with variable `BUDGET_JUDGE_ORIGIN` (`.github/workflows/budget-judge-pass.yml`, a slower second timer) |
 | `BUDGET_JUDGE_OPS_SECRET` | The override, at least 32 characters; saved in 1Password |
 | `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Devnet: the call log, receipts and the judge's log (tables in `public`) |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `BUDGET_JUDGE_ROLE_TOKEN` | Mainnet: the same, in schema `budget_mainnet`, as role `budget_mainnet_judge`. Sensitive token; no service role key on the mainnet judge |
@@ -154,7 +154,10 @@ and `BUDGET_JUDGE_ADDRESS` is not the devnet judge's.
   agent, so with `BUDGET_DEFAULT_JUDGE` set to an unregistered address every new Budget
   fails to open (`AccountNotInitialized`). Order: fund the judge, send `register_agent`
   signed by its key (agent type 1, fee 0.01 SOL), check the record exists, and only then
-  set `BUDGET_DEFAULT_JUDGE` on the app and the signer. Devnet record:
+  set `BUDGET_DEFAULT_JUDGE` on the app and the signer. `scripts/budget-judge-register.mjs <keypair.json>
+  [--network mainnet|devnet]` does the read (balance, record, what it would send) and, with
+  `--send` and a typed REGISTER, the registration; it checks the RPC's genesis and that the
+  program is deployed first. Devnet record:
   `J5zeR6m9ZSdyjqPeS7QNFkqvpLQRPMqKfwCWX43W5kdt` for judge
   `9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576` (26 November 2026).
 - The app checks this too (`lib/budget/judge-registry.ts`, #1210): before a payer signs

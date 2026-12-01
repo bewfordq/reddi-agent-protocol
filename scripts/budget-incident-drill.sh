@@ -37,7 +37,9 @@ stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 out="${DRILL_OUT:-.tmp/budget-incident-drill-$stamp.md}"
 mkdir -p "$(dirname "$out")"
 now() { date -u +%H:%M:%S; }
-ms() { date +%s%3N; }
+# Milliseconds since the epoch. macOS `date` has no %N (it prints "...3N" and the timing sum
+# would stop the script mid-drill, after the pause), so use perl, which macOS and Linux both ship.
+ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time() * 1000'; }
 note() { printf '%s\n' "$*" | tee -a "$out"; }
 
 health="$(curl -sS -m 30 "$signer/api/v1/health" || true)"

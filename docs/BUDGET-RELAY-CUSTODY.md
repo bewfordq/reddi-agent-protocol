@@ -146,7 +146,9 @@ Values go in 1Password first, then Vercel. The thread never handles them.
    `status: 200` and `rows: 1` means the key is accepted and the role reads its schema. 401 means the key is not
    accepted (not imported, or the project still verifies with the legacy secret only); 406 means step 1's exposed
    schema is missing. Put the key file and the four tokens in 1Password, then delete the directory. Revoking that
-   signing key in Supabase ends all four tokens at once. The import step has not been run against this project
+   signing key in Supabase ends all four tokens at once. A role added after the first `make` gets its token from the same key, so tokens
+   already in use stay as they are: `node scripts/budget-mainnet-role-tokens.mjs sign <signing-key.jwk.json> <new-dir>
+   --roles budget_mainnet_watch` (the key file back from 1Password, deleted again afterwards). The import step has not been run against this project
    yet (the dashboard was out of the thread's reach), so the probe is the proof.
 3. Create the Vercel project `rap-budget-signer-mainnet` (root directory `apps/budget-signer`, same repository).
 4. Create a new KMS issuer (`ES256`) and grant it to that project's Production only. Never reuse the devnet issuer:

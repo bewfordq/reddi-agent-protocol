@@ -57,6 +57,26 @@ describe("scripts/budget-mainnet-role-tokens.mjs", () => {
     expect(() => run("probe", join(dir, "budget_mainnet_app.token"))).toThrow(/SUPABASE_URL/);
   });
 
+  it("signs a later role's token with the key already in use, without a new key file, and prints neither", () => {
+    const jwk = JSON.parse(readFileSync(join(dir, "signing-key.jwk.json"), "utf8"));
+    const later = `${dir}-sign`;
+    const text = run("sign", join(dir, "signing-key.jwk.json"), later, "--roles", "budget_mainnet_watch", "--days", "30");
+    expect(readdirSync(later)).toEqual(["budget_mainnet_watch.token"]);
+    expect(statSync(join(later, "budget_mainnet_watch.token")).mode & 0o077).toBe(0);
+    const signed = readFileSync(join(later, "budget_mainnet_watch.token"), "utf8").trim();
+    const [header, claims, signature] = signed.split(".");
+    expect(JSON.parse(Buffer.from(header, "base64url").toString()).kid).toBe(jwk.kid);
+    expect(JSON.parse(Buffer.from(claims, "base64url").toString()).role).toBe("budget_mainnet_watch");
+    const key = createPublicKey({ key: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }, format: "jwk" });
+    expect(createVerify("SHA256").update(`${header}.${claims}`).verify({ key, dsaEncoding: "ieee-p1363" }, Buffer.from(signature, "base64url"))).toBe(true);
+    expect(text).toContain(jwk.kid);
+    expect(text).not.toContain(jwk.d);
+    expect(text).not.toContain(signed);
+    expect(() => run("sign", join(dir, "signing-key.jwk.json"), later, "--roles", "budget_mainnet_watch")).toThrow(/exists already/);
+    expect(() => run("sign", join(dir, "signing-key.jwk.json"), `${later}-2`)).toThrow(/--roles/);
+    expect(() => run("sign", join(dir, "budget_mainnet_app.token"), `${later}-3`, "--roles", "budget_mainnet_watch")).toThrow();
+  });
+
   it("reads a token back without printing it", () => {
     const text = run("check", join(dir, "budget_mainnet_signer.token"));
     expect(text).toContain("role: budget_mainnet_signer");

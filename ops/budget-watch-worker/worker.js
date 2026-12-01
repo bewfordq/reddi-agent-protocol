@@ -13,6 +13,10 @@
 //   Secret  DEVNET_APP_CRON_SECRET  that app's CRON_SECRET; with both set the sandbox sweep runs there, not on the main app
 //   Text    WATCH_MAINNET_ORIGIN https origin of the mainnet watcher project (optional)
 //   Secret  NTFY_TOPIC           the owner's private ntfy.sh topic name: phone push (treat the name as a secret)
+//   Text    JUDGE_ORIGIN         https origin of the devnet judge project (rap-budget-judge, optional)
+//   Secret  JUDGE_CRON_SECRET    that project's BUDGET_JUDGE_CRON_SECRET
+//   Text    JUDGE_MAINNET_ORIGIN https origin of the mainnet judge project (#1210, optional)
+//   Secret  JUDGE_MAINNET_CRON_SECRET  that project's BUDGET_JUDGE_CRON_SECRET
 //   Secret  RESEND_API_KEY       a send-only Resend key for the monitor's own email
 //   Text    MONITOR_EMAIL_TO     the owner's address; MONITOR_EMAIL_FROM a verified sender
 // Trigger: cron "*/5 * * * *". It logs status codes and counts only.
@@ -48,6 +52,21 @@ function passes(env) {
   if (devnet && env.WATCH_CRON_SECRET) list.push(["devnet watcher", `${devnet}/api/cron/watch`, env.WATCH_CRON_SECRET]);
   const mainnet = httpsOrigin(env.WATCH_MAINNET_ORIGIN);
   if (mainnet && env.WATCH_MAINNET_CRON_SECRET) list.push(["mainnet watcher", `${mainnet}/api/cron/watch`, env.WATCH_MAINNET_CRON_SECRET]);
+  return list;
+}
+
+/**
+ * The judges' passes over disputed Budget slices: [name, url, secret], on every other run (every 10 minutes, the
+ * pace of the GitHub workflow this replaces as the timer, which fired hours apart in practice). A judge is called
+ * only when both its origin and its secret are set.
+ */
+function judgePasses(env, scheduledMs) {
+  if (Math.floor(scheduledMs / (PERIOD_SECONDS * 1000)) % 2 !== 0) return [];
+  const list = [];
+  const devnet = httpsOrigin(env.JUDGE_ORIGIN);
+  if (devnet && env.JUDGE_CRON_SECRET) list.push(["devnet judge", `${devnet}/api/cron/judge`, env.JUDGE_CRON_SECRET]);
+  const mainnet = httpsOrigin(env.JUDGE_MAINNET_ORIGIN);
+  if (mainnet && env.JUDGE_MAINNET_CRON_SECRET) list.push(["mainnet judge", `${mainnet}/api/cron/judge`, env.JUDGE_MAINNET_CRON_SECRET]);
   return list;
 }
 
@@ -121,8 +140,8 @@ async function page(env, subject, text, fetchImpl = fetch) {
 
 async function run(env, scheduledMs, fetchImpl = fetch) {
   const failed = [];
-  const called = passes(env);
-  if (called.length === 0) failed.push("no pass is configured (CRON_SECRET is not set on the Worker)");
+  const called = [...passes(env), ...judgePasses(env, scheduledMs)];
+  if (passes(env).length === 0) failed.push("no pass is configured (CRON_SECRET is not set on the Worker)");
   for (const [name, url, secret] of called) {
     let status = 0;
     let summary = "";
@@ -130,8 +149,8 @@ async function run(env, scheduledMs, fetchImpl = fetch) {
       const res = await fetchImpl(url, { headers: { authorization: `Bearer ${secret}`, "user-agent": "rap-budget-watch-worker" }, signal: AbortSignal.timeout(310_000) });
       status = res.status;
       const body = await res.json().catch(() => ({}));
-      const { ok, complete, budgets, errors, alerts, slices, failed: failedSlices, recorded, unreadable, refused } = body;
-      summary = JSON.stringify({ ok, complete, budgets, errors, alerts, slices, failed: failedSlices, recorded, unreadable, refused });
+      const { ok, complete, budgets, errors, alerts, slices, failed: failedSlices, recorded, unreadable, refused, disputed } = body;
+      summary = JSON.stringify({ ok, complete, budgets, errors, alerts, slices: Array.isArray(slices) ? slices.length : slices, failed: failedSlices, recorded, unreadable, refused, disputed });
     } catch (error) {
       summary = error instanceof Error ? error.name : "error";
     }
@@ -167,5 +186,5 @@ export default {
     return new Response("not found", { status: 404 });
   },
   // For the repository's tests only; the Workers runtime ignores it.
-  internals: { httpsOrigin, passes, monitors, shouldPage, page, run },
+  internals: { httpsOrigin, passes, judgePasses, monitors, shouldPage, page, run },
 };
