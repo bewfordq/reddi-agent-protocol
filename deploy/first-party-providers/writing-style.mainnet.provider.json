@@ -24,7 +24,7 @@
     "cooldownSeconds": 60
   },
   "budgets": {
-    "enabled": false
+    "enabled": true
   },
   "listing": {
     "capabilities": {

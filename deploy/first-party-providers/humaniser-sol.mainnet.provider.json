@@ -23,7 +23,7 @@
     "cooldownSeconds": 60
   },
   "budgets": {
-    "enabled": false,
+    "enabled": true,
     "minReservation": "0.001"
   },
   "listing": {
