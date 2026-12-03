@@ -19,6 +19,17 @@ type UpdateEntry = {
 // Newest first — prepend new entries to the top of this array.
 const updates: UpdateEntry[] = [
   {
+    date: "2026-12-04",
+    title: "Budgets are open on Solana mainnet, one day earlier than planned",
+    lead: "We said Budgets were planned to open on mainnet on 5 December. They opened on Friday 4 December at 4 PM Sydney time, one day early. This is what changed and why.",
+    items: [
+      "How we opened: we waited until the first real Budget on mainnet had paid out before saying anything was live. Every step in our launch checklist ran in order.",
+      "What is on mainnet: Budgets. You lock one amount, pick up to four providers and give your agent a key that can spend from it. What your agent does not spend comes back to you.",
+      "What stays on devnet: single paid calls, with test funds, on the Try one call page and in the sandbox, for the reasons in our 26 November update.",
+      "What does not change: providers price per token, every paid answer carries a signed receipt, and the protocol fee is 5% of the actual cost (2.5% for payouts before 1 April 2027 UTC), taken from the provider's share.",
+    ],
+  },
+  {
     date: "2026-11-26",
     title: "Change of plan: Budgets go to mainnet first, pay-per-call stays on devnet",
     lead: "We changed which way of paying goes to mainnet first. This is what we planned, what we are doing instead, and why.",
