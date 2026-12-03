@@ -7,7 +7,7 @@
     "explorerClusterParam": "mainnet"
   },
   "programs": {
-    "mainnetDeploymentStatusNote": "not_deployed",
+    "mainnetDeploymentStatusNote": "deployed",
     "mainnetDeploymentNote": "The V1 Pinocchio program (escrow, registry, rating, attestation, delivery check and pooled Budget in one program) deploys to the same id as devnet. Runbook section 5 sets mainnetDeploymentStatusNote to \"deployed\" once sections 3 and 4 have passed for this id; until then the resolver keeps the mainnet profile blocked and nothing signs against it.",
     "escrowProgramId": "DcfW3CxtZ6GnDU9xgA3sB7X4iFSvKRneYJ2Kvgdj5Ucu",
     "registryProgramId": "DcfW3CxtZ6GnDU9xgA3sB7X4iFSvKRneYJ2Kvgdj5Ucu",

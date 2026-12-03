@@ -1,3 +1,12 @@
+/** Mocks config/networks/mainnet.json as it stood before the 4 December 2026 deployment, to test the gate. */
+function mockUndeployedMainnetForQuasar() {
+  const real = jest.requireActual("@/config/networks/mainnet.json") as { programs: Record<string, string> };
+  jest.doMock("@/config/networks/mainnet.json", () => ({
+    __esModule: true,
+    default: { ...real, programs: { ...real.programs, mainnetDeploymentStatusNote: "not_deployed" } },
+  }));
+}
+
 describe("Quasar demo program target config", () => {
   const originalEnv = process.env;
   const QUASAR_PROGRAM_ID = "VYCbMszux9seLK2aXFZMECMBFURvfuJLXsXPmJS5igW";
@@ -5,10 +14,12 @@ describe("Quasar demo program target config", () => {
   const QUASAR_REPUTATION_PROGRAM_ID = "nb9rLVjoHMibsgfRGgKuPqm6M8GVcH9r6bYNfg7Yiy6";
   const QUASAR_ATTESTATION_PROGRAM_ID = "CRGsWWkptdxsH6N6aWAyahLbuMsT58yM624EopEsv1Ex";
   const LEGACY_ANCHOR_PROGRAM_ID = "DcfW3CxtZ6GnDU9xgA3sB7X4iFSvKRneYJ2Kvgdj5Ucu";
-  // config/networks/mainnet.json names the V1 release id (the same id as devnet) and records it as not deployed.
+  // config/networks/mainnet.json names the V1 release id (the same id as devnet). It records the 4 December 2026
+  // deployment; the blocked-mainnet tests below mock it back to not_deployed to test the gate.
   const MAINNET_PLACEHOLDER_PROGRAM_ID = "DcfW3CxtZ6GnDU9xgA3sB7X4iFSvKRneYJ2Kvgdj5Ucu";
 
   beforeEach(() => {
+    jest.dontMock("@/config/networks/mainnet.json");
     jest.resetModules();
     process.env = { ...originalEnv };
     delete process.env.NETWORK_PROFILE;
@@ -366,6 +377,7 @@ describe("Quasar demo program target config", () => {
   });
 
   it("marks the mainnet placeholder as not submission-ready", async () => {
+    mockUndeployedMainnetForQuasar();
     process.env.NETWORK_PROFILE = "mainnet";
 
     const { getNetworkProfile } = await import("@/lib/config/network");
@@ -383,6 +395,7 @@ describe("Quasar demo program target config", () => {
   });
 
   it("refuses a Quasar mainnet request by staying blocked instead of crashing module init", async () => {
+    mockUndeployedMainnetForQuasar();
     process.env.NETWORK_PROFILE = "mainnet";
     process.env.NEXT_PUBLIC_DEMO_PROGRAM_TARGET = "quasar";
 
@@ -402,6 +415,7 @@ describe("Quasar demo program target config", () => {
   });
 
   it("aliases every program id to the single placeholder program on the blocked mainnet profile", async () => {
+    mockUndeployedMainnetForQuasar();
     process.env.NETWORK_PROFILE = "mainnet";
 
     const { getNetworkProfile } = await import("@/lib/config/network");
@@ -425,6 +439,7 @@ describe("Quasar demo program target config", () => {
   });
 
   it("ignores per-program overrides on mainnet and keeps the registered (placeholder) set", async () => {
+    mockUndeployedMainnetForQuasar();
     // Mainnet fence (audit S2-claude-01): program ids come from config/networks/mainnet.json only.
     process.env.NETWORK_PROFILE = "mainnet";
     process.env.NEXT_PUBLIC_ESCROW_PROGRAM_ID = "EscrowMainnet1111111111111111111111111111111";
