@@ -8,11 +8,11 @@
   "executableHash": "7a7f8144cf3873d641e6091df1394b9f410a0df121ec7200624213cb838d00c4",
   "upgradeAuthority": "5CsBuTBFKu12JSs4CUbmv5MR218RYtNmAoQmLf5x3Hxe",
   "forbiddenAuthorities": [
-    "hbr2Fee3ewDbm33wTDrdEF3e7byNCzNgQ57CwJWaPtt"
+    "hbr2Fee3ewDbm33wTDrdEF3e7byNCzNgQ57CwJWaPtt",
+    "FSwX9xy7qrntCBPptig75JJLULs9BtMaRNickjoHaN5g",
+    "FNjFLZUP6EQup8XMSSfqo4Ecd7yfSWkLX7eG9qcv9TmM"
   ],
-  "forbiddenAuthoritiesNote": "Incomplete until deploy: add the Squads multisig account (not the vault) and the mainnet deployer. The check refuses this record until both are listed.",
-  "pauseGuardian": null,
-  "pauseGuardianNote": "null until runbook \u00a73a names the guardian; the deploy pull request sets it. With the key present the deployment check reads the pause account.",
+  "pauseGuardian": "5pyY8LDrgLWd7h8gxVFiV7PJyjJMW84TTcvtrJz2CooK",
   "buildRun": "https://github.com/nissan/reddi-agent-protocol/actions/runs/45950055341",
   "image": "solanafoundation/solana-verifiable-build:4.2.2",
   "imageDigest": "sha256:16053d845922e798ab1852d3fe222faf5a23eeb1db3a13d30b70d6b6e82184ae",
@@ -20,5 +20,6 @@
     "@redditech/x402-solana": "0.2.2",
     "@redditech/provider-kit": "0.4.2"
   },
-  "deployedSlot": null
+  "deployer": "FNjFLZUP6EQup8XMSSfqo4Ecd7yfSWkLX7eG9qcv9TmM",
+  "deployedSlot": 477141373
 }
