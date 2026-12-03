@@ -294,7 +294,7 @@ test('the pooled-Budget devnet record at 339ac70 is deployed and its mainnet rec
   for (const name of ['v1-devnet-64543ff.json', 'v1-mainnet-64543ff.json']) assert.equal(existsSync(path.join(root, 'config/releases', name)), false);
 });
 
-test('the emergency-pause records at 83045ee agree with each other and the mainnet one fails closed until deploy', () => {
+test('the emergency-pause records at 83045ee agree with each other and the mainnet one records the deploy', () => {
   const read = (name) => JSON.parse(readFileSync(path.join(root, 'config/releases', name), 'utf8'));
   const devnet = read('v1-devnet-83045ee.json');
   const mainnet = read('v1-mainnet-83045ee.json');
@@ -306,10 +306,12 @@ test('the emergency-pause records at 83045ee agree with each other and the mainn
     assert.equal(record.imageDigest, 'sha256:16053d845922e798ab1852d3fe222faf5a23eeb1db3a13d30b70d6b6e82184ae');
   }
   // Devnet was upgraded to this build in slot 527037337 (28 November 2026, Sydney) and init_pause
-  // named the devnet guardian straight after; mainnet is not deployed yet.
+  // named the devnet guardian straight after. Mainnet was deployed in slot 477141373 (4 December 2026,
+  // Sydney), handed to the vault, and created paused with the mainnet guardian through Squads.
   assert.equal(devnet.deployedSlot, 527037337);
   assert.equal(devnet.pauseGuardian, 'ENNsNkPGh2tBmjpNsE8iq5JoLeW72E2nprQL7rYVrMRb');
-  assert.equal(mainnet.deployedSlot, null);
+  assert.equal(mainnet.deployedSlot, 477141373);
+  assert.equal(mainnet.pauseGuardian, '5pyY8LDrgLWd7h8gxVFiV7PJyjJMW84TTcvtrJz2CooK');
   assert.equal(devnet.size, 206184);
   assert.equal(mainnet.size, 206120);
   // The mainnet build is the one the pause round reviewed.
@@ -328,7 +330,12 @@ test('the emergency-pause records at 83045ee agree with each other and the mainn
   assert.notEqual(devnet.executableHash, mainnet.executableHash);
   assert.equal(mainnet.upgradeAuthority, VAULT);
   assert.ok(mainnet.forbiddenAuthorities.includes(DEPLOYER), 'the devnet deployer must never control mainnet');
-  assert.deepEqual(recordProblems(mainnet), ['a mainnet record must list the multisig account and the deployer under forbiddenAuthorities']);
+  // The Squads multisig account (never an authority: only its vault is) and the single-use mainnet deployer.
+  for (const address of ['FSwX9xy7qrntCBPptig75JJLULs9BtMaRNickjoHaN5g', 'FNjFLZUP6EQup8XMSSfqo4Ecd7yfSWkLX7eG9qcv9TmM']) {
+    assert.ok(mainnet.forbiddenAuthorities.includes(address), `${address} must be forbidden`);
+  }
+  assert.equal(mainnet.deployer, 'FNjFLZUP6EQup8XMSSfqo4Ecd7yfSWkLX7eG9qcv9TmM');
+  assert.deepEqual(recordProblems(mainnet), []);
 });
 
 test('minimumPackages, when present, names @redditech packages and x.y.z versions', () => {
