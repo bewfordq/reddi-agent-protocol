@@ -1,11 +1,21 @@
 import { Connection, Keypair } from "@solana/web3.js";
 
+/** Mocks config/networks/mainnet.json as it stood before the 4 December 2026 deployment, to test the gate. */
+function mockUndeployedMainnet() {
+  const real = jest.requireActual("@/config/networks/mainnet.json") as { programs: Record<string, string> };
+  jest.doMock("@/config/networks/mainnet.json", () => ({
+    __esModule: true,
+    default: { ...real, programs: { ...real.programs, mainnetDeploymentStatusNote: "not_deployed" } },
+  }));
+}
+
 describe("server-side operator signers honour the profile submission gate", () => {
   const originalEnv = process.env;
   const operatorSecret = JSON.stringify(Array.from(Keypair.generate().secretKey));
   const specialistWallet = Keypair.generate().publicKey.toBase58();
 
   beforeEach(() => {
+    jest.dontMock("@/config/networks/mainnet.json");
     jest.resetModules();
     process.env = { ...originalEnv };
     delete process.env.NETWORK_PROFILE;
@@ -24,6 +34,7 @@ describe("server-side operator signers honour the profile submission gate", () =
   });
 
   it("refuses the onboarding attestation submit on a blocked profile without signing", async () => {
+    mockUndeployedMainnet();
     process.env.NETWORK_PROFILE = "mainnet";
 
     const { submitOnchainOnboardingAttestation } = await import("@/lib/onboarding/onchain-attestation");
@@ -34,6 +45,7 @@ describe("server-side operator signers honour the profile submission gate", () =
   });
 
   it("refuses a reputation commit on a blocked profile without signing", async () => {
+    mockUndeployedMainnet();
     process.env.NETWORK_PROFILE = "mainnet";
 
     const { commitReputationRating } = await import("@/lib/onboarding/reputation-signal");
@@ -45,6 +57,7 @@ describe("server-side operator signers honour the profile submission gate", () =
   });
 
   it("refuses a reputation reveal on a blocked profile without signing", async () => {
+    mockUndeployedMainnet();
     process.env.NETWORK_PROFILE = "mainnet";
 
     const { revealReputationRating } = await import("@/lib/onboarding/reputation-signal");

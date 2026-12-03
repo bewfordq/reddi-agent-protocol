@@ -70,31 +70,40 @@ describe("mainnet profile unblocks only on a recorded deployment (#1151)", () =>
     process.env = originalEnv;
   });
 
-  it("names the V1 release id with PER fallback off, and stays blocked while not_deployed", async () => {
+  it("names the V1 release id with PER fallback off, and records the 4 December 2026 deployment", async () => {
     const mainnet = (await import("@/config/networks/mainnet.json")).default as {
       programs: Record<string, string>;
       features: { allowPerFallback: boolean };
     };
     expect(mainnet.programs.escrowProgramId).toBe("DcfW3CxtZ6GnDU9xgA3sB7X4iFSvKRneYJ2Kvgdj5Ucu");
-    expect(mainnet.programs.mainnetDeploymentStatusNote).toBe("not_deployed");
+    expect(mainnet.programs.mainnetDeploymentStatusNote).toBe("deployed");
     expect(mainnet.features.allowPerFallback).toBe(false);
 
     const { getNetworkProfile, MAINNET_DEPLOYMENT_RECORDED } = await import("@/lib/config/network");
     const profile = getNetworkProfile();
-    expect(MAINNET_DEPLOYMENT_RECORDED).toBe(false);
-    expect(profile.programs.submissionReady).toBe(false);
-    expect(profile.programs.deploymentStatus).toBe("mainnet-not-deployed");
+    expect(MAINNET_DEPLOYMENT_RECORDED).toBe(true);
+    expect(profile.programs.submissionReady).toBe(true);
+    expect(profile.programs.deploymentStatus).toBe("mainnet-deployed");
     expect(profile.features.allowPerFallback).toBe(false);
   });
 
-  async function withDeployedRecord() {
+  async function withRecord(status: string) {
     const real = jest.requireActual("@/config/networks/mainnet.json") as { programs: Record<string, string> };
     jest.doMock("@/config/networks/mainnet.json", () => ({
       __esModule: true,
-      default: { ...real, programs: { ...real.programs, mainnetDeploymentStatusNote: "deployed" } },
+      default: { ...real, programs: { ...real.programs, mainnetDeploymentStatusNote: status } },
     }));
     return import("@/lib/config/network");
   }
+  const withDeployedRecord = () => withRecord("deployed");
+
+  it("stays blocked while mainnet.json says not_deployed", async () => {
+    const { getNetworkProfile, MAINNET_DEPLOYMENT_RECORDED } = await withRecord("not_deployed");
+    const profile = getNetworkProfile();
+    expect(MAINNET_DEPLOYMENT_RECORDED).toBe(false);
+    expect(profile.programs.submissionReady).toBe(false);
+    expect(profile.programs.deploymentStatus).toBe("mainnet-not-deployed");
+  });
 
   it("is submission-ready once mainnet.json records the deployment", async () => {
     const { getNetworkProfile, MAINNET_DEPLOYMENT_RECORDED } = await withDeployedRecord();
@@ -121,7 +130,7 @@ describe("mainnet profile unblocks only on a recorded deployment (#1151)", () =>
   it("does not take the deployment from the environment", async () => {
     process.env.MAINNET_DEPLOYMENT_STATUS_NOTE = "deployed";
     process.env.mainnetDeploymentStatusNote = "deployed";
-    const { getNetworkProfile } = await import("@/lib/config/network");
+    const { getNetworkProfile } = await withRecord("not_deployed");
     expect(getNetworkProfile().programs.submissionReady).toBe(false);
   });
 

@@ -57,7 +57,9 @@ describe("mainnet network fence", () => {
     const profile = getNetworkProfile();
     expect(profile.name).toBe("mainnet");
     expect(profile.programs.escrowProgramId).toBe(registered.programs.escrowProgramId);
-    expect(profile.programs.submissionReady).toBe(false);
+    // Mainnet is deployed (4 December 2026): the server-only DEMO_* value is never read, so the profile stays
+    // ready; a public override is refused and marks the profile not ready, without echoing the value.
+    expect(profile.programs.submissionReady).toBe(key === "DEMO_ESCROW_PROGRAM_ID");
     expect(JSON.stringify(profile.programs.knownGaps)).not.toContain(OTHER_PROGRAM);
   });
 

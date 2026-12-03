@@ -1,7 +1,17 @@
+/** Mocks config/networks/mainnet.json as it stood before the 4 December 2026 deployment, to test the gate. */
+function mockUndeployedMainnetForAlignment() {
+  const real = jest.requireActual("@/config/networks/mainnet.json") as { programs: Record<string, string> };
+  jest.doMock("@/config/networks/mainnet.json", () => ({
+    __esModule: true,
+    default: { ...real, programs: { ...real.programs, mainnetDeploymentStatusNote: "not_deployed" } },
+  }));
+}
+
 describe("program/network alignment", () => {
   const QUASAR_ESCROW_PROGRAM_ID = "VYCbMszux9seLK2aXFZMECMBFURvfuJLXsXPmJS5igW";
 
   beforeEach(() => {
+    jest.dontMock("@/config/networks/mainnet.json");
     jest.resetModules();
     delete process.env.NETWORK_PROFILE;
     delete process.env.NEXT_PUBLIC_NETWORK_PROFILE;
@@ -47,6 +57,7 @@ describe("program/network alignment", () => {
   });
 
   it("exports mainnet placeholder metadata as blocked rather than ready", async () => {
+    mockUndeployedMainnetForAlignment();
     process.env.NETWORK_PROFILE = "mainnet";
 
     const { PROGRAM_SUBMISSION_READY, PROGRAM_KNOWN_GAPS } = await import("@/lib/program");
@@ -56,6 +67,7 @@ describe("program/network alignment", () => {
   });
 
   it("blocks wallet submission on the undeployed mainnet profile", async () => {
+    mockUndeployedMainnetForAlignment();
     process.env.NETWORK_PROFILE = "mainnet";
 
     const { SUBMISSION_BLOCKED, SUBMISSION_BLOCKED_REASON, PROGRAM_DEPLOYMENT_STATUS } =
@@ -82,8 +94,8 @@ describe("program/network alignment", () => {
 
     const { SUBMISSION_BLOCKED, PROGRAM_DEPLOYMENT_STATUS } = await import("@/lib/program");
 
-    expect(PROGRAM_DEPLOYMENT_STATUS).toBe("mainnet-not-deployed");
-    expect(SUBMISSION_BLOCKED).toBe(true);
+    expect(PROGRAM_DEPLOYMENT_STATUS).toBe("mainnet-deployed");
+    expect(SUBMISSION_BLOCKED).toBe(false);
   });
 
   it("prefers the build-time mirror over a stale NEXT_PUBLIC_NETWORK_PROFILE", async () => {
@@ -92,8 +104,8 @@ describe("program/network alignment", () => {
 
     const { SUBMISSION_BLOCKED, PROGRAM_DEPLOYMENT_STATUS } = await import("@/lib/program");
 
-    expect(PROGRAM_DEPLOYMENT_STATUS).toBe("mainnet-not-deployed");
-    expect(SUBMISSION_BLOCKED).toBe(true);
+    expect(PROGRAM_DEPLOYMENT_STATUS).toBe("mainnet-deployed");
+    expect(SUBMISSION_BLOCKED).toBe(false);
   });
 
   it("lets the server-only NETWORK_PROFILE selector outrank both public keys", async () => {
@@ -103,8 +115,8 @@ describe("program/network alignment", () => {
 
     const { SUBMISSION_BLOCKED, PROGRAM_DEPLOYMENT_STATUS } = await import("@/lib/program");
 
-    expect(PROGRAM_DEPLOYMENT_STATUS).toBe("mainnet-not-deployed");
-    expect(SUBMISSION_BLOCKED).toBe(true);
+    expect(PROGRAM_DEPLOYMENT_STATUS).toBe("mainnet-deployed");
+    expect(SUBMISSION_BLOCKED).toBe(false);
   });
 
   it("falls back to the build-time mirror when no runtime selector is set", async () => {
@@ -112,8 +124,8 @@ describe("program/network alignment", () => {
 
     const { SUBMISSION_BLOCKED, PROGRAM_DEPLOYMENT_STATUS } = await import("@/lib/program");
 
-    expect(PROGRAM_DEPLOYMENT_STATUS).toBe("mainnet-not-deployed");
-    expect(SUBMISSION_BLOCKED).toBe(true);
+    expect(PROGRAM_DEPLOYMENT_STATUS).toBe("mainnet-deployed");
+    expect(SUBMISSION_BLOCKED).toBe(false);
   });
 
   it("keeps wallet submission enabled on the local Surfpool profile", async () => {
@@ -148,6 +160,7 @@ describe("program/network alignment", () => {
   });
 
   it("labels the block by its mainnet cause only on the undeployed mainnet profile", async () => {
+    mockUndeployedMainnetForAlignment();
     process.env.NETWORK_PROFILE = "mainnet";
 
     const { SUBMISSION_BLOCKED, SUBMISSION_BLOCKED_LABEL } = await import("@/lib/program");
