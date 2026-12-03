@@ -81,7 +81,7 @@ for (const name of (Object.keys(PROVIDERS) as ProviderName[]).filter((n) => !isA
     assert.equal(mainnet.provider.config.network, "solana-mainnet-beta");
   });
 
-  test(`${name} takes Budget calls on devnet with the RAP judge, and none on mainnet until the program is deployed there`, () => {
+  test(`${name} takes Budget calls on devnet with the RAP judge, and judge-free Budget calls on mainnet`, () => {
     const devnet = loadProvider(name, env(name), () => pool);
     assert.ok(devnet.ok, devnet.ok ? "" : devnet.message);
     assert.equal(devnet.provider.config.budgets.enabled, true);
@@ -89,7 +89,8 @@ for (const name of (Object.keys(PROVIDERS) as ProviderName[]).filter((n) => !isA
     assert.match(devnet.provider.config.name, /^RAP /);
     const mainnet = loadProvider(name, env(name, { PROVIDERS_NETWORK: "mainnet" }), () => pool);
     assert.ok(mainnet.ok, mainnet.ok ? "" : mainnet.message);
-    assert.equal(mainnet.provider.config.budgets.enabled, false);
+    assert.equal(mainnet.provider.config.budgets.enabled, true);
+    assert.deepEqual(mainnet.provider.config.budgets.acceptedJudges, []);
   });
 }
 
@@ -105,7 +106,8 @@ for (const name of AUDD_NAMES) {
     assert.equal(c.terms.price.currency, "AUDD");
     assert.equal(c.terms.mint!.toBase58(), "AUDDttiEpCydTm7joUMbYddm72jAWXZnCpPZtDoxqBSw");
     assert.match(c.name, /^RAP .* \(AUDD\)$/);
-    assert.equal(c.budgets.enabled, false);
+    assert.equal(c.budgets.enabled, true);
+    assert.deepEqual(c.budgets.acceptedJudges, []);
     // Same model and limits as the USDC provider it prices in AUDD.
     const usdc = loadProvider(usdcName, env(usdcName, { PROVIDERS_NETWORK: "mainnet" }), () => pool);
     assert.ok(usdc.ok);
@@ -129,7 +131,8 @@ for (const name of SOL_NAMES) {
     assert.equal(c.terms.mint, null);
     assert.equal(c.sessions.enabled, false);
     assert.match(c.name, /^RAP .* \(SOL\)$/);
-    assert.equal(c.budgets.enabled, false);
+    assert.equal(c.budgets.enabled, true);
+    assert.deepEqual(c.budgets.acceptedJudges, []);
     // A slice of at least 0.001 SOL, not the default 0.10.
     assert.equal(c.budgets.minReservationBaseUnits, 1_000_000n);
     const usdc = loadProvider(usdcName, env(usdcName, { PROVIDERS_NETWORK: "mainnet" }), () => pool);
