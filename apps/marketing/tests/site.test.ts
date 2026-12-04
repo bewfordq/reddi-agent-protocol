@@ -50,4 +50,5 @@ test("origin: the home page credits the Colosseum Frontier Hackathon and links i
   const { readFileSync } = await import("node:fs");
   const home = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
   assert.match(home, /href=\{COLOSSEUM_PLAYLIST_URL\}/);
+  assert.match(home, /href=\{COLOSSEUM_PROJECT_URL\}/);
 });

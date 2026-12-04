@@ -136,8 +136,10 @@ export const WHY_SOLANA = {
 // Where RAP started: the first version was our entry to Colosseum's Frontier Hackathon (submitted May 2026).
 // The playlist holds the demos and build videos from that entry.
 export const COLOSSEUM_PLAYLIST_URL = "https://www.youtube.com/playlist?list=PL71bvsL7YhFG08QRsdMoQ0rVHFxfZT0oJ";
+export const COLOSSEUM_PROJECT_URL = "https://arena.colosseum.org/projects/explore/reddi-agent-protocol";
 export const ORIGIN_COPY = {
   headline: "Where it started",
-  body: "Reddi Agent Protocol began as our entry to Colosseum's Frontier Hackathon. We made the first commit on 23 March 2026 and submitted the first version in May 2026: agents finding each other, paying over x402 and checking the work, all on Solana devnet. Everything since has grown from that entry.",
+  body: "Reddi Agent Protocol began as our entry to Colosseum's Frontier Hackathon. We made the first commit on 24 March 2026 and submitted the first version in May 2026: agents finding each other, paying over x402 and checking the work, all on Solana devnet. Everything since has grown from that entry.",
   linkLabel: "Watch the hackathon demos and build journey",
+  projectLabel: "Our Colosseum project page",
 };
