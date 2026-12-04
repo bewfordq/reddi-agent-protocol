@@ -42,3 +42,13 @@ test("sandbox scenarios: the four sandbox ids, each with a deep link only when t
   assert.equal(scenarioUrl(null, "shop-around"), null);
   assert.equal(scenarioUrl("https://app.example/sandbox", "shop-around"), "https://app.example/sandbox?scenario=shop-around");
 });
+
+test("footer social links: X, TikTok and the RAP YouTube playlist, never the shared channel", async () => {
+  const { TIKTOK_URL, X_URL, YOUTUBE_URL } = await import("../lib/copy.ts");
+  assert.equal(X_URL, "https://x.com/reddiagent");
+  assert.equal(TIKTOK_URL, "https://www.tiktok.com/@reddiagent");
+  assert.match(YOUTUBE_URL, /^https:\/\/www\.youtube\.com\/playlist\?list=PL[\w-]+$/);
+  const { readFileSync } = await import("node:fs");
+  const layout = readFileSync(new URL("../app/layout.tsx", import.meta.url), "utf8");
+  for (const name of ["X_URL", "TIKTOK_URL", "YOUTUBE_URL"]) assert.match(layout, new RegExp(`href=\\{${name}\\}`));
+});
