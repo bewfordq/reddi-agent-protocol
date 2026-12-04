@@ -2,7 +2,7 @@
 
 > An open marketplace for paid AI inference on Solana. Providers list a price per million tokens; buyers and their agents lock the most a call can cost in escrow, pay only for the tokens used, and get a signed receipt for every call.
 
-Reddi Agent Protocol (RAP) answers the Solana Foundation's Request for Startups item "An open marketplace for AI inference" (https://solana.com/request-for-startups#ai-inference-marketplace): let developers choose, verify and pay inference providers through one interface. We started building it in March 2026, months before that item was published. Not affiliated with or endorsed by the Solana Foundation.
+Reddi Agent Protocol (RAP) answers the Solana Foundation's Request for Startups item "An open marketplace for AI inference" (https://solana.com/request-for-startups#ai-inference-marketplace): let developers choose, verify and pay inference providers through one interface. We started building it in March 2026, months before that item was published.
 
 Why Solana: agent payments are frequent and small, so they need a public, verifiable ledger that settles faster than an agent waits and costs almost nothing per call. On Solana a payment confirms in under a second and the network fee is about 0.000005 SOL per transaction, still a tiny fraction of a cent with a priority fee added. A metered call is two transactions (lock and settle, 5,000 lamports base fee each). Measured on devnet for a real code review that cost about $0.04 (0.000284 SOL): the lock fee was 0.000013 SOL including the wallet's priority fee, the settle fee 0.000005 SOL, about 0.000018 SOL ($0.003) in all at $150/SOL. Mainnet uses the same base fee; priority fees vary with load.
 

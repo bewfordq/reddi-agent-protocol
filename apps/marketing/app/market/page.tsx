@@ -57,7 +57,7 @@ export default function Market() {
         {RFS_MAP.map((m) => <li key={m.rfs}><b>&ldquo;{m.rfs}&rdquo;</b><span>{m.ours}</span></li>)}
       </ul>
       <Facts items={BUILD_HISTORY} />
-      <p className="small muted">The RFS publication date is from <a href={RFS.publishedSource.url} rel="noopener noreferrer">{RFS.publishedSource.label} ↗</a>. Reddi Agent Protocol is an independent project. It is not affiliated with or endorsed by the Solana Foundation.</p>
+      <p className="small muted">The RFS publication date is from <a href={RFS.publishedSource.url} rel="noopener noreferrer">{RFS.publishedSource.label} ↗</a>.</p>
 
       <h2>1. Why a one-cent payment works on Solana</h2>
       <p>Agents pay often and in small amounts, and both sides need a record they can check later, so the payments belong on a public ledger. That ledger has to settle faster than an agent waits for an answer, and cost little enough that a provider still earns on a one-cent call and the buyer still saves by paying per call.</p>

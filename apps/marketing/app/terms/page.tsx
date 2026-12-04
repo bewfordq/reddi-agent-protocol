@@ -18,7 +18,7 @@ export default function Terms() {
       <h2>Plans can change</h2>
       <p>Anything described as being built or planned may change or not ship. The status page says what exists today.</p>
       <h2>Other sites</h2>
-      <p>Links to GitHub, X and Solana lead to services with their own terms. Reddi Agent Protocol is an independent project and is not affiliated with or endorsed by the Solana Foundation.</p>
+      <p>Links to GitHub, X and Solana lead to services with their own terms.</p>
     </main>
   );
 }
