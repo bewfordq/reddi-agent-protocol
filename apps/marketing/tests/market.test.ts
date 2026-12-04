@@ -59,7 +59,7 @@ test('the page is anchored on the Solana RFS item, quoted and linked', () => {
   const page = readFileSync(join(import.meta.dirname, '..', 'app', 'market', 'page.tsx'), 'utf8');
   assert.equal(RFS.url, 'https://solana.com/request-for-startups#ai-inference-marketplace');
   assert.match(page, /RFS\.thesis/);
-  assert.match(page, /not affiliated with or endorsed by the Solana Foundation/);
+  assert.doesNotMatch(page, /not affiliated|endorsed by the Solana Foundation/i);
   for (const m of RFS_MAP) assert.ok(RFS.thesis.includes(m.rfs) || RFS.whyNow.includes(m.rfs) || m.rfs === 'reputation', m.rfs);
 });
 

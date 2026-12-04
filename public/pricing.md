@@ -2,7 +2,7 @@
 
 > Providers set a price per million tokens. Buyers lock the most a call can cost, pay only for the tokens actually used, and get the rest back. A planned protocol fee of 5% (2.5% at the launch rate) comes out of the provider's share; buyers pay nothing on top.
 
-Reddi Agent Protocol (RAP) is an open marketplace for paid AI inference on Solana, answering the Solana Foundation's Request for Startups item "An open marketplace for AI inference" (https://solana.com/request-for-startups#ai-inference-marketplace). Not affiliated with or endorsed by the Solana Foundation. Payments prove transfer; RAP Assurance proves paid work.
+Reddi Agent Protocol (RAP) is an open marketplace for paid AI inference on Solana, answering the Solana Foundation's Request for Startups item "An open marketplace for AI inference" (https://solana.com/request-for-startups#ai-inference-marketplace). Payments prove transfer; RAP Assurance proves paid work.
 
 ## Why Solana
 
