@@ -34,6 +34,22 @@ export class UpstreamError extends Error {
   }
 }
 
+/**
+ * OpenAI's own API refuses `max_tokens` on its current models (400) and takes
+ * `max_completion_tokens`; other OpenAI-compatible servers keep `max_tokens`.
+ */
+export function openAiBody(baseUrl: string, request: UpstreamRequest): Record<string, unknown> {
+  let host = "";
+  try {
+    host = new URL(baseUrl).hostname;
+  } catch {
+    // Not a URL: send the request as it is.
+  }
+  if (host !== "api.openai.com") return { ...request, stream: false };
+  const { max_tokens, ...rest } = request;
+  return { ...rest, max_completion_tokens: max_tokens, stream: false };
+}
+
 export function createOpenAiCompatibleUpstream(options: { baseUrl: string; apiKey?: string; timeoutMs?: number; fetchImpl?: FetchLike }): Upstream {
   const fetchImpl = options.fetchImpl ?? (fetch as unknown as FetchLike);
   return {
@@ -43,7 +59,7 @@ export function createOpenAiCompatibleUpstream(options: { baseUrl: string; apiKe
         response = await fetchImpl(`${options.baseUrl}/chat/completions`, {
           method: "POST",
           headers: { "content-type": "application/json", ...(options.apiKey ? { authorization: `Bearer ${options.apiKey}` } : {}) },
-          body: JSON.stringify({ ...request, stream: false }),
+          body: JSON.stringify(openAiBody(options.baseUrl, request)),
           signal: AbortSignal.timeout(options.timeoutMs ?? 120_000),
         });
       } catch {
