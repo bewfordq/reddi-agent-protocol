@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import BudgetConsole from "@/components/budget/BudgetConsole";
+import { appNetwork } from "@/lib/config/launch-stage";
 
 export const metadata: Metadata = {
   title: "Give your agent a budget",
@@ -31,7 +32,11 @@ export default function BudgetPage() {
               </li>
             ))}
           </ol>
-          <p className="mt-4 text-sm text-gray-400" data-testid="budget-boundary">Runs on Solana devnet: test tokens have no value. Mainnet is coming soon.</p>
+          <p className="mt-4 text-sm text-gray-400" data-testid="budget-boundary">
+            {appNetwork() === "mainnet"
+              ? "Runs on Solana mainnet: a Budget locks real funds from your wallet."
+              : "Runs on Solana devnet: test tokens have no value. Mainnet is coming soon."}
+          </p>
         </header>
 
         <BudgetConsole />
