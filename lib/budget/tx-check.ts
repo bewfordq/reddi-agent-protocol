@@ -53,6 +53,16 @@ export type ExpectedOpen = {
 
 const ZERO = new PublicKey(new Uint8Array(32)).toBase58();
 
+/**
+ * A little-endian u64 and u32 read without Buffer's BigInt methods: the
+ * browser bundle's Buffer polyfill has no `readBigUInt64LE`, so the page's
+ * check threw before every wallet signature on the first mainnet open
+ * (4 Dec 2026). A DataView works the same in Node and every browser.
+ */
+const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+const u64At = (bytes: Uint8Array, offset: number): bigint => view(bytes).getBigUint64(offset, true);
+const u32At = (bytes: Uint8Array, offset: number): number => view(bytes).getUint32(offset, true);
+
 /** The most priority fee the page lets a Budget transaction ask the wallet for: 0.001 SOL. */
 export const MAX_PRIORITY_FEE_LAMPORTS = BigInt(1_000_000);
 
@@ -63,8 +73,8 @@ function computeBudgetProblem(tx: Transaction): string | undefined {
   for (const ix of tx.instructions) {
     if (!ix.programId.equals(ComputeBudgetProgram.programId)) continue;
     const data = Buffer.from(ix.data);
-    if (data[0] === 2 && data.length === 5) limit = BigInt(data.readUInt32LE(1));
-    else if (data[0] === 3 && data.length === 9) price = data.readBigUInt64LE(1);
+    if (data[0] === 2 && data.length === 5) limit = BigInt(u32At(data, 1));
+    else if (data[0] === 3 && data.length === 9) price = u64At(data, 1);
     else return "it changes fee settings the page does not use";
   }
   if ((limit * price) / BigInt(1_000_000) > MAX_PRIORITY_FEE_LAMPORTS) return "it asks for a priority fee above 0.001 SOL";
@@ -100,7 +110,7 @@ export function checkBudgetTransaction(
   const disc = BUDGET_DISCRIMINATORS[o.mint ? "global:open_token_budget" : "global:open_budget"];
   if (data.length !== 129 + 32 * BUDGET_ALLOWLIST_LEN || !disc.every((b, i) => data[i] === b)) return "it is not a Budget open";
   if (data.subarray(8, 24).toString("hex") !== o.nonce) return "it opens another Budget";
-  if (data.readBigUInt64LE(112) !== o.total) return "it locks a different amount";
+  if (u64At(data, 112) !== o.total) return "it locks a different amount";
   // The spender may waive only on a Budget the payer chose to open without a judge: each provider is then paid on completion (`./release`).
   const waives = (data[128] & BUDGET_FLAG_SPENDER_WAIVES) !== 0;
   if (waives !== (o.releaseOnCompletion === true)) return waives ? "it lets the agent approve what providers post" : "it holds what providers post although you chose no judge";
