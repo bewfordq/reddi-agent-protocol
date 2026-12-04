@@ -4,7 +4,7 @@ import Scenarios from '../components/Scenarios';
 import Signup from '../components/Signup';
 import StatusLedger from '../components/StatusLedger';
 import XFeed from '../components/XFeed';
-import { APP_URL, DEV_LINKS, FAQ, GITHUB_URL, LAUNCH_OFFER, LAYERS, RFS_URL, STAGE, STEPS, WHY_SOLANA } from '../lib/copy';
+import { APP_URL, COLOSSEUM_PLAYLIST_URL, DEV_LINKS, FAQ, GITHUB_URL, LAUNCH_OFFER, LAYERS, ORIGIN_COPY, RFS_URL, STAGE, STEPS, WHY_SOLANA } from '../lib/copy';
 import { SIGNUP_COPY } from '../lib/newsletter/copy';
 import { pageMetadata } from '../lib/metadata';
 import { sandboxUrl } from '../lib/sandbox';
@@ -96,7 +96,7 @@ export default function Home() {
       </section>
 
       <section className="section wrap feed-section">
-        <div><p className="eyebrow">08 / FOLLOW THE BUILD</p><h2>Built in public.</h2><p>We post what shipped, what broke and what is next. Short demos and walkthrough videos will land here first.</p></div>
+        <div><p className="eyebrow">08 / FOLLOW THE BUILD</p><h2>Built in public.</h2><p>We post what shipped, what broke and what is next. Short demos and walkthrough videos will land here first.</p><h3>{ORIGIN_COPY.headline}</h3><p>{ORIGIN_COPY.body}</p><p><a className="text-link" href={COLOSSEUM_PLAYLIST_URL} rel="noopener noreferrer">{ORIGIN_COPY.linkLabel} ↗</a></p></div>
         <XFeed />
       </section>
 

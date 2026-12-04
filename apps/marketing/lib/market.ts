@@ -150,6 +150,7 @@ export const RFS = {
 export const BUILD_HISTORY: Figure[] = [
   { value: '23 Mar 2026', label: 'First commit of Reddi Agent Protocol, 7½ months before the RFS', asOf: 'public git history', source: { label: 'GitHub', url: 'https://github.com/nissan/reddi-agent-protocol/commits/main?since=2026-03-23&until=2026-03-24' } },
   { value: '5 Apr 2026', label: 'Our x402 payment library for Solana started', asOf: 'public git history', source: { label: 'GitHub', url: 'https://github.com/nissan/reddi-agent-protocol/commits/main/packages/x402-solana' } },
+  { value: 'May 2026', label: 'First version submitted to Colosseum\'s Frontier Hackathon, where RAP started', asOf: 'hackathon demo videos', source: { label: 'YouTube playlist', url: 'https://www.youtube.com/playlist?list=PL71bvsL7YhFG08QRsdMoQ0rVHFxfZT0oJ' } },
   { value: '899', label: 'Commits made before the RFS was published', asOf: 'to 9 Nov 2026', source: { label: 'GitHub', url: 'https://github.com/nissan/reddi-agent-protocol/commits/main?until=2026-11-09' } },
 ];
 
