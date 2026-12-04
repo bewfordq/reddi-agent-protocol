@@ -201,6 +201,14 @@ const STATE_LABEL: Record<Slice["state"], string> = {
 
 class RefusedTransaction extends Error {}
 
+/** What actually failed, shown after the plain message so a failed open can be diagnosed (launch day, 4 Dec 2026). */
+function failureDetail(error: unknown): string {
+  console.error("Budget transaction failed", error);
+  const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  const short = text.replace(/\s+/g, " ").trim().slice(0, 200);
+  return short ? ` Detail: ${short}` : "";
+}
+
 export default function BudgetConsole() {
   const { publicKey, signMessage, signTransaction } = useWallet();
   const [offer, setOffer] = useState<Offer | null>(null);
@@ -429,7 +437,7 @@ export default function BudgetConsole() {
           ? `The page stopped before your wallet signed: ${error.message}. Nothing was locked; reload and try again.`
           : isPausedError(error)
             ? `${PAUSED_MESSAGE} Nothing was locked.`
-            : `The wallet did not sign, or ${CHAIN} did not take the transaction. Nothing was locked.`,
+            : `The wallet did not sign, or ${CHAIN} did not take the transaction. Nothing was locked.${failureDetail(error)}`,
       );
     } finally {
       setBusy(null);
@@ -504,7 +512,7 @@ export default function BudgetConsole() {
       setMessage(
         error instanceof RefusedTransaction
           ? `The page stopped before your wallet signed: ${error.message}. Nothing changed.`
-          : `The wallet did not sign, or ${CHAIN} did not take the transaction. Nothing changed.`,
+          : `The wallet did not sign, or ${CHAIN} did not take the transaction. Nothing changed.${failureDetail(error)}`,
       );
     } finally {
       setBusy(null);
