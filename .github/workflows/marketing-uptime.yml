@@ -25,8 +25,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       ISSUE_TITLE: "Marketing site check is failing"
-      # Change to mainnet in the pull request that switches the app to mainnet.
-      APP_EXPECTED_NETWORK: devnet
+      # The app went to mainnet on 4 December 2026; its sandbox pages redirect to the devnet app.
+      APP_EXPECTED_NETWORK: mainnet
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Checkout

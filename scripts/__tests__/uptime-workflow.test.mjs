@@ -75,3 +75,57 @@ test('the app check fails when the Budget watcher is stale or not set up', () =>
   assert.equal(unset.status, 1);
   assert.match(unset.stderr, /budget_custody_not_configured/);
 });
+
+// A mainnet app and the devnet app it sends sandbox pages to (proxy.ts, #1203).
+const mainnetStub = ({ sandboxStatus = 307, sandboxTarget = 'devnet', devnetGenesis = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' } = {}) => `
+import http from 'node:http';
+const GENESIS = { mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', devnet: ${JSON.stringify(devnetGenesis)} };
+const serve = (name, handlePage) => {
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      const json = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+      const self = 'http://127.0.0.1:' + server.address().port;
+      if (req.url === '/api/rpc') return req.headers.origin === self ? json(200, { result: GENESIS[name] }) : json(403, {});
+      if (req.url === '/api/cron/budget-watch/health') return json(200, { ok: true, lastCompletePassAgeSeconds: 9 });
+      handlePage(req, res);
+    });
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
+};
+const devnet = await serve('devnet', (req, res) => { res.writeHead(200); res.end('ok'); });
+const devnetOrigin = 'http://127.0.0.1:' + devnet.address().port;
+const mainnet = await serve('mainnet', (req, res) => {
+  if (req.url === '/sandbox') {
+    const target = ${JSON.stringify(sandboxTarget)} === 'devnet' ? devnetOrigin : ${JSON.stringify(sandboxTarget)};
+    res.writeHead(${sandboxStatus}, ${sandboxStatus} === 307 ? { location: target + '/sandbox' } : {});
+    return res.end();
+  }
+  res.writeHead(200); res.end('ok');
+});
+process.env.APP_ORIGIN = 'http://127.0.0.1:' + mainnet.address().port;
+process.env.DEVNET_APP_ORIGIN = devnetOrigin;
+process.env.APP_EXPECTED_NETWORK = 'mainnet';
+process.on('exit', () => { mainnet.close(); devnet.close(); });
+await import(${JSON.stringify(path.join(root, 'scripts/app-live-check.mjs'))});
+mainnet.close(); devnet.close();
+`;
+const runMainnet = (opts) => spawnSync(process.execPath, ['--input-type=module', '-e', mainnetStub(opts)], { encoding: 'utf8', timeout: 30_000 });
+
+test('a mainnet app passes when /sandbox redirects to a working devnet app', () => {
+  const run = runMainnet();
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /RPC proxy on mainnet, sandbox on .* \(devnet\)/);
+});
+
+test('a mainnet app fails when /sandbox is served, sent elsewhere, or the devnet app is not on devnet', () => {
+  const served = runMainnet({ sandboxStatus: 200 });
+  assert.equal(served.status, 1);
+  assert.match(served.stderr, /\/sandbox: status 200, expected 307/);
+  const elsewhere = runMainnet({ sandboxTarget: 'https://example.com' });
+  assert.equal(elsewhere.status, 1);
+  assert.match(elsewhere.stderr, /to https:\/\/example\.com\/sandbox, expected 307/);
+  const wrongNet = runMainnet({ devnetGenesis: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d' });
+  assert.equal(wrongNet.status, 1);
+  assert.match(wrongNet.stderr, /127\.0\.0\.1:\d+\/api\/rpc: genesis 5eykt.* is not devnet/);
+});
