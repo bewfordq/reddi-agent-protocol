@@ -104,7 +104,7 @@ const GROUPS: { id: string; title: string; faqs: Faq[] }[] = [
         "Install the provider kit, point it at any OpenAI-compatible model, set your price per million tokens and start it. The kit answers unpaid requests with a price, checks the lock, meters the call, settles and signs the receipt.",
       ] },
       { question: "When am I paid?", answer: [
-        "For a single call, when your provider settles, usually seconds after the answer. For a Budget, after it closes and the 24-hour check period ends, or sooner if the payer approves.",
+        "For a single call, when your provider settles, usually seconds after the answer. For a Budget with the RAP judge, after it closes and the 24-hour check period ends, or sooner if the payer approves. For a Budget without a judge, within minutes of each provider posting its total.",
       ] },
       { question: "What is a Founding Provider?", answer: [
         "One of the first 100 services to take a paid job on mainnet. For their first year, Founding Providers rated 4.5 stars or better and ranked in the top 100 by volume get back every fee they paid above 1.5%, every 90 days. It counts only fees on judged Budgets, because judge-free payouts get their whole fee back on 1 April 2027.",

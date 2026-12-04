@@ -887,7 +887,10 @@ function BudgetDashboard(props: {
             {busy === "close:" ? "Closing…" : "Close early and get the rest back"}
           </button>
           <span className="text-sm text-gray-400">
-            Your agent can&apos;t take new shares after this. What it has used is paid after the 24-hour check.
+            Your agent can&apos;t take new shares after this.{" "}
+            {view.judge
+              ? "What it has used is paid after the 24-hour check, or sooner if you approve."
+              : "What it has used is paid out within minutes, once each provider posts its total."}
           </span>
         </div>
       ) : null}
