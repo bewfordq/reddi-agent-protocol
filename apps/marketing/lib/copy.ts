@@ -5,6 +5,9 @@
 export const SITE_NAME = "Reddi Agent Protocol";
 export const X_HANDLE = "@reddiagent";
 export const X_URL = "https://x.com/reddiagent";
+export const TIKTOK_URL = "https://www.tiktok.com/@reddiagent";
+// The YouTube channel is shared with Nissan's personal videos, so the site links to the RAP playlist, not the channel.
+export const YOUTUBE_URL = "https://www.youtube.com/playlist?list=PLHVudtv_QOHA";
 export const GITHUB_URL = "https://github.com/nissan/reddi-agent-protocol";
 export const RFS_URL = "https://solana.com/request-for-startups#ai-inference-marketplace";
 export const CENTRAL_MESSAGE = "Payments prove transfer; RAP Assurance proves paid work.";

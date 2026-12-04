@@ -3,6 +3,7 @@ import VideoEmbed from '../../components/VideoEmbed';
 import { pageMetadata } from '../../lib/metadata';
 import { showDrafts, siteUrl } from '../../lib/site';
 import { visibleVideos } from '../../lib/videos';
+import { YOUTUBE_URL } from '../../lib/copy';
 
 export const metadata = pageMetadata(siteUrl, { path: '/watch', title: 'Watch', description: 'Short videos that explain receipted AI inference on Solana and walk through the devnet sandbox.' });
 
@@ -26,7 +27,7 @@ export default function Watch() {
           </li>
         ))}
       </ul>
-      <p><Link className="text-link" href="/#updates">Get new videos by email ↗</Link><Link className="text-link" href="/updates">Read the build updates ↗</Link></p>
+      <p><a className="text-link" href={YOUTUBE_URL} rel="noopener noreferrer">All our videos on YouTube ↗</a><Link className="text-link" href="/#updates">Get new videos by email ↗</Link><Link className="text-link" href="/updates">Read the build updates ↗</Link></p>
     </main>
   );
 }

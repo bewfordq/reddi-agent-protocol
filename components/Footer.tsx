@@ -17,6 +17,9 @@ const links: { href: string; label: string; external?: boolean }[] = [
   { href: "/updates", label: "Updates" },
   { href: "https://github.com/nissan/reddi-agent-protocol", label: "GitHub", external: true },
   { href: "https://x.com/reddiagent", label: "X", external: true },
+  { href: "https://www.tiktok.com/@reddiagent", label: "TikTok", external: true },
+  // The YouTube channel is shared with personal videos, so link the RAP playlist.
+  { href: "https://www.youtube.com/playlist?list=PLHVudtv_QOHA", label: "YouTube", external: true },
   { href: "/privacy", label: "Privacy" },
   { href: "/terms", label: "Terms" },
 ];

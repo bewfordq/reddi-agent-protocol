@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { indexable, siteUrl } from '../lib/site';
-import { APP_URL, DEFAULT_DESCRIPTION, GITHUB_URL, SITE_NAME, STAGE, X_URL } from '../lib/copy';
+import { APP_URL, DEFAULT_DESCRIPTION, GITHUB_URL, SITE_NAME, STAGE, TIKTOK_URL, X_URL, YOUTUBE_URL } from '../lib/copy';
 import Analytics from '../components/Analytics';
 import Consent from '../components/Consent';
 import VercelAnalytics from '../components/VercelAnalytics';
@@ -66,6 +66,8 @@ export default function Layout({ children }: Readonly<{ children: React.ReactNod
               <a href={APP_URL} rel="noopener noreferrer">Developer app</a>
               <a href={GITHUB_URL} rel="noopener noreferrer">GitHub</a>
               <a href={X_URL} rel="noopener noreferrer">X</a>
+              <a href={TIKTOK_URL} rel="noopener noreferrer">TikTok</a>
+              <a href={YOUTUBE_URL} rel="noopener noreferrer">YouTube</a>
               <Link href="/privacy">Privacy</Link>
               <Link href="/terms">Terms</Link>
             </div>
