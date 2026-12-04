@@ -138,8 +138,9 @@ export function budgetWindowsValid(openSlots: bigint, disputeSlots: bigint, judg
 
 function u64(value: bigint, what: string): Buffer {
   if (value < 0n || value > 0xffffffffffffffffn) throw new Error(`${what} must be a u64`);
+  // DataView, not Buffer#writeBigUInt64LE: the browser bundle's Buffer polyfill lacks the BigInt methods (4 Dec 2026).
   const out = Buffer.alloc(8);
-  out.writeBigUInt64LE(value);
+  new DataView(out.buffer, out.byteOffset, 8).setBigUint64(0, value, true);
   return out;
 }
 
