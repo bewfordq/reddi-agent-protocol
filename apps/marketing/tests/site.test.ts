@@ -42,3 +42,13 @@ test("sandbox scenarios: the four sandbox ids, each with a deep link only when t
   assert.equal(scenarioUrl(null, "shop-around"), null);
   assert.equal(scenarioUrl("https://app.example/sandbox", "shop-around"), "https://app.example/sandbox?scenario=shop-around");
 });
+
+test("origin: the home page credits the Colosseum Frontier Hackathon and links its playlist", async () => {
+  const { COLOSSEUM_PLAYLIST_URL, ORIGIN_COPY } = await import("../lib/copy.ts");
+  assert.match(COLOSSEUM_PLAYLIST_URL, /^https:\/\/www\.youtube\.com\/playlist\?list=PL[\w-]+$/);
+  assert.match(ORIGIN_COPY.body, /Colosseum's Frontier Hackathon/);
+  const { readFileSync } = await import("node:fs");
+  const home = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(home, /href=\{COLOSSEUM_PLAYLIST_URL\}/);
+  assert.match(home, /href=\{COLOSSEUM_PROJECT_URL\}/);
+});
