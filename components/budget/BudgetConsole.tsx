@@ -200,6 +200,27 @@ const STATE_LABEL: Record<Slice["state"], string> = {
 };
 
 class RefusedTransaction extends Error {}
+class FailedOnChain extends Error {}
+
+const CONFIRM_POLL_MS = 2_000;
+const CONFIRM_TIMEOUT_MS = 90_000;
+
+/**
+ * Waits for a signature over HTTP. `confirmTransaction` subscribes over a
+ * websocket, which the app's RPC route does not serve, so on mainnet it timed
+ * out after 30 s while the transaction had landed (4 Dec 2026).
+ */
+async function confirmByPolling(connection: Connection, signature: string): Promise<void> {
+  const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const { value } = await connection.getSignatureStatuses([signature], { searchTransactionHistory: true });
+    const status = value[0];
+    if (status?.err) throw new FailedOnChain(`The transaction failed on chain: ${JSON.stringify(status.err)}`);
+    if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) return;
+    await new Promise((resolve) => setTimeout(resolve, CONFIRM_POLL_MS));
+  }
+  throw new Error(`Not confirmed after ${CONFIRM_TIMEOUT_MS / 1000} s. Check signature ${signature} before trying again.`);
+}
 
 /** What actually failed, shown after the plain message so a failed open can be diagnosed (launch day, 4 Dec 2026). */
 function failureDetail(error: unknown): string {
@@ -340,7 +361,7 @@ export default function BudgetConsole() {
     setPicked((current) => (on ? [...current, id].slice(0, MAX_PROVIDERS) : current.filter((x) => x !== id)));
   }
 
-  async function send(transaction: string, expect: { budget: string; open?: ExpectedOpen; action?: ExpectedAction }): Promise<string> {
+  async function send(transaction: string, expect: { budget: string; open?: ExpectedOpen; action?: ExpectedAction }, onSubmitted?: () => void): Promise<string> {
     if (!signTransaction || !publicKey) throw new Error("no wallet");
     const wallet = publicKey.toBase58();
     const wrong = expect.action ? checkBudgetAction(transaction, { wallet, ...expect.action }) : checkBudgetTransaction(transaction, { wallet, budget: expect.budget, open: expect.open });
@@ -348,7 +369,8 @@ export default function BudgetConsole() {
     const signed = await signTransaction(Transaction.from(Buffer.from(transaction, "base64")));
     const connection = rpc();
     const signature = await connection.sendRawTransaction(signed.serialize());
-    await connection.confirmTransaction(signature, "confirmed");
+    onSubmitted?.();
+    await confirmByPolling(connection, signature);
     return signature;
   }
 
@@ -373,6 +395,8 @@ export default function BudgetConsole() {
     // The judge is offered only when the server has one; a Budget opened without it is paid on completion.
     const withJudge = judged && offer.judge !== null;
     setBusy("open");
+    // Set once the signed open is sent: from then on it may land even if confirming it fails.
+    let submitted: { id: string; budget: string } | null = null;
     try {
       if (token === "SOL") {
         const balance = await rpc().getBalance(publicKey);
@@ -417,6 +441,9 @@ export default function BudgetConsole() {
       }
       setKey(body.key);
       setKeyModel(offer?.providers.find((p) => p.id === picked[0])?.model ?? null);
+      // Saved before the wallet signs, so a reload or a slow confirmation can still switch the key on.
+      writePending({ id: body.id, budget: body.budget, key: body.key });
+      const record = { id: body.id, budget: body.budget };
       const sent = await send(body.transaction, {
         budget: body.budget,
         open: {
@@ -427,11 +454,21 @@ export default function BudgetConsole() {
           judge: withJudge ? offer.judge : null,
           releaseOnCompletion: !withJudge,
         },
+      }, () => {
+        submitted = record;
       });
-      writePending({ id: body.id, budget: body.budget, key: body.key });
       setWaiting({ id: body.id, budget: body.budget, signature: sent });
       void activate(body.id, body.budget);
     } catch (error) {
+      if (submitted && !(error instanceof FailedOnChain)) {
+        // Sent but not confirmed in time: keep the record and let activation check the chain.
+        const { id, budget } = submitted;
+        setWaiting({ id, budget });
+        setMessage(`Your wallet signed and the open was sent, but ${CHAIN} has not confirmed it yet. This page keeps checking; do not open it again.${failureDetail(error)}`);
+        void activate(id, budget);
+        return;
+      }
+      writePending(null);
       setMessage(
         error instanceof RefusedTransaction
           ? `The page stopped before your wallet signed: ${error.message}. Nothing was locked; reload and try again.`
