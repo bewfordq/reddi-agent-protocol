@@ -36,7 +36,7 @@ test("links into this site name its own pages", () => {
 
 test("keeps the RFS framing, says mainnet is coming and quotes the fee schedule", () => {
   assert.match(text, /solana\.com\/request-for-startups#ai-inference-marketplace/);
-  assert.match(text, /Not affiliated with or endorsed by the Solana Foundation/);
+  assert.doesNotMatch(text, /not affiliated|endorsed by the Solana Foundation/i);
   assert.match(text, /Mainnet is coming soon/);
   assert.doesNotMatch(text, /\b(live|running|available) on (Solana )?mainnet\b/i);
   assert.match(text, /5% protocol fee with its 2\.5% launch rate for payouts before 1 April 2027/);

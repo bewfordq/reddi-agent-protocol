@@ -48,9 +48,9 @@ describe('public/llms.txt', () => {
     }
   });
 
-  it('keeps the Solana RFS framing and the not-affiliated line', () => {
+  it('keeps the Solana RFS framing without a not-affiliated line', () => {
     expect(text).toContain('https://solana.com/request-for-startups#ai-inference-marketplace');
-    expect(text).toContain('Not affiliated with or endorsed by the Solana Foundation');
+    expect(text).not.toMatch(/not affiliated|endorsed by the Solana Foundation/i);
   });
 });
 
