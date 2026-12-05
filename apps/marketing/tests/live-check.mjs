@@ -3,6 +3,11 @@
 // notice first: the health report, each main page, indexing, the sandbox hand-off to the developer app, and that the
 // cron endpoint still refuses a caller without the bearer.
 const origin = (process.env.LIVE_ORIGIN ?? "https://agent-protocol.reddi.tech").replace(/\/$/, "");
+// The stage line every page carries (lib/copy.ts STAGE). MARKETING_EXPECTED_STAGE is "live" once the site is built with
+// NEXT_PUBLIC_RAP_MAINNET_LIVE=true (4 December 2026), or "soon" (the default) before that.
+const STAGE_LINES = { soon: /mainnet is coming soon/i, live: /Budgets run on Solana mainnet/ };
+const stage = process.env.MARKETING_EXPECTED_STAGE ?? "soon";
+if (!(stage in STAGE_LINES)) { console.error(`FAIL MARKETING_EXPECTED_STAGE must be soon or live, not ${stage}`); process.exit(1); }
 const problems = [];
 const check = (ok, what) => { if (!ok) problems.push(what); };
 const get = async (path, init) => {
@@ -26,7 +31,7 @@ for (const [path, phrase] of Object.entries(pages)) {
   const html = await res.text();
   check(res.status === 200, `${path}: status ${res.status}`);
   check(html.includes(phrase), `${path}: missing "${phrase}"`);
-  check(/mainnet is coming soon/i.test(html), `${path}: stage line missing`);
+  check(STAGE_LINES[stage].test(html), `${path}: ${stage} stage line missing`);
   check(!/noindex/.test(res.headers.get("x-robots-tag") ?? ""), `${path}: carries noindex`);
 }
 
@@ -48,4 +53,4 @@ check(cron?.status === 401, `/api/newsletter/issues without a bearer: status ${c
 check((await get("/nope"))?.status === 404, "/nope: not 404");
 
 if (problems.length) { for (const p of problems) console.error(`FAIL ${p}`); process.exit(1); }
-console.log(`live ok: ${origin}, build ${report.build?.commit}, ${Object.keys(pages).length} pages, ${report.updates?.published} updates, ${report.videos?.published} videos`);
+console.log(`live ok: ${origin}, build ${report.build?.commit}, ${Object.keys(pages).length} pages (stage ${stage}), ${report.updates?.published} updates, ${report.videos?.published} videos`);

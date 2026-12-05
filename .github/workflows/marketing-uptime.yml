@@ -27,6 +27,8 @@ jobs:
       ISSUE_TITLE: "Marketing site check is failing"
       # The app went to mainnet on 4 December 2026; its sandbox pages redirect to the devnet app.
       APP_EXPECTED_NETWORK: mainnet
+      # The marketing site is built with NEXT_PUBLIC_RAP_MAINNET_LIVE=true since 4 December 2026.
+      MARKETING_EXPECTED_STAGE: live
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Checkout
