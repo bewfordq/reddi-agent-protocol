@@ -2,9 +2,9 @@ name: Jest (lib suites)
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
   pull_request:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
   workflow_dispatch:
 
 permissions:

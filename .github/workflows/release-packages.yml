@@ -4,8 +4,10 @@ name: Release packages
 # @redditech/agent-protocol, then @redditech/provider-kit.
 #
 # - Pull requests that change this workflow or scripts/release/ run the dry run only.
-# - A manual dispatch runs the dry run, then the publish job, which waits in the
-#   `npm-release` environment until the owner approves it. Nothing is published
+# - A manual dispatch from a release branch (release/<major>.<minor>, see
+#   docs/RELEASE-PROCESS.md) runs the dry run, then the publish job, which waits
+#   in the `npm-release` environment until the owner approves it. A dispatch
+#   from main or any other branch runs the dry run only. Nothing is published
 #   without that approval.
 # - The release runs as four jobs, so no job that runs dependency code can
 #   publish or push:
@@ -120,7 +122,9 @@ jobs:
 
   build:
     name: Build release tarballs
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    # Packages ship only from a release branch (release/<major>.<minor>, see
+    # docs/RELEASE-PROCESS.md), never from main.
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/')
     needs: dry-run
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -131,6 +135,15 @@ jobs:
       versions: ${{ steps.pack.outputs.versions }}
       kit: ${{ steps.pack.outputs.kit }}
     steps:
+      - name: Refuse anything but a numbered release branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if ! [[ "$REF" =~ ^refs/heads/release/[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Packages are published only from release/<major>.<minor> (got $REF). See docs/RELEASE-PROCESS.md."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:

@@ -9,7 +9,7 @@ on:
       - "apps/gpu-gateway/**"
       - ".github/workflows/gpu-gateway.yml"
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
     paths:
       - "apps/gpu-gateway/**"
       - ".github/workflows/gpu-gateway.yml"

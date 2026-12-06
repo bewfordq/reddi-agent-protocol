@@ -10,7 +10,7 @@ on:
       - "lib/public-claims/**"
       - ".github/workflows/marketing-site.yml"
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
     paths:
       - "apps/marketing/**"
       - "lib/public-claims/**"
