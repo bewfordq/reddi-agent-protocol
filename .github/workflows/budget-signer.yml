@@ -20,7 +20,7 @@ on:
       - "package-lock.json"
       - ".github/workflows/budget-signer.yml"
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
     paths:
       - "apps/budget-signer/**"
       - "lib/budget/**"

@@ -11,7 +11,7 @@ on:
       - "packages/agent-protocol/**"
       - ".github/workflows/dotbot.yml"
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
     paths:
       - "apps/dotbot/**"
       - ".github/workflows/dotbot.yml"

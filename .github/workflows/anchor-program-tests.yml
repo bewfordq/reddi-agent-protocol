@@ -2,7 +2,7 @@ name: Archived Anchor program tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
     paths:
       - "archive/anchor-escrow/**"
       - "Anchor.toml"
@@ -20,7 +20,7 @@ on:
       - ".github/workflows/surfpool-acceptance-manual.yml"
       - ".github/workflows/surfpool-quasar-critical-sdk.yml"
   pull_request:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
     paths:
       - "archive/anchor-escrow/**"
       - "Anchor.toml"

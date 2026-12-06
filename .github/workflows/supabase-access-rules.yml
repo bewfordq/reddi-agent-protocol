@@ -5,10 +5,10 @@ name: Supabase access rules
 # Touches no network service and no Supabase project.
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
     paths: ["supabase/**", ".github/workflows/supabase-access-rules.yml"]
   pull_request:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
     paths: ["supabase/**", ".github/workflows/supabase-access-rules.yml"]
   workflow_dispatch:
 

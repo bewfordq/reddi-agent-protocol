@@ -15,7 +15,7 @@ on:
       - "supabase/migrations/*provider_kit*.sql"
       - ".github/workflows/providers-app.yml"
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
     paths:
       - "apps/providers/**"
       - "packages/provider-kit/**"
