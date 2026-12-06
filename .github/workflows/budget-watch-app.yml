@@ -21,7 +21,7 @@ on:
       - ".github/workflows/budget-watch-app.yml"
       - "ops/budget-watch-worker/**"
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
     paths:
       - "apps/budget-watch/**"
       - "lib/budget/**"

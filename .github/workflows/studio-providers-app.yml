@@ -14,7 +14,7 @@ on:
       - "deploy/studio-providers/**"
       - ".github/workflows/studio-providers-app.yml"
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]*']
     paths:
       - "apps/studio-providers/**"
       - "packages/provider-kit/**"
