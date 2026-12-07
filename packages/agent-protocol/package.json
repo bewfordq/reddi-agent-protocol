@@ -1,6 +1,6 @@
 {
   "name": "@redditech/agent-protocol",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Reddi Agent Protocol SDK for paid agent work: find and rank providers, read ADL agent definitions, apply payment policy and check signed receipts.",
   "type": "module",
   "main": "dist/index.js",
@@ -101,6 +101,10 @@
     "./adl": {
       "types": "./dist/adl.d.ts",
       "import": "./dist/adl.js"
+    },
+    "./solana-agent-registry": {
+      "types": "./dist/solana-agent-registry.d.ts",
+      "import": "./dist/solana-agent-registry.js"
     },
     "./package.json": "./package.json"
   },

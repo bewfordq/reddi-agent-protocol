@@ -21,3 +21,4 @@ export * from './repo-explorer-evidence-manifest.js';
 export * from './ranking-explainability.js';
 export * from './browser-wallet-approval.js';
 export * from './adl.js';
+export * from './solana-agent-registry.js';

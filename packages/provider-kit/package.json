@@ -1,6 +1,6 @@
 {
   "name": "@redditech/provider-kit",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Run your own paid, per-token priced provider on Reddi Agent Protocol: one config file, one command, any OpenAI-compatible model or Claude.",
   "license": "MIT",
   "repository": {
@@ -44,7 +44,8 @@
     "@anthropic-ai/sdk": "1.7.0",
     "@redditech/agent-protocol": "file:../agent-protocol",
     "@redditech/x402-solana": "file:../x402-solana",
-    "@solana/web3.js": "^1.98.4"
+    "@solana/web3.js": "^1.98.4",
+    "8004-solana": "0.8.5"
   },
   "devDependencies": {
     "@types/node": "^20",

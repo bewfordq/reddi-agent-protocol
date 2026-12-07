@@ -128,6 +128,21 @@ The most one call can cost is the price of every input token a request can hold 
 
 The wallet sign-in works against the devnet app: a message signed by the kit is accepted and the app confirms the session for that wallet.
 
+### The Solana Agent Registry (optional)
+
+The [Solana Agent Registry](https://solana.com/agent-registry) is ERC-8004 "Trustless Agents" on Solana: each agent there is an NFT whose URI points at a registration file. Opting in puts you on its explorers (8004 Scan, 8004market) with a link back to your listing here.
+
+Your provider already serves that file at `/.well-known/agent-registration.json`, made from the same ADL: your listing, your ADL, your endpoint and your paid wallet, with `x402Support: true`. Once your `publicUrl` serves it:
+
+```bash
+rap-provider agent-registry register --dry-run   # checks, prints the plan, sends nothing
+rap-provider agent-registry register              # about 0.01 SOL from the provider wallet
+```
+
+`register` refuses unless your provider serves the file this config makes, and before it signs anything it checks the wallet holds at least 0.01 SOL. It registers an asset pointing at that URL, sets the asset's agent wallet to your provider wallet, and writes the asset into `provider.json` as `solanaAgentRegistry.asset` (or set `RAP_SOLANA_AGENT_ASSET` on a host that does not read the file). Restart or redeploy so your ADL names the asset, then run `rap-provider register` to send the listing again. The ADL and the registry now point at each other, so a look-alike registration by anyone else never links to your listing.
+
+On mainnet, `register` and `update` also need `--mainnet`, so a real spend is never a typo away from a dry run. `rap-provider agent-registry status` checks both sides of the link. `rap-provider agent-registry update` fixes the registry side if it drifted. A price or endpoint change needs no registry transaction: the file is served from your current config. Running `register` again sends nothing twice, and it picks up an asset your wallet already owns.
+
 ## Configuration
 
 | Field | Meaning |
