@@ -6,6 +6,7 @@ All notable changes to this package are documented here. Dates are AEST.
 
 ### Added
 
+- `@redditech/agent-protocol/solana-agent-registry` (#1353): links a provider to the Solana Agent Registry (ERC-8004 on Solana, the 8004-solana program) without trusting it. `buildAgentRegistrationFile` makes the ERC-8004 registration-v1 file from a live Level 3 provider ADL (the RAP listing, the ADL, the paid endpoint and the paid wallet as services; `x402Support: true`). `withAdlAgentRegistration` records the registry asset under `extensions.identity.registrations` (no schema change: `identity` is open). `checkAgentRegistryLink` says the two are linked only when the ADL names the asset on that network's registry and the record's agent wallet is the ADL's `payTo`, and names the side that is missing otherwise. Pure and offline; nothing reads registry scores into RAP trust.
 - `buildProviderAdl` and `providerTermsFromAdl` take a provider priced in SOL: its charge intent's asset names SOL with no mint (as the ADL v0.3 schema requires), and `ProviderAdlTerms.mint` is undefined for it. A token with no mint is still refused.
 
 ## 0.4.0 — 2026-11-29

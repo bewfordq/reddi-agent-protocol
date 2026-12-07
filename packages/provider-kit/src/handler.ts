@@ -4,7 +4,9 @@
  *   GET  /healthz                       liveness
  *   GET  /v1/models                     the declared model
  *   GET  /.well-known/reddi-agent.json  name, wallet, network and per-token price
- *   POST /v1/chat/completions           OpenAI-compatible, paid per token
+ *   GET  /.well-known/adl.yaml          the provider's ADL v0.3 document
+ *   GET  /.well-known/agent-registration.json  its Solana Agent Registry (ERC-8004) file
+ *   POST /v1/chat/completions          OpenAI-compatible, paid per token
  *   POST /v1/session/close              settle a session now (payment header only)
  *   GET  /v1/session/<escrow>           a session's totals, and its closing receipt once settled
  *
@@ -76,7 +78,7 @@ import {
 import type { ProviderChain } from "./chain.js";
 import { MemoryPendingSettleStore, type PendingCallSettle, type PendingSettleStore } from "./pending.js";
 import { isSolTerms, MAX_BODY_BYTES, type ProviderConfig, type ProviderTerms } from "./config.js";
-import { ADL_PATH, budgetTerms, providerAdlText } from "./adl.js";
+import { ADL_PATH, AGENT_REGISTRATION_PATH, budgetTerms, providerAdlText, providerAgentRegistration } from "./adl.js";
 import { UpstreamError, type Upstream, type UpstreamMessage } from "./upstream.js";
 import { BUSY_MESSAGES, Capacity, type CapacityCheck } from "./capacity.js";
 import { MemoryHeldAnswerStore, MemoryLockLease, type HeldAnswerStore, type HeldCall, type LockLease } from "./state.js";
@@ -274,6 +276,8 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
   if (deps.sessions && config.network === "solana-mainnet-beta") throw new Error("sessions are not offered on mainnet yet: build the handler without a session ledger");
   // The provider's ADL, made once from the config it runs on.
   const adlText = providerAdlText(config).text;
+  // The Solana Agent Registry file this provider's registry asset points at. Made once, from the same ADL.
+  const agentRegistration = providerAgentRegistration(config);
   const log = deps.log ?? (() => undefined);
   // Payers sign for one network, named by its genesis hash: the one this provider checks its RPC is on.
   const signingGenesisHash = config.genesisHash ?? SOLANA_GENESIS_HASHES[config.network];
@@ -1436,6 +1440,10 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     if (request.method === "GET" && url.pathname === "/v1/models") return json(200, { object: "list", data: [{ id: config.model, object: "model", owned_by: config.wallet }] });
     if (request.method === "GET" && url.pathname === "/.well-known/reddi-agent.json") return json(200, providerMetadata(config));
     if (request.method === "GET" && url.pathname === ADL_PATH) return new Response(adlText, { status: 200, headers: { "content-type": "application/yaml; charset=utf-8", "cache-control": "public, max-age=300" } });
+    if (request.method === "GET" && url.pathname === AGENT_REGISTRATION_PATH) {
+      if (!agentRegistration.ok) return refuse(404, "no_agent_registration", `This provider has no Solana Agent Registry file: ${agentRegistration.problems.join("; ")}`);
+      return new Response(`${JSON.stringify(agentRegistration.file, null, 2)}\n`, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" } });
+    }
     if (request.method === "POST" && url.pathname === "/v1/chat/completions") {
       try {
         return await paidChat(request);

@@ -171,6 +171,15 @@ export interface ProviderConfigFile {
    * returned, when a payer closed its own before a payout (default 3).
    */
   budgets?: { enabled?: boolean; minReservation?: string; reserveCalls?: number; acceptedJudges?: string[]; minOpenMinutes?: number; file?: string; maxReservesPerHour?: number; maxPriorityFeeLamports?: number; maxFrontedRent?: string; maxPayerAccountsPerDay?: number };
+  /**
+   * The Solana Agent Registry (ERC-8004 on Solana). `asset` is this provider's
+   * registry asset, written by `rap-provider agent-registry register`; once
+   * set, the provider's ADL names it and the registration file it serves at
+   * /.well-known/agent-registration.json lists it. `image` is an optional
+   * https image URL for the registration file. `RAP_SOLANA_AGENT_ASSET` sets
+   * the asset without editing the file.
+   */
+  solanaAgentRegistry?: { asset?: string; image?: string };
   keypairPath?: string;
   replayFile?: string;
   port?: number;
@@ -196,6 +205,8 @@ export interface ProviderConfig {
   /** The app `register` lists in. An https origin. */
   appUrl: string;
   listingCapabilities: Record<string, unknown>;
+  /** This provider's Solana Agent Registry asset and image, when set. */
+  solanaAgentRegistry: { asset?: string; image?: string };
   systemPrompt?: string;
   rpcUrl: string;
   genesisHash?: string;
@@ -356,6 +367,14 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
   if (listingRaw.capabilities !== undefined && !isRecord(listingRaw.capabilities)) errors.push("listing.capabilities: must be an object");
   const listingCapabilities = isRecord(listingRaw.capabilities) ? listingRaw.capabilities : {};
 
+  const agentRegistryRaw = file.solanaAgentRegistry === undefined ? {} : isRecord(file.solanaAgentRegistry) ? file.solanaAgentRegistry : undefined;
+  if (!agentRegistryRaw) errors.push("solanaAgentRegistry: must be an object");
+  const agentAsset = text(env.RAP_SOLANA_AGENT_ASSET) || text(agentRegistryRaw?.asset);
+  if (agentAsset && !isAddress(agentAsset)) errors.push("solanaAgentRegistry.asset: must be a Solana address");
+  const agentImage = text(agentRegistryRaw?.image);
+  if (agentImage && serviceUrl(agentImage)?.protocol !== "https:") errors.push("solanaAgentRegistry.image: must be an https URL");
+  const solanaAgentRegistry = { ...(agentAsset && isAddress(agentAsset) ? { asset: agentAsset } : {}), ...(agentImage ? { image: agentImage } : {}) };
+
   const sessionsRaw = file.sessions === undefined ? {} : isRecord(file.sessions) ? file.sessions : undefined;
   if (!sessionsRaw) errors.push("sessions: must be an object");
   // Off by default: turn on only for a provider that watches its session alerts.
@@ -485,6 +504,7 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
       capacity,
       appUrl: appUrl ?? DEFAULT_APP_URL,
       listingCapabilities,
+      solanaAgentRegistry,
       ...(systemPrompt ? { systemPrompt } : {}),
       rpcUrl,
       ...(genesisHash ? { genesisHash } : {}),

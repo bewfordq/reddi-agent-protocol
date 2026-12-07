@@ -102,6 +102,10 @@
       "types": "./dist/adl.d.ts",
       "import": "./dist/adl.js"
     },
+    "./solana-agent-registry": {
+      "types": "./dist/solana-agent-registry.d.ts",
+      "import": "./dist/solana-agent-registry.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

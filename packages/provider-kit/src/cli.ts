@@ -8,6 +8,7 @@
  *   rap-provider register [--config provider.json] [--dry-run]
  *   rap-provider status [--config provider.json]
  *   rap-provider adl [--config provider.json] [--json]
+ *   rap-provider agent-registry register|update|status [--config provider.json] [--dry-run] [--mainnet]
  */
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -19,7 +20,9 @@ import { AGENT_REGISTRATION_FEE_LAMPORTS, agentAddress, buildRegisterAgentInstru
 import { checkProviderCluster } from "@redditech/x402-solana";
 import { DEFAULT_CONFIG_FILE, exampleConfig, parseProviderConfig, SOLANA_CLI_DEFAULT_KEY, type ProviderConfig } from "./config.js";
 import { formatDoctor, runDoctor } from "./doctor.js";
-import { ADL_PATH, providerAdlText } from "./adl.js";
+import { ADL_PATH, agentRegistrationUrl, providerAdl, providerAdlText, providerAgentRegistration } from "./adl.js";
+import { AGENT_REGISTRY_MIN_LAMPORTS, createAgentRegistryClient, type AgentRegistryClient } from "./agent-registry.js";
+import { AGENT_REGISTRATION_PATH, checkAgentRegistryLink } from "@redditech/agent-protocol/solana-agent-registry";
 import { loadProviderKey } from "./keys.js";
 import { startProvider } from "./server.js";
 
@@ -34,6 +37,13 @@ Commands
   status   Show the registry record and the listing.
   adl      Print this provider's ADL v0.3 document (also served at
            ${ADL_PATH}) and check it passes Level 3.
+  agent-registry register|update|status
+           Opt in to the Solana Agent Registry (ERC-8004 on Solana):
+           register the provider there with the file it serves at
+           ${AGENT_REGISTRATION_PATH}, set the registry's agent wallet to
+           this wallet and record the asset in the config, so the ADL and the
+           registry point at each other. update fixes a record that drifted;
+           status checks the link. About 0.01 SOL; nothing is sent twice.
 
 Options
   --config <file>    Config file. Default: provider.json
@@ -41,7 +51,9 @@ Options
   --force            With init: overwrite an existing config.
   --json             With doctor: print the checks as JSON. With adl: print the
                      Level 3 report as JSON.
-  --dry-run          With register: print what would be sent and send nothing.
+  --dry-run          With register or agent-registry: print what would be sent
+                     and send nothing.
+  --mainnet          With agent-registry on mainnet: confirm it may spend SOL.
 
 Environment
   SOLANA_RPC_URL             RPC endpoint. Required on mainnet.
@@ -58,6 +70,8 @@ export interface CliIo {
   /** Replaced in tests. */
   chain?: (config: ProviderConfig, keypair?: import("@solana/web3.js").Keypair) => ProviderChain;
   fetchImpl?: ListingFetch;
+  /** Replaced in tests. */
+  agentRegistry?: (config: ProviderConfig, keypair?: import("@solana/web3.js").Keypair) => Promise<AgentRegistryClient>;
 }
 
 function option(args: string[], name: string): string | undefined {
@@ -249,8 +263,201 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
     return 0;
   }
 
+  if (command === "agent-registry") return runAgentRegistry(args, io);
+
   io.err(`Unknown command "${command}".\n\n${HELP}`);
   return 1;
+}
+
+const sol = (lamports: bigint) => (Number(lamports) / 1e9).toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+
+/** The registration file the provider serves now, compared with the one this config makes. */
+async function servedRegistration(config: ProviderConfig, io: CliIo, expected: unknown): Promise<{ ok: true } | { ok: false; message: string }> {
+  const url = agentRegistrationUrl(config);
+  const fetchImpl: ListingFetch = io.fetchImpl ?? ((u, init) => fetch(u, init));
+  let served: unknown;
+  try {
+    const response = await fetchImpl(url, { method: "GET", signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) return { ok: false, message: `${url} answered ${response.status}. Start or redeploy the provider with this kit version first.` };
+    served = await response.json();
+  } catch {
+    return { ok: false, message: `${url} could not be read. Start or redeploy the provider with this kit version first.` };
+  }
+  if (JSON.stringify(served) !== JSON.stringify(expected)) return { ok: false, message: `${url} does not serve the file this config makes. Restart or redeploy the provider so it serves the current config.` };
+  return { ok: true };
+}
+
+/** Records the asset in the config file, keeping everything else as it was. */
+function recordAsset(path: string, asset: string): void {
+  const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  const current = raw.solanaAgentRegistry && typeof raw.solanaAgentRegistry === "object" ? (raw.solanaAgentRegistry as Record<string, unknown>) : {};
+  raw.solanaAgentRegistry = { ...current, asset };
+  writeFileSync(path, `${JSON.stringify(raw, null, 2)}\n`, { mode: 0o600 });
+}
+
+async function runAgentRegistry(args: string[], io: CliIo): Promise<number> {
+  const action = args[1];
+  if (action !== "register" && action !== "update" && action !== "status") {
+    io.err('agent-registry needs one of: register, update, status.');
+    return 1;
+  }
+  const config = loadConfig(args, io);
+  if (!config) return 1;
+  const path = option(args, "--config") ?? DEFAULT_CONFIG_FILE;
+  const dryRun = args.includes("--dry-run");
+  const uri = agentRegistrationUrl(config);
+  const built = providerAgentRegistration(config);
+  if (!built.ok) {
+    io.err(`This provider cannot be put on the Solana Agent Registry:\n${built.problems.map((p) => `  ${p}`).join("\n")}`);
+    return 1;
+  }
+  if (action !== "status" && !dryRun && config.network === "solana-mainnet-beta" && !args.includes("--mainnet")) {
+    io.err(`This spends mainnet SOL. Run with --dry-run first, then again with --mainnet to confirm. Nothing was sent.`);
+    return 1;
+  }
+  const makeChain = io.chain ?? ((c: ProviderConfig) => createProviderChain(c.rpcUrl));
+  const cluster = await checkProviderCluster(() => makeChain(config).readGenesisHash(), config.network, config.genesisHash);
+  if (!cluster.ok) {
+    io.err(`The RPC endpoint is not ${config.network}, or could not be read. Nothing was sent.`);
+    return 1;
+  }
+  const writes = action !== "status" && !dryRun;
+  const key = writes ? loadProviderKey({ keypairPath: config.keypairPath, wallet: config.wallet }) : undefined;
+  if (key && !key.ok) {
+    io.err(`rap-provider cannot sign: ${key.message}`);
+    return 1;
+  }
+  let client: AgentRegistryClient;
+  try {
+    client = await (io.agentRegistry ?? createAgentRegistryClient)(config, key?.ok ? key.key.keypair : undefined);
+  } catch (error) {
+    io.err(`The Solana Agent Registry client could not start: ${error instanceof Error ? error.message : "unknown error"}`);
+    return 1;
+  }
+  const asset = config.solanaAgentRegistry.asset;
+
+  if (action === "status") {
+    if (!asset) {
+      io.out(`Solana Agent Registry: not registered. Run "rap-provider agent-registry register".`);
+      return 1;
+    }
+    const agent = await client.load(asset).catch(() => undefined);
+    if (agent === undefined) {
+      io.err(`Solana Agent Registry: ${asset} could not be read.`);
+      return 1;
+    }
+    if (!agent) {
+      io.err(`Solana Agent Registry: ${asset} does not exist on ${config.network}.`);
+      return 1;
+    }
+    const link = checkAgentRegistryLink(providerAdl(config), { asset, network: config.network, agentWallet: agent.agentWallet });
+    const served = await servedRegistration(config, io, built.file);
+    const problems = [...link.problems, ...(agent.uri === uri ? [] : [`registry side: ${asset} points at ${agent.uri || "nothing"}, not ${uri}`]), ...(served.ok ? [] : [served.message])];
+    if (problems.length) {
+      io.out(`Solana Agent Registry: ${asset} is NOT linked:\n${problems.map((p) => `  ${p}`).join("\n")}\nRun "rap-provider agent-registry update" to fix the registry side.`);
+      return 1;
+    }
+    io.out(`Solana Agent Registry: linked. ${asset} on ${config.network} points at ${uri}, its agent wallet is ${config.wallet}, and the ADL names it.`);
+    return 0;
+  }
+
+  if (action === "register") {
+    if (asset) {
+      io.out(`Already on the Solana Agent Registry as ${asset}. Nothing was sent. Run "rap-provider agent-registry status" to check the link.`);
+      return 0;
+    }
+    let found: string[];
+    try {
+      found = await client.findByWallet(config.wallet);
+    } catch {
+      io.err("The Solana Agent Registry could not be searched. Nothing was sent.");
+      return 1;
+    }
+    for (const candidate of found) {
+      const agent = await client.load(candidate).catch(() => null);
+      if (agent && agent.owner === config.wallet) {
+        if (!dryRun) recordAsset(path, candidate);
+        io.out(`This wallet already owns ${candidate} on the Solana Agent Registry. ${dryRun ? "A real run records it" : `Recorded it in ${path}`}; nothing was sent. Restart or redeploy the provider, then run "rap-provider agent-registry update".`);
+        return 0;
+      }
+    }
+    const served = await servedRegistration(config, io, built.file);
+    if (!served.ok) {
+      io.err(`${served.message} Nothing was sent.`);
+      return 1;
+    }
+    const balance = await client.balanceLamports(config.wallet).catch(() => undefined);
+    if (balance === undefined) {
+      io.err("The wallet's SOL balance could not be read. Nothing was sent.");
+      return 1;
+    }
+    if (balance < AGENT_REGISTRY_MIN_LAMPORTS) {
+      io.err(`Registering needs at least ${sol(AGENT_REGISTRY_MIN_LAMPORTS)} SOL in ${config.wallet}; it holds ${sol(balance)} SOL. Nothing was sent.`);
+      return 1;
+    }
+    if (dryRun) {
+      io.out(JSON.stringify({ dryRun: true, network: config.network, registry: "Solana Agent Registry (8004-solana)", uri, agentWallet: config.wallet, costAboutSol: sol(AGENT_REGISTRY_MIN_LAMPORTS), file: built.file }, null, 2));
+      io.out("Dry run: nothing was signed or sent.");
+      return 0;
+    }
+    io.out(`Registering on the Solana Agent Registry (${config.network}): about ${sol(AGENT_REGISTRY_MIN_LAMPORTS)} SOL from ${config.wallet}.`);
+    let registered: { asset: string; signature: string };
+    try {
+      registered = await client.register(uri);
+    } catch {
+      io.err('The registration did not confirm. Run "rap-provider agent-registry register" again; it finds an asset this wallet already owns before sending anything.');
+      return 1;
+    }
+    recordAsset(path, registered.asset);
+    io.out(`Registered ${registered.asset} (transaction ${registered.signature}). Recorded it in ${path}.`);
+    try {
+      const signature = await client.setWallet(registered.asset);
+      io.out(`Set its agent wallet to ${config.wallet} (transaction ${signature}).`);
+    } catch {
+      io.err('Setting the agent wallet did not confirm. Run "rap-provider agent-registry update" to finish.');
+      return 1;
+    }
+    io.out(`Next: restart or redeploy the provider so its ADL names ${registered.asset} (on a host that does not read ${path}, set RAP_SOLANA_AGENT_ASSET=${registered.asset}), run "rap-provider register" to send the listing again, then "rap-provider agent-registry status".`);
+    return 0;
+  }
+
+  // update
+  if (!asset) {
+    io.err('This provider is not on the Solana Agent Registry yet. Run "rap-provider agent-registry register".');
+    return 1;
+  }
+  const agent = await client.load(asset).catch(() => undefined);
+  if (!agent) {
+    io.err(`${asset} ${agent === null ? `does not exist on ${config.network}` : "could not be read"}. Nothing was sent.`);
+    return 1;
+  }
+  if (agent.owner !== config.wallet) {
+    io.err(`${asset} is owned by ${agent.owner}, not this wallet. Nothing was sent.`);
+    return 1;
+  }
+  const served = await servedRegistration(config, io, built.file);
+  if (!served.ok) {
+    io.err(`${served.message} Nothing was sent.`);
+    return 1;
+  }
+  const steps = [...(agent.uri === uri ? [] : ["uri" as const]), ...(agent.agentWallet === config.wallet ? [] : ["wallet" as const])];
+  if (!steps.length) {
+    io.out(`${asset} is up to date: it points at ${uri}, which serves the current file. Nothing was sent.`);
+    return 0;
+  }
+  if (dryRun) {
+    io.out(JSON.stringify({ dryRun: true, asset, ...(steps.includes("uri") ? { setUri: uri } : {}), ...(steps.includes("wallet") ? { setAgentWallet: config.wallet } : {}) }, null, 2));
+    io.out("Dry run: nothing was signed or sent.");
+    return 0;
+  }
+  try {
+    if (steps.includes("uri")) io.out(`Pointed ${asset} at ${uri} (transaction ${await client.setUri(asset, uri)}).`);
+    if (steps.includes("wallet")) io.out(`Set its agent wallet to ${config.wallet} (transaction ${await client.setWallet(asset)}).`);
+  } catch {
+    io.err('The update did not confirm. Run "rap-provider agent-registry update" again.');
+    return 1;
+  }
+  return 0;
 }
 
 function invokedDirectly(): boolean {
