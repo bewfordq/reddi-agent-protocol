@@ -172,3 +172,15 @@ test("the sweep accepts only Vercel Cron's bearer secret", () => {
   assert.equal(authorised("Bearer ", ""), false);
   assert.equal(authorised("Bearer undefined", undefined), false);
 });
+
+test("each provider takes its own Solana Agent Registry asset, never a project-wide one", () => {
+  const asset = wallet().address;
+  const other = wallet().address;
+  const named = loadProvider("humaniser", env("humaniser", { HUMANISER_SOLANA_AGENT_ASSET: asset, RAP_SOLANA_AGENT_ASSET: other }), () => pool);
+  assert.ok(named.ok, named.ok ? "" : named.message);
+  assert.equal(named.provider.config.solanaAgentRegistry.asset, asset);
+  const shared = loadProvider("writing-style", env("writing-style", { RAP_SOLANA_AGENT_ASSET: other }), () => pool);
+  assert.ok(shared.ok, shared.ok ? "" : shared.message);
+  assert.equal(shared.provider.config.solanaAgentRegistry.asset, undefined);
+  assert.match(refusal("script-writer", env("script-writer", { SCRIPT_WRITER_SOLANA_AGENT_ASSET: "not-an-address" })), /solanaAgentRegistry\.asset/);
+});
