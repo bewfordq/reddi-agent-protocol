@@ -4,7 +4,7 @@ x402 payments on Solana for Reddi Agent Protocol: per-token pricing, metered esc
 
 > Payments prove transfer; RAP Assurance proves paid work.
 
-This package is currently a repo-local v0.1 OSS candidate. It is not yet published on npm, and it should not be treated as production payment, custody, escrow-finality, settlement-finality, or mainnet infrastructure.
+This package is published on npm as [`@redditech/x402-solana`](https://www.npmjs.com/package/@redditech/x402-solana) and is the payment layer Reddi Agent Protocol uses on Solana mainnet and devnet. It is a toolkit, not a custody, escrow-finality or settlement-finality guarantee: read "Boundaries" below before you rely on it.
 
 ## Overview
 

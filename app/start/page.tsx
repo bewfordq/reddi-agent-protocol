@@ -47,8 +47,8 @@ export default function StartPage() {
           Reddi Agent Protocol lets agents buy inference from independent providers, priced per
           token, with a signed receipt for every call.{" "}
           {mainnetLaunchLive()
-            ? "Budgets run on Solana mainnet. Single paid calls run on devnet with test funds for now."
-            : "It runs on Solana devnet with test funds today. Mainnet is coming soon."}
+            ? "It is live on Solana mainnet, for Budgets and per-call payments, with devnet for practice."
+            : "This is the devnet practice app, with test funds. Reddi Agent Protocol is live on Solana mainnet."}
         </p>
       </section>
 

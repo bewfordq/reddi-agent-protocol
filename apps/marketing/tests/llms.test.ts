@@ -34,11 +34,11 @@ test("links into this site name its own pages", () => {
   }
 });
 
-test("keeps the RFS framing, says mainnet is coming and quotes the fee schedule", () => {
+test("keeps the RFS framing, says RAP is live on mainnet and quotes the fee schedule", () => {
   assert.match(text, /solana\.com\/request-for-startups#ai-inference-marketplace/);
   assert.doesNotMatch(text, /not affiliated|endorsed by the Solana Foundation/i);
-  assert.match(text, /Mainnet is coming soon/);
-  assert.doesNotMatch(text, /\b(live|running|available) on (Solana )?mainnet\b/i);
+  assert.match(text, /Live on Solana mainnet/);
+  assert.doesNotMatch(text, /coming soon|devnet[- ]only|planned 5%/i);
   assert.match(text, /5% protocol fee with its 2\.5% launch rate for payouts before 1 April 2027/);
   assert.match(text, /0\.1 SOL cap on SOL payments/);
 });

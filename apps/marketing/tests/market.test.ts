@@ -48,8 +48,8 @@ test('scenario revenue is volume times the fee, net of founding rebates in 2027,
 
 test('the page labels SAM, SOM and scenario volumes as estimates and says no fee is collected today', () => {
   const page = readFileSync(join(import.meta.dirname, '..', 'app', 'market', 'page.tsx'), 'utf8');
-  assert.match(page, /none is collected today/i);
-  assert.match(page, /runs on Solana devnet today, and mainnet is coming soon/i);
+  assert.match(page, /live on Solana mainnet/i);
+  assert.doesNotMatch(page, /coming soon|none is collected today/i);
   // SAM, SOM, and the job-cost rows that are not measured.
   assert.equal((page.match(/className="tag">estimate</g) ?? []).length, 3);
   assert.match(page, /our estimates<\/b>/);
