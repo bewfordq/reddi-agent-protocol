@@ -33,14 +33,36 @@ export function connectorConfig(env: Record<string, string | undefined>, network
 /**
  * The hosted chat apps' OAuth callbacks, matched exactly. Claude (web,
  * desktop, mobile, Cowork) uses one callback; ChatGPT uses its connector
- * platform's. `MCP_EXTRA_REDIRECT_URIS` (comma separated, https only) adds
- * more without a release, for an app whose callback is not known yet.
+ * platform's. Grok Bot's callbacks come from public reports, not a vendor
+ * page (#1378): its web connector, its agents and its desktop app's
+ * private-use scheme (RFC 8252 §7.1; PKCE is required on every sign-in).
+ * `MCP_EXTRA_REDIRECT_URIS` (comma separated, https only) adds more without
+ * a release, for an app whose callback is not known yet; a refused callback
+ * is logged by the registration route so it can be added.
  */
 export const HOSTED_REDIRECT_URIS: readonly string[] = [
   "https://claude.ai/api/mcp/auth_callback",
   "https://claude.com/api/mcp/auth_callback",
   "https://chatgpt.com/connector_platform_oauth_redirect",
+  "https://grok.com/connectors-oauth-exchange-code/",
+  "https://www.cursor.com/agents/mcp/oauth/callback",
+  "cursor://anysphere.cursor-mcp/oauth/callback",
 ];
+
+/**
+ * A callback safe to write to the server log when it is refused: scheme,
+ * host and path only (no query, no user info), capped. Callbacks are public
+ * addresses, never secrets.
+ */
+export function redirectForLog(uri: unknown): string {
+  if (typeof uri !== "string") return "(not a string)";
+  try {
+    const url = new URL(uri);
+    return `${url.protocol}//${url.host}${url.pathname}`.slice(0, 200);
+  } catch {
+    return "(not a URL)";
+  }
+}
 
 export function allowedRedirectUris(env: Record<string, string | undefined>): string[] {
   const extra = (env.MCP_EXTRA_REDIRECT_URIS ?? "")

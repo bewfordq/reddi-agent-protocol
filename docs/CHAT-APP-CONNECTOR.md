@@ -56,4 +56,8 @@ Migrations: `20261211090000_mcp_connections.sql` and
 - One call can go over the app's cap by its own cost, because the cost is
   known only after the provider answers.
 - Connections left unconfirmed are not swept yet.
-- Callbacks for chat apps other than Claude are checked during the proof runs.
+- Built-in callbacks: Claude, ChatGPT and Grok Bot (web connector, agents,
+  desktop app). The ChatGPT and Grok Bot ones come from public reports and are
+  confirmed during the proof runs. When a chat app's callback is refused, the
+  app logs `[mcp-connector] refused redirect <address>`; add it with
+  `MCP_EXTRA_REDIRECT_URIS`.
