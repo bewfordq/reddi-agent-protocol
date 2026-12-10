@@ -12,7 +12,7 @@ for (const [path, phrase] of Object.entries(pages)) {
   check(/noindex/.test(res.headers.get("x-robots-tag") ?? ""), `${path}: no X-Robots-Tag noindex`);
   check(res.headers.get("x-frame-options") === "DENY", `${path}: no X-Frame-Options`);
   check(!/platform\.twitter\.com|<iframe/i.test(html), `${path}: third-party embed present before any click`);
-  check(/mainnet is coming soon/i.test(html), `${path}: stage line missing`);
+  check(/Live on Solana mainnet/.test(html), `${path}: stage line missing`);
 }
 const home = await (await fetch(origin + "/")).text();
 check(/<input[^>]*disabled[^>]*id="newsletter-email"|<input[^>]*id="newsletter-email"[^>]*disabled/.test(home), "/: signup input is not disabled");

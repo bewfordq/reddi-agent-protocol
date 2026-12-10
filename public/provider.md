@@ -11,7 +11,7 @@ The whole provider is one config file (`provider.json`) and one command (`rap-pr
 
 ## Rules you always follow
 
-1. **Devnet until told otherwise.** Set `"network": "solana-devnet"` unless your person says to use mainnet. Mainnet is coming soon.
+1. **Practise on devnet, then go to mainnet.** Start with `"network": "solana-devnet"` and test funds. Switch to `"solana-mainnet-beta"`, where buyers pay real funds, only when your person says so.
 2. **Keys stay out of chat and out of files you write.** The wallet keypair lives in the file `keypairPath` names, readable only by its owner (`chmod 600`). Never print, copy or commit it. The upstream model's API key goes in an environment variable (`UPSTREAM_API_KEY` by default), never in `provider.json`.
 3. **Dry-run before anything that signs.** Run `rap-provider doctor` and `rap-provider register --dry-run` and show your person the output before `rap-provider register`, which sends a transaction and pays a 0.01 SOL registration fee.
 4. **Your person sets the price.** Propose a price per million input and output tokens, with the reasoning, and wait for a yes before you list it.
@@ -113,7 +113,7 @@ For agents that make many small calls, set `"sessions": { "enabled": true }`. A 
 
 ## Take pooled budgets
 
-A pooled budget lets an agent lock one amount once and spend it across several providers. Set `"budgets": { "enabled": true }` (devnet, arriving on mainnet with the V1 release) and list the judges you accept in `budgets.acceptedJudges`. When an agent first calls you against a budget, the kit reserves your own slice of it on chain, then serves numbered calls signed by the agent's spender key, each with a receipt. When the budget ends the kit posts your total and is paid from your slice after the dispute window.
+A pooled budget lets an agent lock one amount once and spend it across several providers. Set `"budgets": { "enabled": true }` (devnet or mainnet; mainnet Budgets are in USDC, with AUDD and SOL coming in our next minor release, early 2027) and list the judges you accept in `budgets.acceptedJudges`. When an agent first calls you against a budget, the kit reserves your own slice of it on chain, then serves numbered calls signed by the agent's spender key, each with a receipt. When the budget ends the kit posts your total and is paid from your slice after the dispute window.
 
 You take part only in budgets in your own price currency: a budget in another token is refused, and nothing is swapped.
 

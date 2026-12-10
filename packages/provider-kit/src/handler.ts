@@ -127,6 +127,14 @@ export const SESSION_RECEIPT_HEADER = "x-reddi-session-receipt";
 /** On an answer that asked to close the session: settled, declined, or pending (tried again shortly). */
 export const SESSION_STATE_HEADER = "x-reddi-session-state";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
+/** What a listed browser page may send and read (`cors.allowOrigins`): the payment headers and the receipts. */
+const CORS_PREFLIGHT_HEADERS = {
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-headers": "content-type, x402-payment, x-payment, x402-session-sequence, x402-budget, x402-budget-signature, x402-budget-reserve",
+  "access-control-max-age": "600",
+};
+const CORS_EXPOSE_HEADERS = "x-reddi-provider-receipt, x-reddi-session-receipt, x-reddi-session-state, x402-request, retry-after";
+const corsHeaders = (origin: string) => ({ "access-control-allow-origin": origin, "access-control-expose-headers": CORS_EXPOSE_HEADERS, vary: "Origin" });
 const MAX_RECEIPT_HEADER_CHARS = 4096;
 /** How long the answer of a call whose settle outcome is not known is held for the buyer to collect. */
 const HELD_ANSWER_MS = 10 * 60_000;
@@ -1423,6 +1431,20 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
   }
 
   async function handle(request: Request): Promise<Response> {
+    const origin = request.headers.get("origin");
+    const allowed = origin !== null && config.cors.allowOrigins.includes(origin);
+    if (request.method === "OPTIONS") {
+      // A browser's preflight. Only a listed origin gets the go-ahead; the rest get none, and the browser stops.
+      return new Response(null, { status: 204, headers: allowed ? { ...corsHeaders(origin), ...CORS_PREFLIGHT_HEADERS } : { vary: "Origin" } });
+    }
+    const response = await route(request);
+    if (!allowed) return response;
+    const headers = new Headers(response.headers);
+    for (const [name, value] of Object.entries(corsHeaders(origin))) headers.set(name, value);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+
+  async function route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname === "/v1/session/close") {
       try {
