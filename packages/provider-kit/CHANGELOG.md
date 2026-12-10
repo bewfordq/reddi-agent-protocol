@@ -7,6 +7,7 @@ All notable changes to this package are documented here. Dates are AEST.
 ### Added
 
 - Opt-in CORS for browser pages (#1370). New `cors.allowOrigins`: exact origins (up to 16; https, or `http://localhost` on devnet only; no wildcards). A listed origin gets a preflight answer allowing the payment headers (`x402-payment`, `x402-session-sequence`, `x402-budget`, `x402-budget-signature`, `x402-budget-reserve`) and, on every response, `access-control-allow-origin` with the receipt and offer headers exposed. Off by default: no origin is allowed and responses are unchanged.
+- `rap-provider test-page` (#1370): serves a starter test page on `http://localhost:5173` (loopback only, strict CSP), built into `dist/page`. A browser wallet (any Wallet Standard wallet, such as Phantom or Solflare) opens a devnet Budget that only the provider may join, the page pays calls from it with a spender key that lives in the tab, checks each receipt (signed by the provider, over this request and answer, naming this Budget), and closes the Budget with one signature. Refuses mainnet providers and offers before signing; explains a missing CORS origin, a missing Budget offer and an unregistered provider in plain words; remembers an open Budget's address (never a key) so it can be closed after a reload. The command reads `provider.json` when present, refuses a mainnet config and says what to add.
 
 ## 0.6.0 — 2026-12-08
 

@@ -265,6 +265,22 @@ Browsers block a page on one site from reading answers from another unless the o
 
 The page can then read your `402` offer, pay from a Budget or a lock, and read the answer and its signed receipt (`x-reddi-provider-receipt`). Listing an origin gives that page nothing it could not do from a server; it only lets a browser do it. Localhost pages are refused on mainnet, so remove them before you switch `network`.
 
+### Try it from your browser: the test page
+
+Before you go live, pay your own provider from your own wallet, the way an agent will. The kit ships a small page for it, on devnet only:
+
+1. In `provider.json` (devnet), set `"budgets": { "enabled": true }` and `"cors": { "allowOrigins": ["http://localhost:5173"] }`, register the provider (`rap-provider register`; a Budget can only pay a registered provider), and start it.
+2. In a browser wallet such as Phantom or Solflare, switch to devnet, and get a little devnet SOL (https://faucet.solana.com) and 0.30 devnet USDC (https://faucet.circle.com, Solana Devnet).
+3. In another terminal, in the same folder:
+
+```bash
+rap-provider test-page
+```
+
+It serves the page on this machine only, at `http://localhost:5173`, with your provider's address filled in (`--port 5174` for another port; list that origin instead). Connect the wallet, check the provider, open a Budget (one signature; only your provider may draw from it), ask a few things, and watch each answer arrive with its tokens, its cost and "Receipt verified". Close the Budget when you are done: one signature returns what your provider did not reserve, and your provider is paid its share after the dispute window, about an hour.
+
+The page holds no keys of yours. Your wallet signs the open and the close; a fresh spender key signs each call and lives only in that browser tab. If you close the tab with a Budget open, open the page again with the same wallet and it offers to close it. The page refuses a mainnet provider before anything is signed, and it sends every transaction to devnet itself.
+
 ## What the kit does to protect you and your buyers
 
 - **It refuses to start half-working**: no key, a key for another wallet, a key file others can read, a payment memory file another process holds, or mock answers on mainnet.
