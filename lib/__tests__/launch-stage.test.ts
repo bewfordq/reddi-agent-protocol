@@ -1,5 +1,5 @@
 /**
- * #1151: the app switches to mainnet cleanly. Budgets run on mainnet; single paid calls stay on
+ * #1151: the app switches to mainnet cleanly. Budgets and per-call payments are live on mainnet; the app's per-call practice pages stay on
  * devnet; launch copy switches on one setting; the mainnet profile unblocks only when the committed
  * mainnet.json records the deployment.
  */
@@ -16,14 +16,15 @@ describe("launch stage (#1151)", () => {
     expect(appNetwork({})).toBe("devnet");
     expect(mainnetLaunchLive({})).toBe(false);
     expect(perCallPaymentsRefusedOnThisBuild({})).toBe(false);
-    expect(stageCopy({}).stage).toBe("Running on Solana devnet. Mainnet is coming soon.");
+    expect(stageCopy({}).stage).toBe("This is the devnet practice app: test funds only. Reddi Agent Protocol is live on Solana mainnet at app.agent-protocol.reddi.tech.");
+    expect(`${stageCopy({}).stage} ${stageCopy({}).perCallNetwork}`).not.toMatch(/coming soon/i);
     expect(stageCopy({}).feeLabel).toBe("fee (planned)");
   });
 
   it("ignores the launch switch on a devnet build", () => {
     const env = { NEXT_PUBLIC_BUILD_NETWORK_PROFILE: "devnet", NEXT_PUBLIC_RAP_MAINNET_LIVE: "true" };
     expect(mainnetLaunchLive(env)).toBe(false);
-    expect(stageCopy(env).stage).toMatch(/devnet\. Mainnet is coming soon/);
+    expect(stageCopy(env).stage).toMatch(/devnet practice app/);
   });
 
   it("keeps the devnet copy on a mainnet build until the switch is set to exactly true", () => {
@@ -38,9 +39,11 @@ describe("launch stage (#1151)", () => {
     const env = { NEXT_PUBLIC_BUILD_NETWORK_PROFILE: "mainnet", NEXT_PUBLIC_RAP_MAINNET_LIVE: "true" };
     expect(mainnetLaunchLive(env)).toBe(true);
     const copy = stageCopy(env);
-    expect(copy.stage).toBe("Budgets run on Solana mainnet. Single paid calls run on devnet with test funds for now.");
+    expect(copy.stage).toBe("Live on Solana mainnet: Budgets and per-call payments. Try it, the Agent pass and the Planner are practice pages on devnet.");
     expect(copy.feeLabel).toBe("fee");
-    expect(copy.perCallNetwork).toMatch(/devnet with test funds/);
+    expect(copy.perCallNetwork).toMatch(/devnet test funds/);
+    // Owner correction, 10 December 2026: per-call payments are live on mainnet; never say otherwise.
+    expect(`${copy.stage} ${copy.perCallNetwork}`).not.toMatch(/single paid calls run on devnet|devnet[- ]only|for now/i);
     expect(`${copy.stage} ${copy.perCallNetwork}`).not.toMatch(/coming soon/i);
   });
 

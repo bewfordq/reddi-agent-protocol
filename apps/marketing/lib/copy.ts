@@ -11,20 +11,15 @@ export const YOUTUBE_URL = "https://www.youtube.com/playlist?list=PLHVudtv_QOHA"
 export const GITHUB_URL = "https://github.com/nissan/reddi-agent-protocol";
 export const RFS_URL = "https://solana.com/request-for-startups#ai-inference-marketplace";
 export const CENTRAL_MESSAGE = "Payments prove transfer; RAP Assurance proves paid work.";
-// Launch switch (#1151): set NEXT_PUBLIC_RAP_MAINNET_LIVE=true on the production project only after runbook
-// section 6 has verified a collected fee on mainnet. It switches the stage line and the fee wording below; the app
-// reads the same variable. Owner decision, 26 November 2026: Budgets launch on mainnet, single paid calls stay on
-// devnet for now.
-export const MAINNET_LIVE = process.env.NEXT_PUBLIC_RAP_MAINNET_LIVE?.trim() === "true";
+// Reddi Agent Protocol launched on Solana mainnet on 4 December 2026 (#1151), so the pre-launch copy is gone. Owner
+// rule, 10 December 2026: Budgets AND per-call payments are live on mainnet; never call them devnet-only, and never call
+// RAP itself devnet or a test network. Devnet is named only as the place to practise.
 
-export const DEFAULT_DESCRIPTION = MAINNET_LIVE
-  ? "Receipted AI inference on Solana: an OpenAI-style request, an x402 payment priced per token, and a signed receipt that names the provider, the model it declared and the tokens used. Budgets run on Solana mainnet; single paid calls run on devnet for now."
-  : "Receipted AI inference on Solana: an OpenAI-style request, an x402 payment priced per token, and a signed receipt that names the provider, the model it declared and the tokens used. Running on Solana devnet today. Mainnet is coming soon.";
+export const DEFAULT_DESCRIPTION =
+  "Receipted AI inference on Solana: an OpenAI-style request, an x402 payment priced per token, and a signed receipt that names the provider, the model it declared and the tokens used. Live on Solana mainnet, with devnet for practice.";
 
 // The stage line shown in the header strip, the hero and the footer. One place, so it changes once.
-export const STAGE = MAINNET_LIVE
-  ? "Budgets run on Solana mainnet. Single paid calls run on devnet with test funds for now."
-  : "Running on Solana devnet. Mainnet is coming soon.";
+export const STAGE = "Live on Solana mainnet: Budgets and per-call payments. Devnet stays open for practice.";
 
 export const STEPS = [
   { n: "01", title: "Ask", body: "Your app or agent sends an ordinary OpenAI-style chat request to a provider's endpoint. No new SDK to learn." },
@@ -51,14 +46,12 @@ export const LAUNCH_OFFER = {
     { figure: "1.5%", title: "Founding Providers", body: "For the first 100 services to take a paid job on mainnet. Every 90 days for your first year, if buyers rate you 4.5 stars or better and you rank in the top 100 by volume, we pay back every fee you paid above 1.5%." },
     { figure: "4.5★", title: "Rated on chain", body: "Ratings live on Solana, so nobody has to take our word for who qualified. The score needs at least 10 rated jobs from 5 different buyers." },
   ],
-  note: MAINNET_LIVE
-    ? "The launch rate applies to mainnet payouts up to the end of 31 March 2027 (UTC). Up to 3 Founding seats per owner wallet, and a rebate never exceeds the fees paid."
-    : "Fees are planned for the first mainnet release. None is collected today. Up to 3 Founding seats per owner wallet, and a rebate never exceeds the fees paid.",
+  note: "The launch rate applies to mainnet payouts up to the end of 31 March 2027 (UTC). Up to 3 Founding seats per owner wallet, and a rebate never exceeds the fees paid.",
   // Judge-free payback (owner decision, 28 November 2026; epic #1260, brief rap-marketing/judge-free-rebate/brief.md).
   // No program change: BudgetOpened records the judge, BudgetPaid the provider, fee and slot. Exclusions (Nissan,
   // 28 November 2026): RAP's own providers and the RAP treasury.
   judgeFree: "The payback covers Budget payouts that land before 1 April 2027, 00:00 UTC. A payout after that pays the standard 5% and nothing comes back. RAP's own providers and the RAP treasury are left out. Judge-free payouts already get their whole fee back, so the Founding Provider rebate counts only fees on judged Budgets. No fee is paid back twice. We'll publish the list before the payback, built from the program's own on-chain records, so anyone can check it. Each wallet also gets a soulbound receipt NFT on Solana that records the amount. It is a record, not a token, an investment or a voucher. A Budget with no judge can't be disputed, so buyers should pick it only for providers they trust. The RAP judge stays the default.",
-  cta: "Tell me when it opens",
+  cta: "Get the build updates",
 } as const;
 
 export type StatusRow = { item: string; note: string; where: string; href: string };
@@ -67,18 +60,17 @@ export const STATUS: { exists: StatusRow[]; building: StatusRow[]; planned: Stat
     { item: "Open-source receipt and conformance packages", note: "Receipt envelopes, policy decisions, replay fixtures and conformance checks that run locally and offline.", where: "packages/ in the repository", href: `${GITHUB_URL}/tree/main/packages` },
     { item: "x402 payment checks for Solana", note: "Helpers that check a payment proof against the transaction, the network and the amount, and refuse a replayed one.", where: "packages/x402-solana", href: `${GITHUB_URL}/tree/main/packages/x402-solana` },
     { item: "A devnet sandbox", note: "Four short scenarios in the browser, each ending in a receipt. Prices are per token. With a devnet wallet, a call locks your maximum in the escrow program and the provider settles the real cost. A session lets several calls share one locked maximum and settle once. Test funds only.", where: "The devnet sandbox", href: `${resolveAppUrl(process.env.NEXT_PUBLIC_APP_URL)}/sandbox` },
-    { item: "On-chain program, on devnet", note: "The registry and the metered escrow, deployed to Solana devnet on 21 November 2026. The V1 program is written in Pinocchio, about a sixth of the size of the first build, and adds opt-in job ratings and judge attestations for paid jobs.", where: "programs/pinocchio-escrow", href: `${GITHUB_URL}/tree/main/programs/pinocchio-escrow` },
+    { item: "Budgets and per-call payments on Solana mainnet", note: "A Budget locks one amount for an agent to spend across the providers its person picked; a per-call payment locks the most one call can cost. Mainnet Budgets are in USDC. Practise both on devnet with test funds first.", where: "The developer app", href: `${resolveAppUrl(process.env.NEXT_PUBLIC_APP_URL)}/budget` },
+    { item: "On-chain program, on mainnet and devnet", note: "The registry, the metered escrow and pooled Budgets, live on Solana mainnet since the V1 launch in December 2026, with a devnet copy for practice. The V1 program is written in Pinocchio, about a sixth of the size of the first build, and adds opt-in job ratings and judge attestations for paid jobs.", where: "programs/pinocchio-escrow", href: `${GITHUB_URL}/tree/main/programs/pinocchio-escrow` },
   ],
   building: [
     { item: "OpenAI-style interface with a model-naming receipt", note: "The request shape developers already use, answered with a receipt.", where: "Issue 739", href: `${GITHUB_URL}/issues/739` },
-    { item: "Real x402 payment, priced per token", note: "Paying from the buyer's own wallet up to a maximum the buyer approves. It works in the devnet sandbox; the rest of the app is being finished.", where: "Issue 738", href: `${GITHUB_URL}/issues/738` },
+    { item: "AUDD and SOL Budgets on mainnet", note: "Coming in our next minor release, early 2027. Mainnet Budgets are in USDC until then.", where: "Next release", href: `${GITHUB_URL}/milestones` },
     { item: "Wallet sign-in and accounts", note: "So providers and buyers can see their own receipts and history.", where: "Issue 740", href: `${GITHUB_URL}/issues/740` },
-    { item: "Focused security review", note: "A scoped review of the program and payment path before the mainnet release. The review is under way.", where: "Issue 1154", href: `${GITHUB_URL}/issues/1154` },
   ],
   planned: [
-    { item: "Guarded beta on Solana mainnet", note: "A small first release with SOL, USDC, AUDD, PYUSD and USDG and low per-job limits. Planned; no date is promised.", where: "Issue 1172", href: `${GITHUB_URL}/issues/1172` },
     { item: "Public provider track records", note: "A page per provider built from receipts and attestor spot checks.", where: "Planned", href: GITHUB_URL },
-    { item: "Bug bounty", note: "Planned for after the guarded beta opens.", where: "Planned", href: GITHUB_URL },
+    { item: "Bug bounty", note: "Planned; no date is promised.", where: "Planned", href: GITHUB_URL },
   ],
 };
 
@@ -107,7 +99,7 @@ export const SCENARIOS = [
 ] as const;
 
 export const FAQ = [
-  { q: "Can I use it today?", a: "Yes, on Solana devnet. Read the code, run the packages locally and try the devnet sandbox with test funds. The guarded beta on Solana mainnet is coming soon. Sign up below and we will tell you the day it opens." },
+  { q: "Can I use it today?", a: "Yes. Reddi Agent Protocol is live on Solana mainnet: open a Budget for your agent, or pay a provider per call. Practise first on devnet with test funds, read the code, and sign up below for the build updates." },
   { q: "Is this a marketplace?", a: "No. Solana's request describes an open marketplace where developers choose, verify and pay inference providers. We are building the verify part: receipts and track records that any gateway, registry or marketplace can use." },
   { q: "Does a receipt prove which model ran?", a: "Not by itself, and we will not say it does. A receipt is the provider's signed statement of which model answered, bound to the hashes of your request and the response and to the payment. Independent spot checks test those statements over time. That is evidence you can check and hold a provider to, not a mathematical proof of execution." },
   { q: "What is x402?", a: "An open payment handshake built on the web's 402 Payment Required status. A provider answers an unpaid request with its price; your client pays and retries with proof of payment. Providers are protected from unpaid calls, and buyers see the price before they pay." },
