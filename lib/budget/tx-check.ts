@@ -49,6 +49,8 @@ export type ExpectedOpen = {
   judge: string | null;
   /** The payer chose no judge, so the open must let the spender waive (flag 0x01). */
   releaseOnCompletion?: boolean;
+  /** The open period the payer picked, in slots: the open must name exactly it. */
+  openSlots?: bigint;
 };
 
 const ZERO = new PublicKey(new Uint8Array(32)).toBase58();
@@ -111,6 +113,7 @@ export function checkBudgetTransaction(
   if (data.length !== 129 + 32 * BUDGET_ALLOWLIST_LEN || !disc.every((b, i) => data[i] === b)) return "it is not a Budget open";
   if (data.subarray(8, 24).toString("hex") !== o.nonce) return "it opens another Budget";
   if (u64At(data, 112) !== o.total) return "it locks a different amount";
+  if (o.openSlots !== undefined && u64At(data, 88) !== o.openSlots) return "it stays open for another time than you picked";
   // The spender may waive only on a Budget the payer chose to open without a judge: each provider is then paid on completion (`./release`).
   const waives = (data[128] & BUDGET_FLAG_SPENDER_WAIVES) !== 0;
   if (waives !== (o.releaseOnCompletion === true)) return waives ? "it lets the agent approve what providers post" : "it holds what providers post although you chose no judge";

@@ -20,7 +20,7 @@ export default function NewsletterAction({ action }: { action: "confirm" | "unsu
     ? { title: C.confirmTitle, body: C.confirmBody, button: C.confirmButton }
     : action === "frequency"
     ? { title: C.frequency.pageTitle(to), body: C.frequency.pageBody(to), button: C.frequency.pageButton(to) }
-    : { title: "Leaving?", body: "Press the button and no more messages will be sent to this address: neither the build updates nor the note about the guarded beta.", button: "Unsubscribe" };
+    : { title: "Leaving?", body: "Press the button and no more messages will be sent to this address: neither the build updates nor the notes about new releases.", button: "Unsubscribe" };
 
   async function submit() {
     setBusy(true); setError(null);

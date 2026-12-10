@@ -37,18 +37,18 @@ test("the central message matches the boundary document's", () => {
   assert.equal(CENTRAL_MESSAGE, `${BOUNDARY_MESSAGE}.`);
 });
 
-test("the site says mainnet is coming, never that it is live, wherever it describes itself", () => {
+test("the site says it is live on mainnet, never devnet-only or coming soon, wherever it describes itself (owner rule, 10 December 2026)", () => {
   const texts = [STAGE, DEFAULT_DESCRIPTION, SIGNUP_COPY.confirmedBody, SIGNUP_COPY.email.text("https://x.example/c"), SIGNUP_COPY.email.html("https://x.example/c"), FAQ.find((f) => f.q === "Can I use it today?")!.a];
   for (const text of texts) {
-    assert.match(text, /mainnet is coming soon/i);
-    assert.doesNotMatch(text, /\b(live|running|available) on (Solana )?mainnet\b/i);
+    assert.doesNotMatch(text, /coming soon|devnet[- ]only|single paid calls run on devnet|guarded beta|test network/i);
   }
+  for (const text of [STAGE, DEFAULT_DESCRIPTION, SIGNUP_COPY.confirmedBody, FAQ.find((f) => f.q === "Can I use it today?")!.a]) assert.match(text, /live on Solana mainnet/i);
   for (const text of [STAGE, DEFAULT_DESCRIPTION]) assert.match(text, /devnet/i);
 });
 
 test("signup copy promises a notice and never says something can be used now", () => {
   const all = (Object.values(SIGNUP_COPY) as unknown[]).filter((v): v is string => typeof v === "string").join("\n");
-  for (const banned of [/\bavailable now\b/i, /\bnow available\b/i, /\blive on mainnet\b/i, /\bwaitlist\b/i, /\bearly access\b/i, /\bjoin \d/i]) assert.doesNotMatch(all, banned);
+  for (const banned of [/\bwaitlist\b/i, /\bearly access\b/i, /\bjoin \d/i]) assert.doesNotMatch(all, banned);
 });
 
 test("every status row links somewhere checkable and planned rows promise no date", () => {

@@ -11,6 +11,7 @@ import { PublicKey } from "@solana/web3.js";
 import { DEFAULT_MAX_OUTPUT_TOKENS, directPaymentCurrency, ESCROW_DEVNET_MINTS, ESCROW_MAINNET_MINTS, providerMeteredTerms, tokenCostBaseUnits, type MeteredTerms } from "@redditech/x402-solana";
 import type { ClaudeEffort, ClaudeThinking } from "./upstream.js";
 import type { CapacityLimits } from "./capacity.js";
+import { DEFAULT_BUSY_CACHE_MS, DEFAULT_BUSY_TIMEOUT_MS, type BusyCheckConfig } from "./busy.js";
 
 const CLAUDE_EFFORTS: readonly ClaudeEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -77,6 +78,13 @@ export interface ProviderConfigFile {
     /** Answer with a canned reply instead of calling a model. For trying the payment flow. */
     mock?: boolean;
     timeoutMs?: number;
+    /**
+     * Off unless set. Loads the model before buyers arrive with one tiny,
+     * unpaid request: at start (`onStart`) and every `keepWarmMinutes`. It is
+     * skipped while a call runs or the GPU is busy. A warm model holds GPU
+     * memory your other work may want.
+     */
+    warmUp?: { onStart?: boolean; keepWarmMinutes?: number };
   };
   price: {
     currency: string;
@@ -130,7 +138,22 @@ export interface ProviderConfigFile {
    */
   refundAccountSubsidy?: { maxPerDay: number };
   /** How many calls the model takes. While full, the provider answers busy before any lock is taken. */
-  capacity?: { requestsPerMinute?: number; requestsPerDay?: number; cooldownSeconds?: number };
+  capacity?: {
+    requestsPerMinute?: number;
+    requestsPerDay?: number;
+    cooldownSeconds?: number;
+    /** Calls the model runs at once. 1 suits one consumer GPU. Off unless set. */
+    maxConcurrent?: number;
+    /**
+     * Off unless set. Asked before every quote: `"ollama"` reads Ollama's
+     * `/api/ps` at `upstream.baseUrl` and is busy while another model is
+     * loaded on the GPU; `{ "url": "http://..." }` is busy unless the URL
+     * answers 2xx. A check that fails or is slow counts as busy.
+     */
+    busyCheck?: "ollama" | { url: string; timeoutMs?: number };
+    /** How long a busy-check answer is reused. Default 5. */
+    busyCheckCacheSeconds?: number;
+  };
   /** For `rap-provider register`: the app to list in (default: the Reddi Agent Protocol app) and what the listing says this provider can do. */
   listing?: { appUrl?: string; capabilities?: Record<string, unknown> };
   /** For a local validator only: the genesis hash to expect instead of the public devnet one. */
@@ -180,6 +203,14 @@ export interface ProviderConfigFile {
    * the asset without editing the file.
    */
   solanaAgentRegistry?: { asset?: string; image?: string };
+  /**
+   * Browser pages allowed to call this provider (CORS). Off by default: no
+   * origin is allowed, so only servers and agents can call it. List exact
+   * origins, such as "https://my-page.example" or, on devnet only,
+   * "http://localhost:5173" for the starter test page. No wildcards, no paths;
+   * up to 16. An allowed page can read the price, pay and read the receipts.
+   */
+  cors?: { allowOrigins?: string[] };
   keypairPath?: string;
   replayFile?: string;
   port?: number;
@@ -192,7 +223,7 @@ export interface ProviderConfig {
   wallet: string;
   publicUrl: string;
   model: string;
-  upstream: { provider: "openai-compatible" | "anthropic"; baseUrl?: string; model: string; apiKey?: string; apiKeyEnv: string; mock: boolean; timeoutMs: number; effort?: ClaudeEffort; thinking?: ClaudeThinking };
+  upstream: { provider: "openai-compatible" | "anthropic"; baseUrl?: string; model: string; apiKey?: string; apiKeyEnv: string; mock: boolean; timeoutMs: number; effort?: ClaudeEffort; thinking?: ClaudeThinking; warmUp?: { onStart: boolean; keepWarmMinutes?: number } };
   terms: ProviderTerms;
   /** What one output unit is, when the provider counts output in units of what it makes. */
   outputUnit?: AdlOutputUnit;
@@ -202,6 +233,8 @@ export interface ProviderConfig {
   /** Buyer token accounts the provider will pay to create in a UTC day. 0: never. */
   refundAccountsPerDay: number;
   capacity: CapacityLimits;
+  /** Asked before every quote, when set: is the GPU free? */
+  busyCheck?: BusyCheckConfig;
   /** The app `register` lists in. An https origin. */
   appUrl: string;
   listingCapabilities: Record<string, unknown>;
@@ -216,6 +249,8 @@ export interface ProviderConfig {
   replayFile: string;
   sessions: { enabled: boolean; idleMs: number; file: string };
   budgets: { enabled: boolean; minReservationBaseUnits: bigint; reserveCalls: number; acceptedJudges: PublicKey[]; minOpenSlots: bigint; file: string; maxReservesPerHour: number; maxPriorityFeeLamports: bigint; maxFrontedRentLamports: bigint; maxPayerAccountsPerDay: number };
+  /** Exact browser origins allowed to call the provider. Empty: none. */
+  cors: { allowOrigins: string[] };
   port: number;
 }
 
@@ -245,6 +280,28 @@ export function serviceUrl(value: string, options: { allowHttpAnywhere?: boolean
   if (url.protocol === "https:") return url;
   if (url.protocol === "http:" && (local || options.allowHttpAnywhere)) return url;
   return undefined;
+}
+
+/**
+ * One `cors.allowOrigins` entry as the browser sends it in `Origin`
+ * (scheme, host and port only), or why it is refused. https anywhere; plain
+ * http only for localhost, and only on devnet.
+ */
+export function corsOrigin(value: unknown, network: string): string | { error: string } {
+  const shown = typeof value === "string" ? value : String(value);
+  if (typeof value !== "string" || !value.trim()) return { error: `${shown} is not an origin` };
+  if (value.includes("*")) return { error: `${shown}: wildcards are not allowed; list each page's origin` };
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return { error: `${shown} is not an origin, such as https://my-page.example` };
+  }
+  if (url.username || url.password || url.search || url.hash || (url.pathname !== "/" && url.pathname !== "")) return { error: `${shown}: give only the origin (scheme, host and port), with no path` };
+  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (url.protocol === "https:") return url.origin;
+  if (url.protocol === "http:" && local) return network === "solana-devnet" ? url.origin : { error: `${shown}: localhost pages may call a devnet provider only` };
+  return { error: `${shown}: must be https (plain http only for localhost on devnet)` };
 }
 
 /** The mint the escrow program accepts for a currency on a network, when it is fixed. */
@@ -294,6 +351,19 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
   if (!/^[A-Z_][A-Z0-9_]*$/.test(apiKeyEnv)) errors.push("upstream.apiKeyEnv: must be the name of an environment variable");
   const timeoutMs = upstreamRaw.timeoutMs === undefined ? 120_000 : Number(upstreamRaw.timeoutMs);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 600_000) errors.push("upstream.timeoutMs: must be between 1000 and 600000");
+  let warmUp: { onStart: boolean; keepWarmMinutes?: number } | undefined;
+  if (upstreamRaw.warmUp !== undefined) {
+    const raw = upstreamRaw.warmUp;
+    if (!isRecord(raw)) errors.push("upstream.warmUp: must be an object such as { \"onStart\": true, \"keepWarmMinutes\": 10 }");
+    else {
+      const onStart = raw.onStart === true;
+      if (raw.onStart !== undefined && typeof raw.onStart !== "boolean") errors.push("upstream.warmUp.onStart: must be true or false");
+      const minutes = raw.keepWarmMinutes === undefined ? undefined : Number(raw.keepWarmMinutes);
+      if (minutes !== undefined && (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1_440)) errors.push("upstream.warmUp.keepWarmMinutes: must be a whole number from 1 to 1440");
+      if (mock || claude) errors.push("upstream.warmUp: only for a model you run (an OpenAI-compatible baseUrl, not mock or anthropic)");
+      else if (onStart || minutes !== undefined) warmUp = { onStart, ...(minutes !== undefined ? { keepWarmMinutes: minutes } : {}) };
+    }
+  }
 
   const priceRaw = isRecord(file.price) ? file.price : {};
   const currency = text(priceRaw.currency);
@@ -351,7 +421,24 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
   const requestsPerMinute = limit("requestsPerMinute", capacityRaw.requestsPerMinute, 100_000);
   const requestsPerDay = limit("requestsPerDay", capacityRaw.requestsPerDay, 10_000_000);
   const cooldownSeconds = limit("cooldownSeconds", capacityRaw.cooldownSeconds, 86_400) ?? 60;
-  const capacity: CapacityLimits = { ...(requestsPerMinute ? { requestsPerMinute } : {}), ...(requestsPerDay ? { requestsPerDay } : {}), cooldownSeconds };
+  const maxConcurrent = limit("maxConcurrent", capacityRaw.maxConcurrent, 1_000);
+  const capacity: CapacityLimits = { ...(requestsPerMinute ? { requestsPerMinute } : {}), ...(requestsPerDay ? { requestsPerDay } : {}), cooldownSeconds, ...(maxConcurrent ? { maxConcurrent } : {}) };
+  const busyCacheSeconds = limit("busyCheckCacheSeconds", capacityRaw.busyCheckCacheSeconds, 300);
+  const cacheMs = (busyCacheSeconds ?? DEFAULT_BUSY_CACHE_MS / 1_000) * 1_000;
+  let busyCheck: BusyCheckConfig | undefined;
+  const busyRaw = capacityRaw.busyCheck;
+  if (busyRaw === "ollama") {
+    if (mock || claude || !baseUrl) errors.push('capacity.busyCheck: "ollama" needs upstream.baseUrl to be your Ollama server (for example http://localhost:11434/v1)');
+    else busyCheck = { kind: "ollama", baseUrl, model: text(upstreamRaw.model) || text(file.model), cacheMs, timeoutMs: DEFAULT_BUSY_TIMEOUT_MS };
+  } else if (isRecord(busyRaw)) {
+    const url = text(busyRaw.url);
+    const checkTimeout = busyRaw.timeoutMs === undefined ? DEFAULT_BUSY_TIMEOUT_MS : Number(busyRaw.timeoutMs);
+    if (!serviceUrl(url, { allowHttpAnywhere: true })) errors.push("capacity.busyCheck.url: must be an http(s) URL with no query, for example http://localhost:7860/healthz");
+    else if (!Number.isSafeInteger(checkTimeout) || checkTimeout < 100 || checkTimeout > 10_000) errors.push("capacity.busyCheck.timeoutMs: must be between 100 and 10000");
+    else busyCheck = { kind: "url", url, cacheMs, timeoutMs: checkTimeout };
+  } else if (busyRaw !== undefined) {
+    errors.push('capacity.busyCheck: must be "ollama" or { "url": "http://..." }');
+  }
 
   let refundAccountsPerDay = 0;
   if (file.refundAccountSubsidy !== undefined) {
@@ -468,6 +555,17 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
     if (typeof judge === "string" && isAddress(judge.trim())) acceptedJudges.push(new PublicKey(judge.trim()));
     else errors.push(`budgets.acceptedJudges: ${String(judge)} is not an address`);
   }
+  const corsRaw = file.cors === undefined ? {} : isRecord(file.cors) ? file.cors : undefined;
+  if (!corsRaw) errors.push("cors: must be an object");
+  const originsRaw = corsRaw?.allowOrigins === undefined ? [] : corsRaw.allowOrigins;
+  const allowOrigins: string[] = [];
+  if (!Array.isArray(originsRaw) || originsRaw.length > 16) errors.push("cors.allowOrigins: must be a list of up to 16 origins");
+  else for (const raw of originsRaw) {
+    const checked = corsOrigin(raw, network);
+    if (typeof checked === "string") {
+      if (!allowOrigins.includes(checked)) allowOrigins.push(checked);
+    } else errors.push(`cors.allowOrigins: ${checked.error}`);
+  }
   if (errors.length > 0 || !terms) return { ok: false, errors };
   const [whole, fraction = ""] = minReservationText.split(".");
   const budgetDecimals = directPaymentCurrency(terms.price.currency)?.decimals ?? 6;
@@ -493,6 +591,7 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
         apiKeyEnv,
         mock,
         timeoutMs,
+        ...(warmUp ? { warmUp } : {}),
         ...(effort ? { effort: effort as ClaudeEffort } : {}),
         ...(thinking ? { thinking: thinking as ClaudeThinking } : {}),
       },
@@ -502,6 +601,7 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
       pausedCurrencies,
       refundAccountsPerDay,
       capacity,
+      ...(busyCheck ? { busyCheck } : {}),
       appUrl: appUrl ?? DEFAULT_APP_URL,
       listingCapabilities,
       solanaAgentRegistry,
@@ -513,6 +613,7 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
       replayFile: text(file.replayFile) || DEFAULT_REPLAY_FILE,
       sessions: { enabled: sessionsEnabled, idleMs: idleSeconds * 1_000, file: text(sessionsRaw?.file) || DEFAULT_SESSION_FILE },
       budgets: { enabled: budgetsRaw?.enabled === true, minReservationBaseUnits, reserveCalls, acceptedJudges, minOpenSlots: BigInt(minOpenMinutes) * SLOTS_PER_MINUTE, file: text(budgetsRaw?.file) || DEFAULT_BUDGET_FILE, maxReservesPerHour, maxPriorityFeeLamports: BigInt(maxPriorityFeeLamports), maxFrontedRentLamports, maxPayerAccountsPerDay },
+      cors: { allowOrigins },
       port,
     },
   };

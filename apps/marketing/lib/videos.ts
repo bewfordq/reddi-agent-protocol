@@ -21,7 +21,7 @@ export const VIDEOS: readonly Video[] = [
     slug: "trailer",
     date: "2026-11-22",
     title: "Reddi Agent Protocol in 30 seconds",
-    summary: "The short trailer: pay for AI inference on Solana and keep a signed receipt for every answer. Mainnet is coming soon.",
+    summary: "The short trailer: pay for AI inference on Solana and keep a signed receipt for every answer.",
     youtubeId: "R9gb8i4iH8Q",
     minutes: 1,
     status: "published",
