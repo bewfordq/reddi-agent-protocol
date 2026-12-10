@@ -39,6 +39,14 @@ export type ConnectionRecord = {
   refresh?: { hash: string; sealed: string };
   /** The refresh token this one replaced: presenting it again revokes the connection (token theft). */
   previousRefreshHash?: string;
+  /** A paid call running through this connection: no second one starts until it ends or this time passes. */
+  inFlight?: { requestHash: string; until: string };
+  /** The last paid call's request hash and its result, sealed like the secret, for a repeat within 2 minutes (S6). */
+  lastResult?: { requestHash: string; at: string; sealed: string };
+  /** Per provider (payee): the slice's running cost and calls as of this connection's last call, from the verified receipt. */
+  slices?: Record<string, { cost: string; calls: number }>;
+  /** The last 10 calls through this connection, newest first. */
+  calls?: { at: string; provider: string; charged: "true" | "false" | "unknown"; costBase: string }[];
   /** The connection ends at this time even if its Budget is still open. */
   expiresAt: string;
   revokedReason?: string;

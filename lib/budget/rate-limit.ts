@@ -19,7 +19,7 @@ import { createHash } from "crypto";
 import { rpcClientKey } from "@/lib/rpc/rate-limit";
 import type { BudgetNetwork } from "./network";
 
-export type BudgetRoute = "prepare" | "start" | "read" | "chat" | "connect" | "connect_server";
+export type BudgetRoute = "prepare" | "start" | "read" | "chat" | "connect" | "connect_server" | "mcp_call";
 type Scope = "ip" | "key" | "payer" | "global";
 type Rule = { scope: Scope; windowSeconds: number; limit: number };
 
@@ -48,6 +48,9 @@ export const BUDGET_RATE_RULES: Record<BudgetRoute, Rule[]> = {
   // apps' servers, which share a few addresses among all their users, so only a
   // global ceiling (tokens are 256-bit random, so guessing is not the risk).
   connect_server: [{ scope: "global", windowSeconds: 3_600, limit: 20_000 }],
+  // Paid calls through one chat-app connection (`key` = the connection id): a model
+  // talked into a loop by text it read is slowed well below the relay's own limit.
+  mcp_call: [{ scope: "key", windowSeconds: 600, limit: 20 }],
 };
 
 /** Counts one hit; answers the seconds to wait (0: allowed), or "unavailable". */
