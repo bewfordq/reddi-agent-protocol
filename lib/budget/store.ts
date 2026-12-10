@@ -88,8 +88,12 @@ export type SpenderRecord = {
    * The payer's proof (audit round 5, R5-M1): an Ed25519 signature by the
    * payer's wallet over `relayAuthorizationMessage` of this record's network,
    * budget, providers, maximum and contact, made at `issuedAt` (unix seconds).
+   * Or, for a Budget bought by scanning a Solana Pay QR (#1375), `kind:
+   * "commitment"`: no signature, because the Budget's address itself commits
+   * to the record's terms (`budgetCommitmentMessage` in `./custody`), and
+   * only the payer can open a Budget there.
    */
-  authorization?: { issuedAt: number; signature: string };
+  authorization?: { issuedAt: number; signature?: string; kind?: "commitment" };
   /**
    * SHA-256 (hex) of the agent secret handed out once when the record was
    * made. Every reserve or waive approval must present the secret.
