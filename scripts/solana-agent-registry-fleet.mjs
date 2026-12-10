@@ -31,6 +31,7 @@
  * the document is not pinned. Never prints a key.
  */
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -148,12 +149,13 @@ function writeState(path, state) {
   writeFileSync(path, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
 }
 
-async function loadSdk() {
+export async function loadSdk() {
   const base = join(ROOT, "packages/provider-kit/node_modules");
   const sdkPath = join(base, "8004-solana/dist/index.js");
   if (!existsSync(sdkPath)) throw new Error("8004-solana is not installed: run `npm ci` in packages/provider-kit first.");
   const sdk = await import(pathToFileURL(sdkPath).href);
-  const web3 = await import(pathToFileURL(join(base, "@solana/web3.js/lib/index.esm.js")).href).catch(() => import("@solana/web3.js"));
+  // web3.js's ESM build does a directory import Node refuses; load its CommonJS build the way 8004-solana does.
+  const web3 = createRequire(sdkPath)("@solana/web3.js");
   return { ...sdk, web3 };
 }
 
