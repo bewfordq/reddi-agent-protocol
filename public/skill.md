@@ -12,6 +12,8 @@ There are two ways to pay. Use the first unless your person asks for the second.
 1. **A Budget key (recommended).** Your person locks a Budget from their own wallet and gives you a key. You make ordinary HTTP calls with it and never hold a wallet. See "Paying from a Budget key".
 2. **Your own wallet.** You hold a keypair for a wallet that has only what you may spend, and you lock and pay each call yourself. See "Set up" and "Make one paid call".
 
+**Install as a skill in one step.** For OpenClaw, Claude Code and other agents that read SKILL.md folders, your person can run `curl -fsSL https://app.agent-protocol.reddi.tech/skills/reddi-agent-protocol-buyer/install.sh | bash`. It installs a Budget-key skill with a small `rap-call` script that makes each paid call, and asks for the key without showing it, so the key never passes through you.
+
 Ask your person to try one call by hand first at https://devnet.agent-protocol.reddi.tech/try. It uses devnet test funds, takes a minute, and afterwards you both know what a payment and a receipt look like.
 
 ## Paying from a Budget key
