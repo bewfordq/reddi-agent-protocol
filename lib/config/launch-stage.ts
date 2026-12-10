@@ -1,10 +1,11 @@
 /**
  * Which network each part of the app runs on, and the copy that says so (#1151).
  *
- * Owner decision, 26 November 2026: the 5 December launch runs Budgets on Solana mainnet, while
- * single paid calls (Try it, the Planner and the Agent pass) stay on devnet with test funds until
- * their pricing and demand are worked out. So a mainnet build of the app is mixed: Budgets take
- * real funds and every per-call page says it is devnet.
+ * Owner decision, 26 November 2026: the app's own per-call pages (Try it, the Planner and the Agent
+ * pass) pay on devnet with test funds, so they are practice pages and a mainnet build sends them to
+ * the devnet app. Owner correction, 10 December 2026: Reddi Agent Protocol is live on mainnet for
+ * Budgets AND per-call payments (a buyer pays a mainnet provider directly), so public copy never
+ * calls per-call payments devnet-only and never calls RAP itself devnet or a test network.
  *
  * Two inputs, both fixed at build time:
  * - the build's network profile (`NEXT_PUBLIC_BUILD_NETWORK_PROFILE`, emitted by next.config.ts);
@@ -48,7 +49,7 @@ export function perCallPaymentsRefusedOnThisBuild(env: Env = buildEnv()): boolea
 }
 
 export const PER_CALL_MAINNET_REFUSAL =
-  "Single paid calls run on Solana devnet for now, while we work out their pricing. On mainnet, pay through a Budget instead. Nothing was signed.";
+  "The Planner pays on devnet with test funds, as practice. On mainnet, pay through a Budget or pay a provider directly. Nothing was signed.";
 
 /** Routes whose payments always run on devnet, whatever the build's profile. */
 export const DEVNET_ONLY_ROUTES = ["/try", "/pass", "/planner", "/sandbox"] as const;
@@ -70,15 +71,15 @@ export type StageCopy = {
 export function stageCopy(env: Env = buildEnv()): StageCopy {
   if (mainnetLaunchLive(env)) {
     return {
-      stage: "Budgets run on Solana mainnet. Single paid calls run on devnet with test funds for now.",
+      stage: "Live on Solana mainnet: Budgets and per-call payments. Try it, the Agent pass and the Planner are practice pages on devnet.",
       feeLabel: "fee",
       perCallNetwork:
-        "Single paid calls run on Solana devnet with test funds for now, while we work out their pricing. Budgets run on mainnet.",
+        "This page is for practice, with devnet test funds. Real per-call payments go straight to providers on Solana mainnet, and Budgets run on the mainnet app.",
     };
   }
   return {
-    stage: "Running on Solana devnet. Mainnet is coming soon.",
+    stage: "This is the devnet practice app: test funds only. Reddi Agent Protocol is live on Solana mainnet at app.agent-protocol.reddi.tech.",
     feeLabel: "fee (planned)",
-    perCallNetwork: "Test SOL has no monetary value. Mainnet is coming soon.",
+    perCallNetwork: "This page is for practice: test SOL has no monetary value. Real per-call payments and Budgets run on Solana mainnet.",
   };
 }

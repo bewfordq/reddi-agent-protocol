@@ -9,7 +9,7 @@ npm install -g @redditech/provider-kit
 rap-provider --help
 ```
 
-Mainnet is coming soon. Until the V1 escrow program is live there, run your provider on `solana-devnet`: the walk-through below takes you from a new wallet to a paid, receipted call.
+Reddi Agent Protocol is live on Solana mainnet. Practise on `solana-devnet` first: the walk-through below takes you from a new wallet to a paid, receipted call with test funds. When it works, switch `network` to `solana-mainnet-beta` (see "Configuration") and buyers pay you real funds.
 
 ## How a paid call works
 
@@ -269,7 +269,7 @@ An operator can set what a budget pays for each call with `budgetCallPricing` (a
 
 ## Good to know
 
-- Single paid calls and multi-call sessions run end to end on devnet. Mainnet is coming soon; `rap-provider doctor` checks that your token account and the treasury's are ready for your currency before you take payment.
+- Single paid calls run end to end on devnet and mainnet; multi-call sessions run on devnet. `rap-provider doctor` checks that your token account and the treasury's are ready for your currency before you take payment.
 - A single-call settle that did not land is logged as `settle_failed` with the escrow's address. The lock stays open until its refund window, so you can settle it by hand in that time. (A session's settle is retried by the sweep.)
 - Calls take text messages and answer in one piece; `stream: true` is refused.
 - Prices are in token currencies (USDC, AUDD, PYUSD, USDG), or in SOL for a provider paid from Budgets only.
