@@ -126,6 +126,10 @@ What `register` does, in order, and what it costs:
 2. If your wallet has no registry record, sends `register_agent`. The program burns a 0.01 SOL registration fee and your wallet pays the record's rent. Run again, it does not register twice.
 3. Signs one sign-in message with your wallet (it moves no funds), sent to the sign-in service the app names, and then creates or updates your listing: name, public address, model, currency and per-token price, with your ADL document. A paused currency is listed as paused.
 
+### A public address for a provider at home
+
+A provider on your own machine (a Mac mini, a Linux or Windows box with a GPU running Ollama or LM Studio) sits behind your router. The simplest way to give it a public https address is Tailscale Funnel: `tailscale funnel --bg 8787` serves the kit's port, and only that port, at `https://<machine>.<tailnet>.ts.net`. Set that as `publicUrl`, restart, and run `rap-provider doctor`. For a `ts.net` address, doctor looks the name up in public DNS and calls it the way a buyer outside your tailnet would, checks `/.well-known/reddi-agent.json` there names your wallet and network, and fails if Funnel exposes anything other than the kit's port, such as the model server. The step-by-step guide for macOS, Windows and Linux, with a Cloudflare named tunnel as the alternative, is [docs/PROVIDER-PUBLIC-ADDRESS.md](https://github.com/nissan/reddi-agent-protocol/blob/main/docs/PROVIDER-PUBLIC-ADDRESS.md).
+
 ### Your ADL document
 
 Every provider describes itself in [Agent Definition Language](https://agent-protocol.reddi.tech/adl) v0.3, made from `provider.json`: the model it declares, a live charge on the Solana rail settled through metered escrow, its per-token price, the most one call can cost, the wallet that is paid, the protocol fee (5%, at the 2.5% launch rate for payouts before 1 April 2027 UTC, capped at 0.1 SOL on SOL), and a `reddi.receipt.v2` receipt for every paid answer. It passes ADL Level 3.
