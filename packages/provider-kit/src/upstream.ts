@@ -107,13 +107,32 @@ export interface AnthropicMessagesLike {
   messages: { create(body: Anthropic.MessageCreateParamsNonStreaming, options?: { timeout?: number }): Promise<Anthropic.Message> };
 }
 
+/** Web search for a Claude provider: at most `maxUses` searches a call, each billed as `outputTokensPerSearch` output tokens. */
+export interface WebSearchConfig {
+  maxUses: number;
+  outputTokensPerSearch: number;
+  /** Input tokens the quote counts for each search's results (the upstream itself bills what the API reports). */
+  inputTokensPerSearch: number;
+}
+
+/** The fewest output tokens left for the answer itself once searches are reserved. */
+export const MIN_ANSWER_TOKENS = 256;
+/** A search turn the API pauses is continued at most this many times. */
+const MAX_CONTINUATIONS = 3;
+
 /**
  * Claude through the Anthropic Messages API. The answer comes back in the
  * chat completions shape the handler reads, with usage counting every input
  * token (cache reads and writes included) and every output token (thinking
  * included), so the buyer is charged for what the model was paid for.
+ *
+ * With `webSearch` the model may search the web. Each search's price is
+ * reserved out of the call's output limit before the model is asked (fewer
+ * searches are offered when the limit is small), and the searches it made are
+ * added to the output tokens, so the bill stays within the buyer's maximum.
+ * The sources it cited are listed after the answer.
  */
-export function createAnthropicUpstream(options: { apiKey?: string; timeoutMs?: number; effort?: ClaudeEffort; thinking?: ClaudeThinking; client?: AnthropicMessagesLike }): Upstream {
+export function createAnthropicUpstream(options: { apiKey?: string; timeoutMs?: number; effort?: ClaudeEffort; thinking?: ClaudeThinking; webSearch?: WebSearchConfig; client?: AnthropicMessagesLike }): Upstream {
   const client: AnthropicMessagesLike = options.client ?? new Anthropic({ ...(options.apiKey ? { apiKey: options.apiKey } : {}), maxRetries: 1 });
   return {
     async createChatCompletion(request) {
@@ -122,38 +141,85 @@ export function createAnthropicUpstream(options: { apiKey?: string; timeoutMs?: 
         .filter((m) => m.role !== "system")
         .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }));
       const thinking = claudeThinking(request.model, options.thinking);
-      let message: Anthropic.Message;
-      try {
-        message = await client.messages.create(
-          {
-            model: request.model,
-            max_tokens: request.max_tokens,
-            ...(system ? { system } : {}),
-            messages,
-            ...(thinking ? { thinking } : {}),
-            ...(options.effort ? { output_config: { effort: options.effort } } : {}),
-          },
-          { timeout: options.timeoutMs ?? 120_000 },
-        );
-      } catch (error) {
-        // Only the status is passed on: the error can carry the request, key included.
-        if (error instanceof Anthropic.APIError && typeof error.status === "number") throw new UpstreamError(`the model answered with status ${error.status}`, error.status);
-        throw new UpstreamError("the model could not be reached");
+      const search = options.webSearch;
+      const perSearch = search?.outputTokensPerSearch ?? 0;
+      const searchesOffered = !search ? 0 : perSearch === 0 ? search.maxUses : Math.max(0, Math.min(search.maxUses, Math.floor((request.max_tokens - MIN_ANSWER_TOKENS) / perSearch)));
+      const answerTokens = request.max_tokens - searchesOffered * perSearch;
+      const call = async (turns: Anthropic.MessageParam[], maxTokens: number, maxUses: number) => {
+        try {
+          return await client.messages.create(
+            {
+              model: request.model,
+              max_tokens: maxTokens,
+              ...(system ? { system } : {}),
+              messages: turns,
+              ...(thinking ? { thinking } : {}),
+              ...(options.effort ? { output_config: { effort: options.effort } } : {}),
+              ...(maxUses > 0 ? { tools: [{ type: "web_search_20260318", name: "web_search", max_uses: maxUses }] } : {}),
+            },
+            { timeout: options.timeoutMs ?? 120_000 },
+          );
+        } catch (error) {
+          // Only the status is passed on: the error can carry the request, key included.
+          if (error instanceof Anthropic.APIError && typeof error.status === "number") throw new UpstreamError(`the model answered with status ${error.status}`, error.status);
+          throw new UpstreamError("the model could not be reached");
+        }
+      };
+
+      let message = await call(messages, answerTokens, searchesOffered);
+      const parts: Anthropic.ContentBlock[] = [...message.content];
+      let input = promptTokensOf(message.usage);
+      let output = message.usage.output_tokens;
+      let searches = searchesOf(message.usage);
+      // A long search turn can come back paused; it is continued with what is left of the limits.
+      for (let n = 0; message.stop_reason === "pause_turn" && n < MAX_CONTINUATIONS; n++) {
+        const tokensLeft = answerTokens - output;
+        const searchesLeft = searchesOffered - searches;
+        if (tokensLeft < 1 || searchesLeft < 1) break;
+        message = await call([...messages, { role: "assistant", content: parts as Anthropic.ContentBlockParam[] }], tokensLeft, searchesLeft);
+        parts.push(...message.content);
+        input += promptTokensOf(message.usage);
+        output += message.usage.output_tokens;
+        searches += searchesOf(message.usage);
       }
       if (message.stop_reason === "refusal") throw new UpstreamError("the model declined to answer");
-      const content = message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+      let content = parts.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
       if (!content) throw new UpstreamError("the model returned no answer");
-      const usage = message.usage;
-      const promptTokens = usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
+      const sources = citedSources(parts);
+      if (sources.length > 0) content += `\n\nSources:\n${sources.map((s) => `- ${s.title ? `${s.title}: ` : ""}${s.url}`).join("\n")}`;
+      // Never bill more searches than were offered, whatever the API reports.
+      const completion = output + Math.min(searches, searchesOffered) * perSearch;
       return {
         id: message.id,
         object: "chat.completion",
         model: message.model,
-        choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: message.stop_reason === "max_tokens" ? "length" : "stop" }],
-        usage: { prompt_tokens: promptTokens, completion_tokens: usage.output_tokens, total_tokens: promptTokens + usage.output_tokens },
+        choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: message.stop_reason === "max_tokens" || message.stop_reason === "pause_turn" ? "length" : "stop" }],
+        usage: { prompt_tokens: input, completion_tokens: completion, total_tokens: input + completion, ...(search ? { web_search_requests: searches } : {}) },
       };
     },
   };
+}
+
+function promptTokensOf(usage: Anthropic.Usage): number {
+  return usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
+}
+
+function searchesOf(usage: Anthropic.Usage): number {
+  const n = usage.server_tool_use?.web_search_requests;
+  return typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+/** The web pages the answer cites, once each, in the order first cited. */
+function citedSources(blocks: Anthropic.ContentBlock[]): Array<{ url: string; title: string | null }> {
+  const seen = new Map<string, string | null>();
+  for (const block of blocks) {
+    if (block.type !== "text" || !block.citations) continue;
+    for (const c of block.citations) {
+      if (c.type !== "web_search_result_location" || !/^https?:\/\//.test(c.url) || seen.has(c.url)) continue;
+      seen.set(c.url, c.title ? c.title.replace(/\s+/g, " ").trim().slice(0, 200) : null);
+    }
+  }
+  return [...seen].map(([url, title]) => ({ url, title }));
 }
 
 /** Thinking off is spelled differently per model, and Opus 5.5 cannot turn it off (lower the effort instead). */

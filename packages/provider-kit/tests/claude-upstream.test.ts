@@ -108,3 +108,90 @@ test("doctor asks the Anthropic API for the model, and says which key is missing
   assert.equal(unset.status, "fail");
   assert.match(unset.detail, /UPSTREAM_API_KEY is not set/);
 });
+
+/** Claude that searches: each reply is used once, in order, and every request is kept. */
+function searchingClaude(replies: Array<Partial<Anthropic.Message>>) {
+  const calls: Anthropic.MessageCreateParamsNonStreaming[] = [];
+  const client: AnthropicMessagesLike = {
+    messages: {
+      async create(body) {
+        calls.push(structuredClone(body));
+        const reply = replies[calls.length - 1];
+        return { id: `msg_${calls.length}`, type: "message", role: "assistant", model: body.model, content: [], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 }, ...reply } as Anthropic.Message;
+      },
+    },
+  };
+  return { client, calls };
+}
+const cite = (url: string, title: string | null) => ({ type: "web_search_result_location", url, title, cited_text: "…", encrypted_index: "x" }) as Anthropic.CitationsWebSearchResultLocation;
+const search = { maxUses: 3, outputTokensPerSearch: 1000, inputTokensPerSearch: 8000 };
+
+test("web search: the searches are reserved out of the output limit, billed as output tokens, and the cited pages listed", async () => {
+  const { client, calls } = searchingClaude([
+    {
+      content: [
+        { type: "text", text: "Rates rose in 2026", citations: [cite("https://a.example/rates", "Rates\n report"), cite("https://a.example/rates", "dup")] },
+        { type: "text", text: " and fell later.", citations: [cite("https://b.example/x", null), cite("javascript:alert(1)", "bad")] },
+      ] as Anthropic.ContentBlock[],
+      usage: { input_tokens: 9000, output_tokens: 700, cache_read_input_tokens: 100, server_tool_use: { web_search_requests: 2, web_fetch_requests: 0 } } as Anthropic.Usage,
+    },
+  ]);
+  const answer = await createAnthropicUpstream({ client, webSearch: search }).createChatCompletion({ ...request, max_tokens: 6000 });
+  assert.deepEqual(calls[0].tools, [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }]);
+  // 3 searches x 1,000 tokens are held back for the searches, so the model may write 3,000.
+  assert.equal(calls[0].max_tokens, 3000);
+  // 700 written + 2 searches x 1,000: never above the 6,000 the buyer's lock covers.
+  assert.deepEqual(answer.usage, { prompt_tokens: 9100, completion_tokens: 2700, total_tokens: 11_800, web_search_requests: 2 });
+  const content = (answer.choices as Array<{ message: { content: string } }>)[0].message.content;
+  assert.equal(content, "Rates rose in 2026 and fell later.\n\nSources:\n- Rates report: https://a.example/rates\n- https://b.example/x");
+});
+
+test("web search: a small output limit offers fewer searches, or none, and a paused turn is continued within what is left", async () => {
+  // 1,500 tokens leaves room for one search (1,000) and a 500-token answer.
+  const small = searchingClaude([{ content: [{ type: "text", text: "ok", citations: null }] as Anthropic.ContentBlock[] }]);
+  await createAnthropicUpstream({ client: small.client, webSearch: search }).createChatCompletion({ ...request, max_tokens: 1500 });
+  assert.equal((small.calls[0].tools as Array<{ max_uses: number }>)[0].max_uses, 1);
+  assert.equal(small.calls[0].max_tokens, 500);
+  const tiny = searchingClaude([{ content: [{ type: "text", text: "ok", citations: null }] as Anthropic.ContentBlock[] }]);
+  await createAnthropicUpstream({ client: tiny.client, webSearch: search }).createChatCompletion({ ...request, max_tokens: 1000 });
+  assert.equal(tiny.calls[0].tools, undefined);
+  assert.equal(tiny.calls[0].max_tokens, 1000);
+
+  const paused = searchingClaude([
+    { stop_reason: "pause_turn", content: [{ type: "text", text: "Looking", citations: null }] as Anthropic.ContentBlock[], usage: { input_tokens: 50, output_tokens: 400, server_tool_use: { web_search_requests: 1, web_fetch_requests: 0 } } as Anthropic.Usage },
+    { content: [{ type: "text", text: " found it.", citations: null }] as Anthropic.ContentBlock[], usage: { input_tokens: 60, output_tokens: 100, server_tool_use: { web_search_requests: 1, web_fetch_requests: 0 } } as Anthropic.Usage },
+  ]);
+  const answer = await createAnthropicUpstream({ client: paused.client, webSearch: search }).createChatCompletion({ ...request, max_tokens: 6000 });
+  assert.equal(paused.calls.length, 2);
+  // The continuation carries the paused turn back, with the tokens and searches left.
+  assert.deepEqual(paused.calls[1].messages.at(-1), { role: "assistant", content: [{ type: "text", text: "Looking", citations: null }] });
+  assert.equal(paused.calls[1].max_tokens, 2600);
+  assert.equal((paused.calls[1].tools as Array<{ max_uses: number }>)[0].max_uses, 2);
+  assert.deepEqual(answer.usage, { prompt_tokens: 110, completion_tokens: 2500, total_tokens: 2610, web_search_requests: 2 });
+  assert.equal((answer.choices as Array<{ message: { content: string } }>)[0].message.content, "Looking found it.");
+
+  // A search count above what was offered is never billed past the reserve.
+  const over = searchingClaude([{ content: [{ type: "text", text: "ok", citations: null }] as Anthropic.ContentBlock[], usage: { input_tokens: 1, output_tokens: 10, server_tool_use: { web_search_requests: 9, web_fetch_requests: 0 } } as Anthropic.Usage }]);
+  const capped = await createAnthropicUpstream({ client: over.client, webSearch: search }).createChatCompletion({ ...request, max_tokens: 6000 });
+  assert.equal((capped.usage as { completion_tokens: number }).completion_tokens, 3010);
+  // Without webSearch no tool is sent and usage is as before.
+  const plain = searchingClaude([{ content: [{ type: "text", text: "ok", citations: null }] as Anthropic.ContentBlock[] }]);
+  await createAnthropicUpstream({ client: plain.client }).createChatCompletion(request);
+  assert.equal(plain.calls[0].tools, undefined);
+});
+
+test("config: webSearch is for the anthropic provider, needs whole limits and an output limit that leaves room to answer", () => {
+  const ok = parseProviderConfig(configFile({ upstream: { provider: "anthropic", model: "claude-sonnet-5-5", webSearch: { maxUses: 3, outputTokensPerSearch: 1000 } }, price: { currency: "USDC", inputPerMillion: "2.6", outputPerMillion: "13", maxOutputTokens: 8000 } }), {});
+  assert.ok(ok.ok, ok.ok ? "" : ok.errors.join("\n"));
+  assert.deepEqual(ok.config.upstream.webSearch, { maxUses: 3, outputTokensPerSearch: 1000, inputTokensPerSearch: 8000 });
+  const errors = (file: Parameters<typeof configFile>[0]) => { const r = parseProviderConfig(configFile(file), {}); return r.ok ? [] : r.errors; };
+  const priced = { currency: "USDC", inputPerMillion: "2.6", outputPerMillion: "13", maxOutputTokens: 8000 };
+  assert.ok(errors({ upstream: { baseUrl: "https://model.example/v1", webSearch: { maxUses: 1, outputTokensPerSearch: 1 } }, price: priced }).some((e) => e === "upstream.webSearch: only for the anthropic provider"));
+  assert.ok(errors({ upstream: { provider: "anthropic", webSearch: { maxUses: 11, outputTokensPerSearch: 1 } }, price: priced }).some((e) => e.startsWith("upstream.webSearch.maxUses")));
+  assert.ok(errors({ upstream: { provider: "anthropic", webSearch: { maxUses: 2 } }, price: priced }).some((e) => e.startsWith("upstream.webSearch.outputTokensPerSearch")));
+  assert.ok(errors({ upstream: { provider: "anthropic", webSearch: { maxUses: 2, outputTokensPerSearch: 10, inputTokensPerSearch: -1 } }, price: priced }).some((e) => e.startsWith("upstream.webSearch.inputTokensPerSearch")));
+  assert.ok(errors({ upstream: { provider: "anthropic", webSearch: "yes" as never }, price: priced }).some((e) => e.startsWith("upstream.webSearch: must be an object")));
+  // 3 x 3,000 + 256 is more than 8,000.
+  assert.ok(errors({ upstream: { provider: "anthropic", webSearch: { maxUses: 3, outputTokensPerSearch: 3000 } }, price: priced }).some((e) => /maxOutputTokens must be at least .*\(9256\)/.test(e)));
+  assert.ok(upstreamFor(ok.config));
+});

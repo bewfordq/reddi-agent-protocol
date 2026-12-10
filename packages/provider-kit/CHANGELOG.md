@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
+## Unreleased
+
+### Added
+
+- Web search for a Claude provider, off unless set. `upstream.webSearch: { maxUses, outputTokensPerSearch, inputTokensPerSearch }` gives the model Anthropic's web search tool (`web_search_20260318`) for up to `maxUses` searches a call (1 to 10), and lists the pages the answer cites under "Sources". Each search the model made is billed as `outputTokensPerSearch` output tokens, held back from the call's output limit before the model is asked (fewer searches are offered when a buyer asks for a small limit, none below 256 tokens of answer), so the bill stays within the lock; a search count above what was offered is never billed. A paused search turn is continued up to three times within what is left. The 402 offer, the least lock and the listing's most a call can cost count `inputTokensPerSearch` (default 8000) input tokens per possible search, and the offer names the search terms under `webSearch`. The config refuses it for other providers and when `price.maxOutputTokens` leaves no room to answer.
+
 ## 0.7.0 — 2026-12-11
 
 ### Added
