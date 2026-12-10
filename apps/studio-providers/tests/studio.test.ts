@@ -307,3 +307,14 @@ test("a transcript is billed by the length of the buyer's recording and returned
   const none = upstream("transcribe", { kind: "transcript", input_seconds: 3, files: { "out.md": { ...meta, type: "text/markdown; charset=utf-8" } } });
   await assert.rejects(none.up.createChatCompletion(ask({ action: "collect", task: TASK })), (e: unknown) => e instanceof UpstreamError && /no transcript/.test(e.message));
 });
+
+test("a voice clone is billed by the length of its WAV, and only with its consent transcript", async () => {
+  const wavMeta = { size: 1, sha256: "a", type: "audio/wav", hosted_until: "x" };
+  const txtMeta = { size: 1, sha256: "b", type: "text/plain; charset=utf-8", hosted_until: "x" };
+  const { up } = upstream("voiceclone", { kind: "clone", files: { "rgpu-1-1.wav": wavMeta, "rgpu-1-consent.txt": txtMeta } }, { "rgpu-1-1.wav": wav(6.5) });
+  const got = answer(await up.createChatCompletion(ask({ action: "collect", task: TASK }, 120_000)));
+  assert.equal(got.tokens, 6_500);
+  assert.equal(got.body.billed.seconds, 6.5);
+  const noConsent = upstream("voiceclone", { kind: "clone", files: { "rgpu-1-1.wav": wavMeta } }, { "rgpu-1-1.wav": wav(6.5) });
+  await assert.rejects(noConsent.up.createChatCompletion(ask({ action: "collect", task: TASK })), (e: unknown) => e instanceof UpstreamError && /consent transcript/.test(e.message));
+});

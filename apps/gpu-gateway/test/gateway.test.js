@@ -6,7 +6,7 @@ import { signDeskRequest, signLink } from "../src/auth.js";
 const BUDGET = "CcSH3XrYivZhbeGnEWx498dWa6A4fUNPwEsUyJotBWCy";
 const OTHER_BUDGET = "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576";
 const RUNNER = "r".repeat(40);
-const SECRETS = { script: "s".repeat(40), voice: "v".repeat(40), video: "w".repeat(40), stitch: "x".repeat(40), image: "i".repeat(40), lipsync: "y".repeat(40), music: "m".repeat(40), transcribe: "t".repeat(40) };
+const SECRETS = { script: "s".repeat(40), voice: "v".repeat(40), video: "w".repeat(40), stitch: "x".repeat(40), image: "i".repeat(40), lipsync: "y".repeat(40), music: "m".repeat(40), transcribe: "t".repeat(40), voiceclone: "c".repeat(40) };
 
 class FakeStore {
   constructor() {
@@ -533,4 +533,75 @@ test("audio lengths are read from FLAC STREAMINFO and from MP3 frame headers", a
   assert.equal(read.ext, "mp3");
   assert.equal(read.type, "audio/mpeg");
   assert.equal(read.seconds, Math.round((100 * 1152 / 44100) * 1000) / 1000);
+});
+
+const cloneConsent = { subject: "self", statement: "This is my own voice; I recorded the reference clip myself." };
+const cloneJob = (seconds = 15, extra = {}) => ({ kind: "clone", prompt: "Welcome back to the show.", audio: b64(wavOf(seconds)), consent: cloneConsent, ...extra });
+
+test("the voice clone desk takes a 10-30 s reference clip with consent, and is ready only when the consent line was heard", async () => {
+  const { desk, runner, gw, files } = setup();
+  const ok = await desk("voiceclone", "POST", "/v1/tasks", { budget: BUDGET, job: cloneJob(15, { params: { exaggeration: 0.7 } }) });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  const task = await gw.getTask(ok.body.task);
+  assert.deepEqual(task.job, { kind: "clone", model: "chatterbox", prompt: "Welcome back to the show.", params: { exaggeration: 0.7 } });
+  assert.equal(task.consent.subject, "self");
+  assert.match(task.consent.clip_sha256, /^[0-9a-f]{64}$/, "a hash of the clip is kept with the consent record");
+  assert.ok(files.map.has(`input:${task.id}/input.wav`));
+
+  const next = await runner("GET", "/v1/runner/next");
+  assert.equal(next.body.task, task.id);
+  assert.ok(next.body.job.audio && !next.body.job.consent, "the clip goes to the runner, the consent statement does not");
+  const put = (name, text, type) => runner("PUT", `/v1/runner/tasks/${task.id}/files/${name}`, typeof text === "string" ? new TextEncoder().encode(text) : text, { type });
+  await runner("POST", `/v1/runner/tasks/${task.id}`, { rgpu_job: "20261128-000000-031", status: "running" });
+  await put("rgpu-x-1.wav", wavOf(3), "audio/wav");
+  await put("rgpu-x-consent.txt", "Hi. I agree to clone my voice with ready agent protocol on the twelfth of December.", "text/plain; charset=utf-8");
+  await runner("POST", `/v1/runner/tasks/${task.id}`, { rgpu_job: "20261128-000000-031", status: "ready", outputs: ["rgpu-x-1.wav", "rgpu-x-consent.txt"] });
+  const done = await gw.getTask(task.id);
+  assert.equal(done.status, "ready");
+  assert.match(done.consent.heard, /I agree to clone my voice/);
+  assert.equal(files.map.has(`input:${task.id}/input.wav`), false, "the clip is deleted when the task ends");
+  const record = await gw.consentRecord(task.id);
+  assert.deepEqual([record.desk, record.consent.subject, Boolean(record.consent.clip_sha256), Boolean(record.consent.heard)], ["voiceclone", "self", true, true]);
+});
+
+test("a voice clone whose transcript lacks the consent line fails and keeps no files", async () => {
+  const { desk, runner, gw, files } = setup();
+  const id = (await desk("voiceclone", "POST", "/v1/tasks", { budget: BUDGET, job: cloneJob() })).body.task;
+  await runner("GET", "/v1/runner/next");
+  await runner("POST", `/v1/runner/tasks/${id}`, { rgpu_job: "20261128-000000-032", status: "running" });
+  await runner("PUT", `/v1/runner/tasks/${id}/files/rgpu-y-1.wav`, wavOf(3), { type: "audio/wav" });
+  await runner("PUT", `/v1/runner/tasks/${id}/files/rgpu-y-consent.txt`, new TextEncoder().encode("just copy this voice please"), { type: "text/plain; charset=utf-8" });
+  await runner("POST", `/v1/runner/tasks/${id}`, { rgpu_job: "20261128-000000-032", status: "ready", outputs: ["rgpu-y-1.wav", "rgpu-y-consent.txt"] });
+  const task = await gw.getTask(id);
+  assert.equal(task.status, "failed");
+  assert.match(task.error, /consent line/);
+  assert.deepEqual(task.files, {});
+  assert.equal([...files.map.keys()].some((k) => k.includes(id)), false);
+});
+
+test("the voice clone desk refuses a clip outside 10-30 s, a missing or third-party consent, and stray fields", async () => {
+  const { desk } = setup();
+  const refused = async (job, pattern) => {
+    const r = await desk("voiceclone", "POST", "/v1/tasks", { budget: BUDGET, job });
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.match(r.body.error, pattern);
+  };
+  await refused(cloneJob(5), /reference clip must be 10 to 30 seconds/);
+  await refused(cloneJob(31), /reference clip must be 10 to 30 seconds/);
+  await refused(cloneJob(15, { consent: undefined }), /needs consent/);
+  await refused(cloneJob(15, { consent: { ...cloneConsent, subject: "synthetic" } }), /self, licensed/);
+  await refused(cloneJob(15, { model: "xtts" }), /not allowed: model/);
+  await refused(cloneJob(15, { params: { exaggeration: 3 } }), /exaggeration must be from 0.25 to 1/);
+  await refused(cloneJob(15, { params: { voice: "af_bella" } }), /not allowed: voice/);
+  await refused(cloneJob(15, { prompt: "x".repeat(1001) }), /1000 characters/);
+  await refused(cloneJob(15, { kind: "speech" }), /clone jobs only/);
+});
+
+test("the consent line is heard loosely but must be there", async () => {
+  const { heardConsent } = await import("../src/templates.js");
+  assert.ok(heardConsent("I agree to clone my voice with Reddi Agent Protocol on 11 December 2026."));
+  assert.ok(heardConsent("i agree to clone my voice with reddy agent protocol, on december eleventh"));
+  assert.equal(heardConsent("I agree to clone his voice with Reddi Agent Protocol"), false);
+  assert.equal(heardConsent("Reddi Agent Protocol"), false);
+  assert.equal(heardConsent(""), false);
 });

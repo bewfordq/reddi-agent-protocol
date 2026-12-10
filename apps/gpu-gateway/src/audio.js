@@ -9,8 +9,9 @@ export const MAX_INPUT_AUDIO_SECONDS = 600;
 
 const TYPES = { wav: "audio/wav", flac: "audio/flac", mp3: "audio/mpeg" };
 
-/** Decodes base64 audio and returns { ext, type, bytes, seconds }, or refuses it. */
-export function readInputAudio(value) {
+/** Decodes base64 audio and returns { ext, type, bytes, seconds }, or refuses it. minSeconds and maxSeconds
+ * narrow the length for a desk (the Voice clone desk takes a 10 to 30 s reference clip). */
+export function readInputAudio(value, { minSeconds = 0.1, maxSeconds = MAX_INPUT_AUDIO_SECONDS, what = "the recording" } = {}) {
   if (typeof value !== "string" || !value) throw new Refused("audio must be a base64-encoded WAV, FLAC or MP3");
   if (value.length > Math.ceil(MAX_INPUT_AUDIO_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
     throw new Refused(`audio must be base64 of at most ${MAX_INPUT_AUDIO_BYTES / 1_000_000} MB`);
@@ -24,8 +25,9 @@ export function readInputAudio(value) {
   const found = wav(bytes) ?? flac(bytes) ?? mp3(bytes);
   if (!found) throw new Refused("audio must be a WAV (PCM), FLAC or MP3 recording");
   const seconds = Math.round(found.seconds * 1000) / 1000;
-  if (!(seconds > 0.1)) throw new Refused("the recording is empty or too short");
-  if (seconds > MAX_INPUT_AUDIO_SECONDS) throw new Refused(`the recording is limited to ${MAX_INPUT_AUDIO_SECONDS / 60} minutes; this is ${(seconds / 60).toFixed(1)}`);
+  if (!(seconds > 0.1)) throw new Refused(`${what} is empty or too short`);
+  if (seconds > MAX_INPUT_AUDIO_SECONDS) throw new Refused(`${what} is limited to ${MAX_INPUT_AUDIO_SECONDS / 60} minutes; this is ${(seconds / 60).toFixed(1)}`);
+  if (seconds < minSeconds || seconds > maxSeconds) throw new Refused(`${what} must be ${minSeconds} to ${maxSeconds} seconds long; this is ${seconds.toFixed(1)}`);
   return { ext: found.ext, type: TYPES[found.ext], bytes, seconds };
 }
 

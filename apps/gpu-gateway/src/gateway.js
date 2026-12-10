@@ -6,7 +6,7 @@
 // Files live in a KV namespace with a 7 day expiry (the hosting period in the studio quotes).
 
 import { sameText, sha256hex, signLink, verifyDesk, verifyLink } from "./auth.js";
-import { ACTIVE_PER_BUDGET, DESKS, GPU_MINUTES, PLAIN_FILE, Refused, TASK_ID, checkJob, resolveRefs } from "./templates.js";
+import { ACTIVE_PER_BUDGET, DESKS, GPU_MINUTES, PLAIN_FILE, Refused, TASK_ID, checkJob, heardConsent, resolveRefs } from "./templates.js";
 
 export const FILE_TTL_S = 7 * 24 * 3600;
 const MAX_FILE_BYTES = 25 * 1024 * 1024; // the KV value limit
@@ -16,7 +16,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 const MAX_TASK_BODY_BYTES = 1_400_000;
 const CLAIM_TIMEOUT_MS = 15 * 60 * 1000;
 const KEEP_TASK_MS = 8 * 24 * 3600 * 1000;
-// A lip-sync's consent record outlives its task and files: kept 90 days as the evidence of who agreed.
+// A lip-sync's or voice clone's consent record outlives its task and files: kept 90 days as the evidence of who agreed.
 export const KEEP_CONSENT_MS = 90 * 24 * 3600 * 1000;
 const BUDGET = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const ACTIVE = new Set(["queued", "claimed", "running"]);
@@ -127,6 +127,8 @@ export class Gateway {
     if (extra.length) throw new Refused(`not allowed: ${extra.join(", ")}`);
     if (typeof body.budget !== "string" || !BUDGET.test(body.budget)) throw new Refused("budget must be a Budget address");
     const { job, refs, consent, input } = checkJob(desk, body.job, this.env);
+    // A voice clone keeps a hash of the reference clip with its consent record; the clip itself is deleted.
+    if (consent && input) consent.clip_sha256 = await sha256hex(input.bytes);
 
     const all = await this.tasks();
     for (const ref of refs) {
@@ -303,6 +305,24 @@ export class Gateway {
       const outputs = Array.isArray(state.outputs) ? state.outputs : [];
       if (!outputs.length || outputs.some((n) => !task.files[n])) throw new Refused("ready before its files were uploaded", 409);
       for (const name of Object.keys(task.files)) if (!outputs.includes(name)) delete task.files[name];
+      // A voice clone is ready only with the transcript of its reference clip, and only if that says the consent
+      // line (the runner checked it before speaking; this checks the runner). It is kept with the consent record.
+      if (task.desk === "voiceclone") {
+        const name = Object.keys(task.files).find((n) => n.endsWith("-consent.txt"));
+        const bytes = name ? await this.files.get(`${task.id}/${name}`, { type: "arrayBuffer" }) : null;
+        const heard = bytes ? new TextDecoder().decode(bytes).trim() : "";
+        if (!heardConsent(heard)) {
+          for (const file of Object.keys(task.files)) await this.files.delete(`${task.id}/${file}`);
+          task.files = {};
+          task.status = "failed";
+          task.error = "the reference clip does not say the consent line; nothing was made for sale";
+          task.finished = new Date(this.now()).toISOString();
+          if (task.input) await this.files.delete(inputKey(task));
+          await this.save(task);
+          return { ok: true, cancel: false };
+        }
+        task.consent.heard = heard.slice(0, 500);
+      }
     }
     // Waiting in rtwin1's own queue stays "claimed" here (shown as queued), so it is never handed out twice.
     if (state.status === "queued") task.status = "claimed";
@@ -417,7 +437,7 @@ export class Gateway {
     return json(404, { error: "not found" });
   }
 
-  /** A lip-sync's consent record, from its task while that is kept and after that for 90 days. */
+  /** A lip-sync's or voice clone's consent record, from its task while that is kept and after that for 90 days. */
   async consentRecord(id) {
     const task = await this.getTask(id);
     if (task?.consent) return { task: task.id, desk: task.desk, budget: task.budget, refs: task.refs, status: task.status, consent: task.consent };

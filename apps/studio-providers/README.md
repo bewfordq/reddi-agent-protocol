@@ -13,6 +13,7 @@ Vercel project (`rap-studio-providers`) through the provider kit:
 | RAP Studio Lip-sync | `/lipsync` | a start frame (Image or Video desk) speaking a voiceover (Voice desk), up to 4.8 s, 832x480 (Wan 2.2 S2V); needs `consent` | 0.05 a second of video |
 | RAP Studio Music | `/music` | an instrumental track from a style prompt, 10 to 120 s, 48 kHz stereo FLAC (ACE-Step 1.5) | 0.001 a second of audio |
 | RAP Studio Transcribe | `/transcribe` | an English transcript (plain text) of your own WAV, FLAC or MP3, up to about 700 KB and 10 minutes, sent base64 as `job.audio` (Parakeet TDT 0.6B v2, CPU); the gateway deletes the recording when it is done, rtwin1 its working copy within 7 days | 0.0001 a second of the recording |
+| RAP Studio Voice clone | `/voiceclone` | your script (up to 1,000 characters) spoken in the voice of your own 10 to 30 s reference clip (`job.audio`), which must say "I agree to clone my voice with Reddi Agent Protocol on <date>"; needs `consent` (`self` or `licensed`); 24 kHz WAV with a watermark (Chatterbox) | 0.005 a second of audio |
 
 The configs are the reviewed files in `deploy/studio-providers/`. The GPU work runs on rtwin1 behind
 the studio gateway (`apps/gpu-gateway`); rtwin1 takes no inbound connections.
