@@ -96,7 +96,7 @@ test("doctor asks the Anthropic API for the model, and says which key is missing
     return new Response(JSON.stringify(status === 200 ? { type: "model", id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5", created_at: "2026-01-01T00:00:00Z" } : { type: "error", error: { type: "authentication_error", message: "bad key" } }), { status, headers: { "content-type": "application/json" } });
   };
   const run = (env: Record<string, string>, anthropicFetch?: typeof fetch) =>
-    runDoctor({ config: config({ upstream: { provider: "anthropic", model: "claude-haiku-5-5" }, publicUrl: "https://provider.example" }, env), chain: fakeChain(null), key, fetchImpl: okFetch, canWrite: () => true, ...(anthropicFetch ? { anthropicFetch } : {}) });
+    runDoctor({ config: config({ upstream: { provider: "anthropic", model: "claude-haiku-5-5" }, publicUrl: "https://provider.example" }, env), chain: fakeChain(null), key, fetchImpl: okFetch, reach: { getJson: async () => ({ status: 200, body: {} }) }, canWrite: () => true, ...(anthropicFetch ? { anthropicFetch } : {}) });
   const model = (r: Awaited<ReturnType<typeof runDoctor>>) => r.checks.find((c) => c.name === "Model")!;
 
   assert.equal(model(await run({ UPSTREAM_API_KEY: "k" }, answer(200))).status, "pass");

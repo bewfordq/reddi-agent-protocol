@@ -132,19 +132,70 @@ jobs:
           npm run build
           git diff --exit-code -- dist || { echo "::error::packages/x402-solana/dist is stale: run npm run build and commit dist/"; exit 1; }
 
+  # The provider kit on every OS a home provider runs (#1369): its tests, then a CLI smoke run of
+  # the built kit (new wallet, key permissions, doctor, register --dry-run, start). Devnet reads
+  # only; nothing is signed, sent or funded.
+  provider-kit-os:
+    name: Provider kit on ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install and build the shared x402-solana package
+        working-directory: packages/x402-solana
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install the shared agent-protocol package's dependencies
+        working-directory: packages/agent-protocol
+        run: npm ci --omit=dev
+
+      - name: Install dependencies
+        working-directory: packages/provider-kit
+        run: npm ci
+
+      # The two database suites run against Postgres in the package-tests job above.
+      - name: Run the kit's tests (all but the database suites)
+        working-directory: packages/provider-kit
+        run: |
+          npm run build
+          node ci/os-tests.mjs
+
+      - name: CLI smoke run
+        working-directory: packages/provider-kit
+        run: node ci/cli-smoke.mjs
+
   # The check to require on main: passes when the work passed, or was not needed.
   gate:
     name: Package tests gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [changes, package-tests]
+    needs: [changes, package-tests, provider-kit-os]
     if: always()
     steps:
       - env:
           RELEVANT: ${{ needs.changes.outputs.relevant }}
           CHANGES: ${{ needs.changes.result }}
           RESULT: ${{ needs.package-tests.result }}
+          OS_RESULT: ${{ needs.provider-kit-os.result }}
         run: |
-          echo "changes=$CHANGES relevant=$RELEVANT work=$RESULT"
+          echo "changes=$CHANGES relevant=$RELEVANT work=$RESULT os=$OS_RESULT"
           if [ "$CHANGES" != "success" ]; then exit 1; fi
           if [ "$RELEVANT" = "true" ] && [ "$RESULT" != "success" ]; then exit 1; fi
+          if [ "$RELEVANT" = "true" ] && [ "$OS_RESULT" != "success" ]; then exit 1; fi

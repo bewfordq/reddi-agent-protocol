@@ -1,6 +1,6 @@
 {
   "name": "@redditech/provider-kit",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Run your own paid, per-token priced provider on Reddi Agent Protocol: one config file, one command, any OpenAI-compatible model or Claude.",
   "license": "MIT",
   "repository": {
@@ -24,6 +24,7 @@
   "files": [
     "dist",
     "!dist/tests",
+    "!dist/test-page",
     "examples",
     "!examples/**/*.private.txt",
     "Dockerfile",
@@ -32,10 +33,11 @@
   ],
   "scripts": {
     "clean": "rm -rf dist",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && npm run build:page",
     "test": "npm run build && node --test dist/tests/*.test.js",
     "check:artifacts": "node ../../scripts/check-package-artifact-contents.mjs --dir packages/provider-kit",
-    "release:dry-run": "npm run clean && npm test && npm run check:artifacts && npm pack --dry-run"
+    "release:dry-run": "npm run clean && npm test && npm run check:artifacts && npm pack --dry-run",
+    "build:page": "tsc -p test-page/tsconfig.json && vite build --config test-page/vite.config.ts"
   },
   "engines": {
     "node": ">=20"
@@ -48,9 +50,14 @@
     "8004-solana": "0.8.5"
   },
   "devDependencies": {
+    "@noble/curves": "^1.9.7",
     "@types/node": "^20",
     "@types/pg": "8.23.1",
+    "@wallet-standard/app": "^1.1.1",
+    "@wallet-standard/base": "^1.1.1",
+    "buffer": "^6.0.3",
     "pg": "8.23.1",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vite": "^8.4.2"
   }
 }

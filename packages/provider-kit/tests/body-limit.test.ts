@@ -61,12 +61,14 @@ test("the server answers 413 to a chunked body over the limit and closes the con
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   let sent = 0;
-  const status = await new Promise<number>((resolve, reject) => {
+  // Linux delivers the 413 before the close. macOS and Windows may reset the connection while the
+  // client is still writing, which discards the answer: there the refusal shows as a reset.
+  const status = await new Promise<number | "reset">((resolve, reject) => {
     const req = httpRequest({ host: "127.0.0.1", port, method: "POST", path: "/v1/chat/completions", headers: { "transfer-encoding": "chunked" } }, (res) => {
       res.resume();
       resolve(res.statusCode ?? 0);
     });
-    req.on("error", () => undefined);
+    req.on("error", () => setTimeout(() => resolve("reset"), 200));
     const chunk = Buffer.alloc(64 * 1024, 0x61);
     const pump = () => {
       // Keep sending well past the limit; the server should answer and close long before 50 MB.
@@ -79,6 +81,9 @@ test("the server answers 413 to a chunked body over the limit and closes the con
     pump();
     setTimeout(() => reject(new Error("no answer")), 10_000).unref();
   });
-  assert.equal(status, 413);
+  if (status === "reset") assert.notEqual(process.platform, "linux", "on Linux the client must read the 413");
+  else assert.equal(status, 413);
+  // Either way the server stopped the upload long before the client's 50 MB.
+  assert.ok(sent < 50 * 1024 * 1024, `the server read all ${sent} bytes`);
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });

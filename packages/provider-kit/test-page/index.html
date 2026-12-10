@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Test your provider · Reddi Agent Protocol</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="eyebrow">Reddi Agent Protocol · provider test page</p>
+        <h1>Test your provider with a devnet Budget</h1>
+        <p class="lede">Pay your own provider from your wallet, the way an agent will, and check every answer's signed receipt. <span class="badge warn">Devnet only · test funds</span></p>
+      </header>
+
+      <section id="resume" class="card" hidden>
+        <h2>An open Budget from earlier</h2>
+        <p id="resume-text"></p>
+        <button id="resume-close" hidden>Close that Budget</button>
+        <div id="resume-note" class="note" hidden></div>
+      </section>
+
+      <section class="card">
+        <h2><span class="num">1</span> Connect your wallet</h2>
+        <p>Use a browser wallet set to <strong>devnet</strong>. The page only asks it to sign, and sends to devnet itself, so it never touches mainnet funds.</p>
+        <div id="wallets" class="row"></div>
+        <p id="balances" class="muted"></p>
+        <div id="wallet-note" class="note" hidden></div>
+      </section>
+
+      <section class="card">
+        <h2><span class="num">2</span> Point it at your provider</h2>
+        <p>Your provider needs <code>"budgets": { "enabled": true }</code> and this page's address, <code id="origin"></code>, in <code>cors.allowOrigins</code>.</p>
+        <div class="row">
+          <input id="provider-url" type="url" placeholder="http://localhost:8787" autocomplete="off" />
+          <button id="check">Check provider</button>
+        </div>
+        <div id="provider-info"></div>
+        <div id="provider-note" class="note" hidden></div>
+      </section>
+
+      <section class="card">
+        <h2><span class="num">3</span> Open a Budget</h2>
+        <p>One amount, locked on chain, that only your provider may draw from. Whatever it does not use comes back when you close it.</p>
+        <div class="row">
+          <input id="amount" inputmode="decimal" value="0.30" />
+          <span id="amount-currency">USDC</span>
+          <button id="open" disabled>Open Budget</button>
+        </div>
+        <div id="open-note" class="note" hidden></div>
+      </section>
+
+      <section id="step-chat" class="card dim">
+        <h2><span class="num">4</span> Ask your provider something</h2>
+        <textarea id="prompt" rows="3" placeholder="Say hello in one sentence."></textarea>
+        <div class="row"><button id="send" disabled>Send</button></div>
+        <div id="chat-note" class="note" hidden></div>
+        <div id="log"></div>
+      </section>
+
+      <section class="card">
+        <h2><span class="num">5</span> Close the Budget</h2>
+        <p>One signature returns everything your provider did not reserve. Its share is paid after a short dispute window.</p>
+        <button id="close" disabled>Close Budget</button>
+        <div id="close-note" class="note" hidden></div>
+      </section>
+
+      <footer class="muted">Happy with it? Switch your provider to mainnet and list it: see the provider kit README. This page stays on devnet.</footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

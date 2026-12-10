@@ -2,35 +2,52 @@
 /**
  * rap-provider: run your own paid provider on Reddi Agent Protocol.
  *
- *   rap-provider init [--wallet <address>] [--config provider.json]
+ *   rap-provider init [--wallet <address> | --new-wallet [--out <file>]] [--config provider.json]
+ *   rap-provider wallet new [--out <file>] | address [--key <file>] | protect [--key <file>]
+ *   rap-provider token-account [--config provider.json] [--yes] [--mainnet]
  *   rap-provider doctor [--config provider.json] [--json]
  *   rap-provider start [--config provider.json]
  *   rap-provider register [--config provider.json] [--dry-run]
  *   rap-provider status [--config provider.json]
  *   rap-provider adl [--config provider.json] [--json]
  *   rap-provider agent-registry register|update|status [--config provider.json] [--dry-run] [--mainnet]
+ *   rap-provider test-page [--config provider.json] [--port 5173]
  */
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PublicKey } from "@solana/web3.js";
 import { createProviderChain, type ProviderChain } from "./chain.js";
 import { listingBody, publishListing, readListings, type ListingFetch } from "./listing.js";
 import { AGENT_REGISTRATION_FEE_LAMPORTS, agentAddress, buildRegisterAgentInstruction, readAgentRecord } from "./registry.js";
-import { checkProviderCluster } from "@redditech/x402-solana";
-import { DEFAULT_CONFIG_FILE, exampleConfig, parseProviderConfig, SOLANA_CLI_DEFAULT_KEY, type ProviderConfig } from "./config.js";
+import { checkProviderCluster, checkTokenAccount, treasuryTokenAccount } from "@redditech/x402-solana";
+import { createAssociatedTokenAccountIdempotent } from "./budgets.js";
+import { DEFAULT_CONFIG_FILE, exampleConfig, isSolTerms, parseProviderConfig, SOLANA_CLI_DEFAULT_KEY, type ProviderConfig } from "./config.js";
 import { formatDoctor, runDoctor } from "./doctor.js";
 import { ADL_PATH, agentRegistrationUrl, providerAdl, providerAdlText, providerAgentRegistration } from "./adl.js";
 import { AGENT_REGISTRY_MIN_LAMPORTS, createAgentRegistryClient, type AgentRegistryClient } from "./agent-registry.js";
 import { AGENT_REGISTRATION_PATH, checkAgentRegistryLink } from "@redditech/agent-protocol/solana-agent-registry";
-import { loadProviderKey } from "./keys.js";
+import { expandHome, loadProviderKey } from "./keys.js";
+import { createWalletFile, defaultWalletPath, keyFileAddress, keyFileExposure, protectKeyFile, type WalletFs } from "./wallet.js";
 import { startProvider } from "./server.js";
+import { DEFAULT_TEST_PAGE_PORT, serveTestPage, TEST_PAGE_DIR, testPageAdvice } from "./test-page.js";
 
 const HELP = `rap-provider: run your own paid provider on Reddi Agent Protocol
 
 Commands
   init     Write a starting provider.json (devnet, USDC, mock answers).
-  doctor   Check the setup without sending or spending anything.
+           With --new-wallet it also makes the provider wallet.
+  wallet new
+           Make a new provider wallet: a key file only you can read. No
+           Solana CLI needed. Prints the address, never the secret.
+  wallet address
+           Print the address of the configured key file (or --key <file>).
+  wallet protect
+           Make the key file readable by you only (chmod 600, or on Windows
+           an access list naming only you).
+  token-account  Make the wallet's token account for the price currency,
+           so payouts can land. Costs about 0.002 SOL rent; asks first.
+  doctor   Check the setup without spending anything (sends nothing on chain).
   start    Serve the paid endpoint.
   register Put the provider in the on-chain registry and list it in the app
            with its per-token price. Run it again to update the listing.
@@ -44,16 +61,28 @@ Commands
            this wallet and record the asset in the config, so the ADL and the
            registry point at each other. update fixes a record that drifted;
            status checks the link. About 0.01 SOL; nothing is sent twice.
+  test-page Serve the starter test page on this machine (devnet only): your
+           browser wallet opens a devnet Budget, pays your provider and checks
+           each receipt. Needs budgets.enabled and the page's address in
+           cors.allowOrigins.
 
 Options
   --config <file>    Config file. Default: provider.json
   --wallet <address> With init: the provider wallet's address.
+  --new-wallet       With init: make a new provider wallet and use it.
+  --out <file>       With wallet new or init --new-wallet: where to write the
+                     key file. Default: ~/.config/rap/provider-wallet.json
+                     (on Windows, under your user folder)
+  --key <file>       With wallet address or protect: the key file.
+  --yes              With token-account: do not ask before sending.
   --force            With init: overwrite an existing config.
   --json             With doctor: print the checks as JSON. With adl: print the
                      Level 3 report as JSON.
   --dry-run          With register or agent-registry: print what would be sent
                      and send nothing.
-  --mainnet          With agent-registry on mainnet: confirm it may spend SOL.
+  --mainnet          With agent-registry or token-account on mainnet: confirm
+                     it may spend SOL.
+  --port <number>    With test-page: the port to serve it on. Default: 5173
 
 Environment
   SOLANA_RPC_URL             RPC endpoint. Required on mainnet.
@@ -72,6 +101,12 @@ export interface CliIo {
   fetchImpl?: ListingFetch;
   /** Replaced in tests. */
   agentRegistry?: (config: ProviderConfig, keypair?: import("@solana/web3.js").Keypair) => Promise<AgentRegistryClient>;
+  /** Asks a yes/no question and resolves with the answer. Without it, a command that must ask refuses unless --yes is passed. */
+  ask?: (question: string) => Promise<string>;
+  /** Replaced in tests: the platform and the programs that set Windows file permissions. */
+  walletFs?: WalletFs;
+  /** Replaced in tests: where the default key file lives. */
+  defaultWalletPath?: string;
 }
 
 function option(args: string[], name: string): string | undefined {
@@ -119,16 +154,33 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       io.err(`${path} already exists. Pass --force to overwrite it.`);
       return 1;
     }
-    const wallet = option(args, "--wallet") ?? "";
-    const file = exampleConfig(wallet || "YOUR_WALLET_ADDRESS");
+    const newWallet = args.includes("--new-wallet");
+    if (newWallet && option(args, "--wallet")) {
+      io.err("Pass --wallet or --new-wallet, not both.");
+      return 1;
+    }
+    let wallet = option(args, "--wallet") ?? "";
+    let keypairPath: string | undefined;
+    if (newWallet) {
+      const made = makeWallet(args, io);
+      if (!made) return 1;
+      wallet = made.address;
+      keypairPath = made.path;
+    }
+    const file = { ...exampleConfig(wallet || "YOUR_WALLET_ADDRESS"), ...(keypairPath ? { keypairPath } : {}) };
     if (wallet && !parseProviderConfig(file, {}).ok) {
       io.err("--wallet must be a Solana address.");
       return 1;
     }
     writeFileSync(path, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
-    io.out(`Wrote ${path}.${wallet ? "" : " Set wallet to your provider wallet's address."}\nIts keypairPath is the Solana CLI default, ${SOLANA_CLI_DEFAULT_KEY}: point it at your provider wallet's key file. doctor reads that file only to check it matches the wallet.\nNext: rap-provider doctor`);
+    io.out(keypairPath
+      ? `Wrote ${path} for the wallet ${wallet}, signing with ${keypairPath}.\nNext: fund the wallet with a little devnet SOL (https://faucet.solana.com), then run rap-provider token-account and rap-provider doctor`
+      : `Wrote ${path}.${wallet ? "" : " Set wallet to your provider wallet's address."}\nIts keypairPath is the Solana CLI default, ${SOLANA_CLI_DEFAULT_KEY}: point it at your provider wallet's key file, or run init --new-wallet --force to make one. doctor reads that file only to check it matches the wallet.\nNext: rap-provider doctor`);
     return 0;
   }
+
+  if (command === "wallet") return runWallet(args, io);
+  if (command === "token-account") return runTokenAccount(args, io);
 
   if (command === "doctor") {
     const config = loadConfig(args, io);
@@ -159,6 +211,41 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
     const { terms } = config;
     io.out(`${config.name} is listening on :${config.port} (${config.network}). ${terms.price.inputPerMillion} in / ${terms.price.outputPerMillion} out ${terms.price.currency} per million tokens.${config.upstream.mock ? " Mock answers are ON." : ""}`);
     const stop = () => void started.close().then(() => process.exit(0));
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    return new Promise<number>(() => undefined);
+  }
+
+  if (command === "test-page") {
+    const port = Number(option(args, "--port") ?? DEFAULT_TEST_PAGE_PORT);
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
+      io.err("--port must be a port number.");
+      return 1;
+    }
+    const path = option(args, "--config") ?? DEFAULT_CONFIG_FILE;
+    const config = existsSync(path) ? loadConfig(args, io) : undefined;
+    if (existsSync(path) && !config) return 1;
+    const origin = `http://localhost:${port}`;
+    const advice = testPageAdvice(config, origin);
+    if (!advice.ok) {
+      io.err(advice.lines.join("\n"));
+      return 1;
+    }
+    if (!existsSync(join(TEST_PAGE_DIR, "index.html"))) {
+      io.err("The test page is not built in this install. Run npm run build in packages/provider-kit, or reinstall @redditech/provider-kit.");
+      return 1;
+    }
+    let server: import("node:http").Server;
+    try {
+      server = await serveTestPage({ port });
+    } catch (error) {
+      io.err(`The test page cannot listen on port ${port}: ${error instanceof Error ? error.message : String(error)}. Try --port 5174 (and list http://localhost:5174 in cors.allowOrigins).`);
+      return 1;
+    }
+    for (const line of advice.lines) io.out(line);
+    const query = config ? `?provider=${encodeURIComponent(config.publicUrl)}` : "";
+    io.out(`Test page: ${origin}/${query}\nDevnet only. Open it in the browser with your wallet. Ctrl+C to stop.`);
+    const stop = () => server.close(() => process.exit(0));
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
     return new Promise<number>(() => undefined);
@@ -267,6 +354,164 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
 
   io.err(`Unknown command "${command}".\n\n${HELP}`);
   return 1;
+}
+
+/** Writes a new key file for `wallet new` and `init --new-wallet`; reports and returns undefined when it could not. */
+function makeWallet(args: string[], io: CliIo): { path: string; address: string } | undefined {
+  const out = option(args, "--out");
+  const path = resolve(out ? expandHome(out) : (io.defaultWalletPath ?? defaultWalletPath()));
+  const made = createWalletFile(path, io.walletFs);
+  if (!made.ok) {
+    io.err(made.message);
+    return undefined;
+  }
+  io.out([
+    `New provider wallet: ${made.address}`,
+    `Key file: ${made.path} (only you can read it)`,
+    "",
+    "BACK IT UP NOW. This file is the only way to spend what the wallet earns. Copy it to a password",
+    "manager or an encrypted drive. Anyone with a copy can take the funds; nobody can recover it for you.",
+    "It is never printed or sent anywhere by rap-provider.",
+  ].join("\n"));
+  return made;
+}
+
+async function runWallet(args: string[], io: CliIo): Promise<number> {
+  const action = args[1];
+  if (action === "new") {
+    const made = makeWallet(args, io);
+    if (!made) return 1;
+    io.out(`Next: rap-provider init --wallet ${made.address} and set keypairPath to ${made.path}, or run rap-provider init --new-wallet next time to do both.\nDevnet SOL for fees: https://faucet.solana.com`);
+    return 0;
+  }
+  if (action === "address" || action === "protect") {
+    let path = option(args, "--key");
+    if (!path) {
+      const config = loadConfig(args, io);
+      if (!config) return 1;
+      path = config.keypairPath;
+      if (!path) {
+        io.err("No key file is configured: pass --key <file> or set keypairPath in the config.");
+        return 1;
+      }
+    }
+    path = expandHome(path);
+    if (!existsSync(path)) {
+      io.err(`${path} does not exist.`);
+      return 1;
+    }
+    if (action === "protect") {
+      try {
+        protectKeyFile(path, io.walletFs);
+      } catch (error) {
+        io.err(`${path} could not be made private (${error instanceof Error ? error.message : "unknown error"}). Check that you own the file.`);
+        return 1;
+      }
+      const left = keyFileExposure(path, io.walletFs);
+      if (left) {
+        io.err(left);
+        return 1;
+      }
+      io.out(`${path} is now readable by you only.`);
+      return 0;
+    }
+    const read = keyFileAddress(path);
+    if (!read.ok) {
+      io.err(read.message);
+      return 1;
+    }
+    io.out(read.address);
+    return 0;
+  }
+  io.err('Usage: rap-provider wallet new [--out <file>] | address [--key <file>] | protect [--key <file>]');
+  return 1;
+}
+
+/** The ATA program's account size for a token account: 165 bytes, plus the immutable-owner extension on Token-2022. */
+const TOKEN_ACCOUNT_BYTES = 165;
+const TOKEN_2022_ACCOUNT_BYTES = 170;
+const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const FEE_LAMPORTS = 5_000n;
+
+async function runTokenAccount(args: string[], io: CliIo): Promise<number> {
+  const config = loadConfig(args, io);
+  if (!config) return 1;
+  const { terms } = config;
+  if (isSolTerms(terms)) {
+    io.out("This provider is paid in SOL, straight to its wallet: it needs no token account.");
+    return 0;
+  }
+  const mainnet = config.network === "solana-mainnet-beta";
+  if (mainnet && !args.includes("--mainnet")) {
+    io.err("This config is for mainnet, where the account costs real SOL. Run again with --mainnet to confirm. Nothing was sent.");
+    return 1;
+  }
+  const key = loadProviderKey({ keypairPath: config.keypairPath, wallet: config.wallet, ...(io.walletFs ? { walletFs: io.walletFs } : {}) });
+  if (!key.ok) {
+    io.err(`rap-provider cannot make the token account: ${key.message}`);
+    return 1;
+  }
+  const makeChain = io.chain ?? ((c: ProviderConfig, keypair?: import("@solana/web3.js").Keypair) => createProviderChain(c.rpcUrl, keypair));
+  const chain = makeChain(config, key.key.keypair);
+  const cluster = await checkProviderCluster(() => chain.readGenesisHash(), config.network, config.genesisHash);
+  if (!cluster.ok) {
+    io.err(`The RPC endpoint is not ${config.network}, or could not be read. Nothing was sent.`);
+    return 1;
+  }
+  const currency = terms.price.currency;
+  const owner = new PublicKey(config.wallet);
+  const account = treasuryTokenAccount({ mint: terms.mint, tokenProgram: terms.tokenProgram }, owner);
+  let held: Awaited<ReturnType<ProviderChain["readAccount"]>>;
+  let wallet: Awaited<ReturnType<ProviderChain["readAccount"]>>;
+  try {
+    [held, wallet] = await Promise.all([chain.readAccount(account), chain.readAccount(owner)]);
+  } catch {
+    io.err("The chain could not be read. Nothing was sent.");
+    return 1;
+  }
+  if (held) {
+    const check = checkTokenAccount(account, held, { mint: terms.mint, tokenProgram: terms.tokenProgram, owner });
+    if (check.ok) {
+      io.out(`The ${currency} token account ${account.toBase58()} already exists. Nothing was sent.`);
+      return 0;
+    }
+    io.err(`${account.toBase58()} exists but cannot take payouts (${check.detail}). Nothing was sent. Run rap-provider doctor for the fix.`);
+    return 1;
+  }
+  const bytes = terms.tokenProgram.toBase58() === TOKEN_2022_PROGRAM_ID ? TOKEN_2022_ACCOUNT_BYTES : TOKEN_ACCOUNT_BYTES;
+  let rent: bigint;
+  try {
+    rent = chain.readRentExempt ? await chain.readRentExempt(bytes) : 2_039_280n;
+  } catch {
+    io.err("The rent could not be read. Nothing was sent.");
+    return 1;
+  }
+  const cost = rent + FEE_LAMPORTS;
+  const balance = wallet?.lamports ?? 0n;
+  io.out(`This makes the ${currency} token account ${account.toBase58()} for ${config.wallet} on ${mainnet ? "mainnet" : "devnet"}.\nCost: about ${sol(cost)} SOL (${sol(rent)} rent kept in the account, plus the network fee), paid from the wallet, which holds ${sol(balance)} SOL.`);
+  if (balance < cost) {
+    io.err(`The wallet needs at least ${sol(cost)} SOL. ${mainnet ? `Send SOL to ${config.wallet}` : `Fund ${config.wallet} at https://faucet.solana.com (devnet)`}, then run this again. Nothing was sent.`);
+    return 1;
+  }
+  if (!args.includes("--yes")) {
+    if (!io.ask) {
+      io.err("Run again with --yes to confirm. Nothing was sent.");
+      return 1;
+    }
+    const answer = (await io.ask("Create it? [y/N] ")).trim().toLowerCase();
+    if (answer !== "y" && answer !== "yes") {
+      io.out("Nothing was sent.");
+      return 1;
+    }
+  }
+  try {
+    const signature = await chain.sendInstructions([createAssociatedTokenAccountIdempotent(owner, owner, terms.mint, terms.tokenProgram)]);
+    io.out(`Created ${account.toBase58()} (transaction ${signature}). Payouts in ${currency} can now land.\nNext: rap-provider doctor`);
+    return 0;
+  } catch {
+    io.err("The transaction did not confirm. Run rap-provider token-account again; it sends nothing twice.");
+    return 1;
+  }
 }
 
 const sol = (lamports: bigint) => (Number(lamports) / 1e9).toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
@@ -471,5 +716,16 @@ function invokedDirectly(): boolean {
 }
 
 if (invokedDirectly()) {
-  runCli(process.argv.slice(2), { out: (t) => console.log(t), err: (t) => console.error(t), env: process.env }).then((code) => process.exit(code));
+  const ask = process.stdin.isTTY
+    ? async (question: string) => {
+        const { createInterface } = await import("node:readline/promises");
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        try {
+          return await rl.question(question);
+        } finally {
+          rl.close();
+        }
+      }
+    : undefined;
+  runCli(process.argv.slice(2), { out: (t) => console.log(t), err: (t) => console.error(t), env: process.env, ...(ask ? { ask } : {}) }).then((code) => process.exit(code));
 }
