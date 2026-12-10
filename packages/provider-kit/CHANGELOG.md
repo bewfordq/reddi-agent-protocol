@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
+## Unreleased
+
+### Added
+
+- Opt-in CORS for browser pages (#1370). New `cors.allowOrigins`: exact origins (up to 16; https, or `http://localhost` on devnet only; no wildcards). A listed origin gets a preflight answer allowing the payment headers (`x402-payment`, `x402-session-sequence`, `x402-budget`, `x402-budget-signature`, `x402-budget-reserve`) and, on every response, `access-control-allow-origin` with the receipt and offer headers exposed. Off by default: no origin is allowed and responses are unchanged.
+
 ## 0.6.0 — 2026-12-08
 
 ### Added
