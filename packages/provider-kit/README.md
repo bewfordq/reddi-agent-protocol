@@ -9,7 +9,7 @@ npm install -g @redditech/provider-kit
 rap-provider --help
 ```
 
-Mainnet is coming soon. Until the V1 escrow program is live there, run your provider on `solana-devnet`: the walk-through below takes you from a new wallet to a paid, receipted call.
+Reddi Agent Protocol is live on Solana mainnet. Practise on `solana-devnet` first: the walk-through below takes you from a new wallet to a paid, receipted call with test funds. When it works, switch `network` to `solana-mainnet-beta` (see "Configuration") and buyers pay you real funds.
 
 ## How a paid call works
 
@@ -209,6 +209,7 @@ On mainnet, `register` and `update` also need `--mainnet`, so a real spend is ne
 | `budgets.maxFrontedRent` | The most rent, in SOL, you hold in reservation accounts at once (about 0.002 SOL each, returned when the slice is paid out). 0.002 to 10, default `0.05`, about 25 budgets. Past it a new budget is refused with `503 provider_budget_slots_full`; raises of slices you hold go on. |
 | `budgets.maxPayerAccountsPerDay` | How many payers' token accounts you create in a day when a payer closed its own before your payout (about 0.002 SOL each, not returned). 0 to 1000, default 3. Past it the payout is sent without one and an alert is logged (`budget_payer_account_missing`). |
 | `budgets.file` | Where your slices are remembered. Default `.rap-provider/budgets.jsonl`. Keep it on a disk that survives restarts. |
+| `cors.allowOrigins` | Off unless set. Browser pages allowed to call you, as exact origins: `["https://my-page.example"]`, or on devnet `["http://localhost:5173"]` for the starter test page. Up to 16; no wildcards or paths; plain http only for localhost, and only on devnet. A listed page may send the payment headers and read the price, the answer and the receipt headers; any other page is blocked by its browser. Agents and servers do not need it. See "Calling your provider from a web page". |
 
 ## Paid in SOL
 
@@ -274,6 +275,16 @@ Budgets are accepted on mainnet from 0.4.1 under the same rules as devnet: the b
 
 An operator can set what a budget pays for each call with `budgetCallPricing` (a handler dependency, or an option of `createServerlessProvider`), for example a launch bonus. It is told the budget's payer, mint, total and `createdSlot` as read from the chain and the call's cost, and returns `paid` (at most the cost), which is what the slice is charged and posted, and an optional `bonus` block for the receipt. If it throws, the call is refused and nothing is charged. When a priced call is refused afterwards (its receipt or its record failed), `budgetCallPricingVoided({ budget, createdSlot, requestId })` is called so the operator can undo what it set aside, and the sweep calls `onBudgetDone({ budget, createdSlot })` once a slice is settled and gone, retrying on the next sweep if it throws.
 
+## Calling your provider from a web page
+
+Browsers block a page on one site from reading answers from another unless the other site says it may (CORS). The kit says so for no page by default. To try your provider from a page in your browser, such as the starter test page on `http://localhost:5173`, list the page's origin and restart:
+
+```json
+"cors": { "allowOrigins": ["http://localhost:5173"] }
+```
+
+The page can then read your `402` offer, pay from a Budget or a lock, and read the answer and its signed receipt (`x-reddi-provider-receipt`). Listing an origin gives that page nothing it could not do from a server; it only lets a browser do it. Localhost pages are refused on mainnet, so remove them before you switch `network`.
+
 ## What the kit does to protect you and your buyers
 
 - **It refuses to start half-working**: no key, a key for another wallet, a key file others can read, a payment memory file another process holds, or mock answers on mainnet.
@@ -289,7 +300,7 @@ An operator can set what a budget pays for each call with `budgetCallPricing` (a
 
 ## Good to know
 
-- Single paid calls and multi-call sessions run end to end on devnet. Mainnet is coming soon; `rap-provider doctor` checks that your token account and the treasury's are ready for your currency before you take payment.
+- Single paid calls run end to end on devnet and mainnet; multi-call sessions run on devnet. `rap-provider doctor` checks that your token account and the treasury's are ready for your currency before you take payment.
 - A single-call settle that did not land is logged as `settle_failed` with the escrow's address. The lock stays open until its refund window, so you can settle it by hand in that time. (A session's settle is retried by the sweep.)
 - Calls take text messages and answer in one piece; `stream: true` is refused.
 - Prices are in token currencies (USDC, AUDD, PYUSD, USDG), or in SOL for a provider paid from Budgets only.

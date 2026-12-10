@@ -203,6 +203,14 @@ export interface ProviderConfigFile {
    * the asset without editing the file.
    */
   solanaAgentRegistry?: { asset?: string; image?: string };
+  /**
+   * Browser pages allowed to call this provider (CORS). Off by default: no
+   * origin is allowed, so only servers and agents can call it. List exact
+   * origins, such as "https://my-page.example" or, on devnet only,
+   * "http://localhost:5173" for the starter test page. No wildcards, no paths;
+   * up to 16. An allowed page can read the price, pay and read the receipts.
+   */
+  cors?: { allowOrigins?: string[] };
   keypairPath?: string;
   replayFile?: string;
   port?: number;
@@ -241,6 +249,8 @@ export interface ProviderConfig {
   replayFile: string;
   sessions: { enabled: boolean; idleMs: number; file: string };
   budgets: { enabled: boolean; minReservationBaseUnits: bigint; reserveCalls: number; acceptedJudges: PublicKey[]; minOpenSlots: bigint; file: string; maxReservesPerHour: number; maxPriorityFeeLamports: bigint; maxFrontedRentLamports: bigint; maxPayerAccountsPerDay: number };
+  /** Exact browser origins allowed to call the provider. Empty: none. */
+  cors: { allowOrigins: string[] };
   port: number;
 }
 
@@ -270,6 +280,28 @@ export function serviceUrl(value: string, options: { allowHttpAnywhere?: boolean
   if (url.protocol === "https:") return url;
   if (url.protocol === "http:" && (local || options.allowHttpAnywhere)) return url;
   return undefined;
+}
+
+/**
+ * One `cors.allowOrigins` entry as the browser sends it in `Origin`
+ * (scheme, host and port only), or why it is refused. https anywhere; plain
+ * http only for localhost, and only on devnet.
+ */
+export function corsOrigin(value: unknown, network: string): string | { error: string } {
+  const shown = typeof value === "string" ? value : String(value);
+  if (typeof value !== "string" || !value.trim()) return { error: `${shown} is not an origin` };
+  if (value.includes("*")) return { error: `${shown}: wildcards are not allowed; list each page's origin` };
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return { error: `${shown} is not an origin, such as https://my-page.example` };
+  }
+  if (url.username || url.password || url.search || url.hash || (url.pathname !== "/" && url.pathname !== "")) return { error: `${shown}: give only the origin (scheme, host and port), with no path` };
+  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (url.protocol === "https:") return url.origin;
+  if (url.protocol === "http:" && local) return network === "solana-devnet" ? url.origin : { error: `${shown}: localhost pages may call a devnet provider only` };
+  return { error: `${shown}: must be https (plain http only for localhost on devnet)` };
 }
 
 /** The mint the escrow program accepts for a currency on a network, when it is fixed. */
@@ -523,6 +555,17 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
     if (typeof judge === "string" && isAddress(judge.trim())) acceptedJudges.push(new PublicKey(judge.trim()));
     else errors.push(`budgets.acceptedJudges: ${String(judge)} is not an address`);
   }
+  const corsRaw = file.cors === undefined ? {} : isRecord(file.cors) ? file.cors : undefined;
+  if (!corsRaw) errors.push("cors: must be an object");
+  const originsRaw = corsRaw?.allowOrigins === undefined ? [] : corsRaw.allowOrigins;
+  const allowOrigins: string[] = [];
+  if (!Array.isArray(originsRaw) || originsRaw.length > 16) errors.push("cors.allowOrigins: must be a list of up to 16 origins");
+  else for (const raw of originsRaw) {
+    const checked = corsOrigin(raw, network);
+    if (typeof checked === "string") {
+      if (!allowOrigins.includes(checked)) allowOrigins.push(checked);
+    } else errors.push(`cors.allowOrigins: ${checked.error}`);
+  }
   if (errors.length > 0 || !terms) return { ok: false, errors };
   const [whole, fraction = ""] = minReservationText.split(".");
   const budgetDecimals = directPaymentCurrency(terms.price.currency)?.decimals ?? 6;
@@ -570,6 +613,7 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
       replayFile: text(file.replayFile) || DEFAULT_REPLAY_FILE,
       sessions: { enabled: sessionsEnabled, idleMs: idleSeconds * 1_000, file: text(sessionsRaw?.file) || DEFAULT_SESSION_FILE },
       budgets: { enabled: budgetsRaw?.enabled === true, minReservationBaseUnits, reserveCalls, acceptedJudges, minOpenSlots: BigInt(minOpenMinutes) * SLOTS_PER_MINUTE, file: text(budgetsRaw?.file) || DEFAULT_BUDGET_FILE, maxReservesPerHour, maxPriorityFeeLamports: BigInt(maxPriorityFeeLamports), maxFrontedRentLamports, maxPayerAccountsPerDay },
+      cors: { allowOrigins },
       port,
     },
   };
