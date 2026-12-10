@@ -92,6 +92,21 @@ then `UPSTREAM_API_KEY=... rap-provider start`. For a local model, point `baseUr
 
 To sell more than a raw model, add instructions with `"systemPrompt"` or, for long or private ones, `"systemPromptFile": "prompt.txt"` (a path next to the config). The prompt stays on your server. Its tokens are part of every call, so they are counted in the quote the buyer sees.
 
+### A model on your own GPU
+
+If the GPU behind your model also runs games, ComfyUI or other models, tell the kit, so it says "busy" before a buyer locks anything rather than taking a call that times out:
+
+```json
+"upstream": { "baseUrl": "http://localhost:11434/v1", "mock": false, "warmUp": { "onStart": true, "keepWarmMinutes": 10 } },
+"capacity": { "maxConcurrent": 1, "busyCheck": "ollama" }
+```
+
+- `maxConcurrent: 1` runs one paid call at a time. A second buyer gets `503 provider_busy` with `retry-after` and locks nothing.
+- `busyCheck: "ollama"` reads Ollama's `/api/ps` before every quote and says busy while another model is loaded on the GPU. Ollama cannot see other GPU work such as ComfyUI or a game: for that use `"busyCheck": { "url": "http://localhost:7777/gpu-free" }`, any address that answers 2xx when the GPU is free (a GPU queue's health route, or a small script of your own). A check that fails or takes over 2 seconds counts as busy.
+- `warmUp` loads the model at start and every `keepWarmMinutes` with one tiny unpaid request, skipped while a call runs or the GPU is busy. It is off unless you set it, because a loaded model holds GPU memory your other work may want.
+- Set `OLLAMA_KEEP_ALIVE` (for example `30m`) on the Ollama server so the model is not unloaded between calls, and pick a model that fits in the GPU memory left beside your other work.
+- `rap-provider doctor` times one tiny request to a model on your own machine or network and warns when it takes half of `upstream.timeoutMs` (120 s by default) or more: a cold call that slow may time out after the buyer locks.
+
 RAP's own first-party providers, the video script writer and the humaniser, are set up this way: see [examples/first-party](examples/first-party/README.md) for their configs, prices and an outline of their private instructions.
 
 ## List your provider
@@ -174,6 +189,11 @@ On mainnet, `register` and `update` also need `--mainnet`, so a real spend is ne
 | `capacity.requestsPerMinute` | Off unless set. Calls your model takes in any 60 seconds. Past it the provider answers `503 provider_busy` with `retry-after` before a buyer locks anything. Set it to a free model's rate limit. |
 | `capacity.requestsPerDay` | Off unless set. Calls your model takes in a UTC day, a cap on your model bill. Past it the provider is offline until midnight UTC. |
 | `capacity.cooldownSeconds` | Default 60. How long the provider stays busy after the model answers 429. The call that hit the 429 is refunded in full. |
+| `capacity.maxConcurrent` | Off unless set. Calls the model runs at once (per process). Past it the provider answers `503 provider_busy` (reason `concurrent_limit`, `retry-after: 5`) before a buyer locks anything. 1 suits one consumer GPU. |
+| `capacity.busyCheck` | Off unless set. `"ollama"`, or `{ "url": "...", "timeoutMs": 2000 }`. Asked before every quote; busy (reason `gpu_busy`, `retry-after: 15`) while another Ollama model holds the GPU, or the URL does not answer 2xx. See "A model on your own GPU". |
+| `capacity.busyCheckCacheSeconds` | Default 5. How long a busy-check answer is reused. |
+| `upstream.timeoutMs` | Default 120000. How long a call waits for the model. |
+| `upstream.warmUp` | Off unless set. `{ "onStart": true, "keepWarmMinutes": 10 }` loads the model with one tiny unpaid request at start and on that interval. Not for `mock` or `anthropic`. |
 | `lockBoundDelegations` | Off unless `true`. Also accepts a payer's consent given as a memo it signed in the lock transaction, which is how a phone wallet pays through a Solana Pay QR code (it signs a transaction but no separate message). Each new delegation costs one transaction read from your RPC before the lock is checked, and anyone can make the kit try one, so this spends RPC credits; the kit keeps what it read for the same transaction (up to 1,000) and remembers one not found for 5 seconds. The memo counts only for the lock its transaction made: a lock made again at the same address needs a new delegation. If the read fails the call is refused with `payment_check_unavailable` and nothing is charged. |
 | `sessions.enabled` | Devnet only for now; refused on mainnet. `false` by default: session calls are refused with `sessions_not_offered` and single calls are unchanged. Set `true` to offer sessions, and watch for log lines with `"alert": true` (`session_settle_waiting`, `session_refunded_unpaid`). |
 | `sessions.idleSeconds` | How long a session may sit without a call before the kit settles it. 30 to 3600, default 600. |

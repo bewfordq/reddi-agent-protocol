@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
+## Unreleased
+
+### Added
+
+- A provider on a shared home GPU says "busy" before a buyer locks anything (#1374). `capacity.maxConcurrent` caps calls running on the model at once (per process); past it a quote, a lock and a Budget call are refused with `503 provider_busy`, reason `concurrent_limit`, `retry-after: 5`, and the slot is given back when the model answers or fails. `capacity.busyCheck` is asked before every quote: `"ollama"` reads Ollama's `/api/ps` and is busy while another model is loaded on the GPU; `{ "url": ... }` is busy unless the URL answers 2xx. A check that fails or is slow (2 s by default) counts as busy (reason `gpu_busy`, `retry-after: 15`); answers are reused for `busyCheckCacheSeconds` (5). `/healthz` reports both. `upstream.warmUp: { onStart, keepWarmMinutes }` loads the model with one tiny unpaid request, skipped while a call runs or the GPU is busy; off unless set. `rap-provider doctor` reports the busy check, and for a model on the operator's own machine or network times one one-token request and warns when it takes half of `upstream.timeoutMs` or more. All are off by default: a config without them behaves as before.
+
 ## 0.6.0 — 2026-12-08
 
 ### Added

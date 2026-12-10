@@ -11,6 +11,7 @@ import { PublicKey } from "@solana/web3.js";
 import { DEFAULT_MAX_OUTPUT_TOKENS, directPaymentCurrency, ESCROW_DEVNET_MINTS, ESCROW_MAINNET_MINTS, providerMeteredTerms, tokenCostBaseUnits, type MeteredTerms } from "@redditech/x402-solana";
 import type { ClaudeEffort, ClaudeThinking } from "./upstream.js";
 import type { CapacityLimits } from "./capacity.js";
+import { DEFAULT_BUSY_CACHE_MS, DEFAULT_BUSY_TIMEOUT_MS, type BusyCheckConfig } from "./busy.js";
 
 const CLAUDE_EFFORTS: readonly ClaudeEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -77,6 +78,13 @@ export interface ProviderConfigFile {
     /** Answer with a canned reply instead of calling a model. For trying the payment flow. */
     mock?: boolean;
     timeoutMs?: number;
+    /**
+     * Off unless set. Loads the model before buyers arrive with one tiny,
+     * unpaid request: at start (`onStart`) and every `keepWarmMinutes`. It is
+     * skipped while a call runs or the GPU is busy. A warm model holds GPU
+     * memory your other work may want.
+     */
+    warmUp?: { onStart?: boolean; keepWarmMinutes?: number };
   };
   price: {
     currency: string;
@@ -130,7 +138,22 @@ export interface ProviderConfigFile {
    */
   refundAccountSubsidy?: { maxPerDay: number };
   /** How many calls the model takes. While full, the provider answers busy before any lock is taken. */
-  capacity?: { requestsPerMinute?: number; requestsPerDay?: number; cooldownSeconds?: number };
+  capacity?: {
+    requestsPerMinute?: number;
+    requestsPerDay?: number;
+    cooldownSeconds?: number;
+    /** Calls the model runs at once. 1 suits one consumer GPU. Off unless set. */
+    maxConcurrent?: number;
+    /**
+     * Off unless set. Asked before every quote: `"ollama"` reads Ollama's
+     * `/api/ps` at `upstream.baseUrl` and is busy while another model is
+     * loaded on the GPU; `{ "url": "http://..." }` is busy unless the URL
+     * answers 2xx. A check that fails or is slow counts as busy.
+     */
+    busyCheck?: "ollama" | { url: string; timeoutMs?: number };
+    /** How long a busy-check answer is reused. Default 5. */
+    busyCheckCacheSeconds?: number;
+  };
   /** For `rap-provider register`: the app to list in (default: the Reddi Agent Protocol app) and what the listing says this provider can do. */
   listing?: { appUrl?: string; capabilities?: Record<string, unknown> };
   /** For a local validator only: the genesis hash to expect instead of the public devnet one. */
@@ -192,7 +215,7 @@ export interface ProviderConfig {
   wallet: string;
   publicUrl: string;
   model: string;
-  upstream: { provider: "openai-compatible" | "anthropic"; baseUrl?: string; model: string; apiKey?: string; apiKeyEnv: string; mock: boolean; timeoutMs: number; effort?: ClaudeEffort; thinking?: ClaudeThinking };
+  upstream: { provider: "openai-compatible" | "anthropic"; baseUrl?: string; model: string; apiKey?: string; apiKeyEnv: string; mock: boolean; timeoutMs: number; effort?: ClaudeEffort; thinking?: ClaudeThinking; warmUp?: { onStart: boolean; keepWarmMinutes?: number } };
   terms: ProviderTerms;
   /** What one output unit is, when the provider counts output in units of what it makes. */
   outputUnit?: AdlOutputUnit;
@@ -202,6 +225,8 @@ export interface ProviderConfig {
   /** Buyer token accounts the provider will pay to create in a UTC day. 0: never. */
   refundAccountsPerDay: number;
   capacity: CapacityLimits;
+  /** Asked before every quote, when set: is the GPU free? */
+  busyCheck?: BusyCheckConfig;
   /** The app `register` lists in. An https origin. */
   appUrl: string;
   listingCapabilities: Record<string, unknown>;
@@ -294,6 +319,19 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
   if (!/^[A-Z_][A-Z0-9_]*$/.test(apiKeyEnv)) errors.push("upstream.apiKeyEnv: must be the name of an environment variable");
   const timeoutMs = upstreamRaw.timeoutMs === undefined ? 120_000 : Number(upstreamRaw.timeoutMs);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 600_000) errors.push("upstream.timeoutMs: must be between 1000 and 600000");
+  let warmUp: { onStart: boolean; keepWarmMinutes?: number } | undefined;
+  if (upstreamRaw.warmUp !== undefined) {
+    const raw = upstreamRaw.warmUp;
+    if (!isRecord(raw)) errors.push("upstream.warmUp: must be an object such as { \"onStart\": true, \"keepWarmMinutes\": 10 }");
+    else {
+      const onStart = raw.onStart === true;
+      if (raw.onStart !== undefined && typeof raw.onStart !== "boolean") errors.push("upstream.warmUp.onStart: must be true or false");
+      const minutes = raw.keepWarmMinutes === undefined ? undefined : Number(raw.keepWarmMinutes);
+      if (minutes !== undefined && (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1_440)) errors.push("upstream.warmUp.keepWarmMinutes: must be a whole number from 1 to 1440");
+      if (mock || claude) errors.push("upstream.warmUp: only for a model you run (an OpenAI-compatible baseUrl, not mock or anthropic)");
+      else if (onStart || minutes !== undefined) warmUp = { onStart, ...(minutes !== undefined ? { keepWarmMinutes: minutes } : {}) };
+    }
+  }
 
   const priceRaw = isRecord(file.price) ? file.price : {};
   const currency = text(priceRaw.currency);
@@ -351,7 +389,24 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
   const requestsPerMinute = limit("requestsPerMinute", capacityRaw.requestsPerMinute, 100_000);
   const requestsPerDay = limit("requestsPerDay", capacityRaw.requestsPerDay, 10_000_000);
   const cooldownSeconds = limit("cooldownSeconds", capacityRaw.cooldownSeconds, 86_400) ?? 60;
-  const capacity: CapacityLimits = { ...(requestsPerMinute ? { requestsPerMinute } : {}), ...(requestsPerDay ? { requestsPerDay } : {}), cooldownSeconds };
+  const maxConcurrent = limit("maxConcurrent", capacityRaw.maxConcurrent, 1_000);
+  const capacity: CapacityLimits = { ...(requestsPerMinute ? { requestsPerMinute } : {}), ...(requestsPerDay ? { requestsPerDay } : {}), cooldownSeconds, ...(maxConcurrent ? { maxConcurrent } : {}) };
+  const busyCacheSeconds = limit("busyCheckCacheSeconds", capacityRaw.busyCheckCacheSeconds, 300);
+  const cacheMs = (busyCacheSeconds ?? DEFAULT_BUSY_CACHE_MS / 1_000) * 1_000;
+  let busyCheck: BusyCheckConfig | undefined;
+  const busyRaw = capacityRaw.busyCheck;
+  if (busyRaw === "ollama") {
+    if (mock || claude || !baseUrl) errors.push('capacity.busyCheck: "ollama" needs upstream.baseUrl to be your Ollama server (for example http://localhost:11434/v1)');
+    else busyCheck = { kind: "ollama", baseUrl, model: text(upstreamRaw.model) || text(file.model), cacheMs, timeoutMs: DEFAULT_BUSY_TIMEOUT_MS };
+  } else if (isRecord(busyRaw)) {
+    const url = text(busyRaw.url);
+    const checkTimeout = busyRaw.timeoutMs === undefined ? DEFAULT_BUSY_TIMEOUT_MS : Number(busyRaw.timeoutMs);
+    if (!serviceUrl(url, { allowHttpAnywhere: true })) errors.push("capacity.busyCheck.url: must be an http(s) URL with no query, for example http://localhost:7860/healthz");
+    else if (!Number.isSafeInteger(checkTimeout) || checkTimeout < 100 || checkTimeout > 10_000) errors.push("capacity.busyCheck.timeoutMs: must be between 100 and 10000");
+    else busyCheck = { kind: "url", url, cacheMs, timeoutMs: checkTimeout };
+  } else if (busyRaw !== undefined) {
+    errors.push('capacity.busyCheck: must be "ollama" or { "url": "http://..." }');
+  }
 
   let refundAccountsPerDay = 0;
   if (file.refundAccountSubsidy !== undefined) {
@@ -493,6 +548,7 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
         apiKeyEnv,
         mock,
         timeoutMs,
+        ...(warmUp ? { warmUp } : {}),
         ...(effort ? { effort: effort as ClaudeEffort } : {}),
         ...(thinking ? { thinking: thinking as ClaudeThinking } : {}),
       },
@@ -502,6 +558,7 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
       pausedCurrencies,
       refundAccountsPerDay,
       capacity,
+      ...(busyCheck ? { busyCheck } : {}),
       appUrl: appUrl ?? DEFAULT_APP_URL,
       listingCapabilities,
       solanaAgentRegistry,
