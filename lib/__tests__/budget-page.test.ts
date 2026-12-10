@@ -11,6 +11,7 @@ import {
   compressP256PublicKey,
   p256SpenderAddress,
   reservationAddress,
+  MAX_BUDGET_WINDOW_SLOTS,
 } from "@redditech/x402-solana/budget";
 import { ed25519Sign } from "@redditech/x402-solana/ed25519";
 import { activateSpender, relayAuthorizationMessage } from "@/lib/budget/custody";
@@ -18,7 +19,10 @@ import type { SpenderSigner } from "@/lib/budget/kms";
 import {
   BUDGET_DISPUTE_SLOTS,
   BUDGET_JUDGE_SLOTS,
+  BUDGET_DEFAULT_OPEN_HOURS,
+  BUDGET_OPEN_HOUR_CHOICES,
   BUDGET_OPEN_SLOTS,
+  budgetOpenSlots,
   BUDGET_TOKENS,
   budgetAgentKey,
   budgetJudgeProblem,
@@ -200,6 +204,11 @@ describe("Budget page: prepare", () => {
     [{ token: "AUDD" }, "token_not_offered"],
     [{ token: "PYUSD" }, "invalid_token"],
     [{ payer: "nope" }, "invalid_payer"],
+    // Longer than the program's 7 days, or not one of the choices.
+    [{ openHours: 720 }, "invalid_open_period"],
+    [{ openHours: 169 }, "invalid_open_period"],
+    [{ openHours: 48 }, "invalid_open_period"],
+    [{ openHours: "168" }, "invalid_open_period"],
   ])("refuses %j", (change, code) => {
     const prepared = prepareBudget({ ...base, ...change }, PROGRAM, NOW_MS);
     expect(prepared.ok ? "ok" : prepared.code).toBe(code);
@@ -223,6 +232,35 @@ describe("Budget page: start", () => {
     const result = await startBudget({ terms: prepared.terms, signature, programId: PROGRAM, blockhash: async () => BLOCKHASH, env }, d);
     return { prepared, result, d };
   }
+
+  it.each([24, 72, 168])("opens for the %i hours the payer picked, and the wallet text names it", async (hours) => {
+    const env = USDC_ENV;
+    const prepared = prepareBudget({ payer: payer.publicKey.toBase58(), token: "SOL", total: "30000000", providerIds: [A.id, B.id], email: "me@example.com", openHours: hours }, PROGRAM, NOW_MS, env);
+    if (!prepared.ok) throw new Error(prepared.message);
+    expect(prepared.terms.openHours).toBe(hours);
+    const slots = budgetOpenSlots(hours);
+    expect(slots).toBe(BigInt(9_000 * hours));
+    expect(Buffer.from(prepared.message, "base64").toString("utf8")).toContain(`open for: ${slots} slots;`);
+    const signature = Buffer.from(ed25519Sign(payer, Buffer.from(prepared.message, "base64"))).toString("base64");
+    const result = await startBudget({ terms: prepared.terms, signature, programId: PROGRAM, blockhash: async () => BLOCKHASH, env }, deps());
+    if (!result.ok) throw new Error(result.message);
+    const open = Transaction.from(Buffer.from(result.transaction, "base64")).instructions.find((ix) => ix.programId.equals(PROGRAM))!;
+    expect(open.data.readBigUInt64LE(88)).toBe(slots);
+    expect(result.record.terms?.openSlots).toBe(slots.toString());
+  });
+
+  it("never offers an open period past the program's 7-day limit", () => {
+    expect(budgetOpenSlots(Math.max(...BUDGET_OPEN_HOUR_CHOICES))).toBeLessThanOrEqual(MAX_BUDGET_WINDOW_SLOTS);
+    expect(budgetOpenSlots(BUDGET_DEFAULT_OPEN_HOURS)).toBe(BUDGET_OPEN_SLOTS);
+  });
+
+  it("refuses a start whose terms name another open period than the one signed", async () => {
+    const prepared = prepareBudget({ payer: payer.publicKey.toBase58(), token: "SOL", total: "30000000", providerIds: [A.id, B.id], email: "me@example.com", openHours: 24 }, PROGRAM, NOW_MS, USDC_ENV);
+    if (!prepared.ok) throw new Error(prepared.message);
+    const signature = Buffer.from(ed25519Sign(payer, Buffer.from(prepared.message, "base64"))).toString("base64");
+    const result = await startBudget({ terms: { ...prepared.terms, openHours: 168 }, signature, programId: PROGRAM, blockhash: async () => BLOCKHASH, env: USDC_ENV }, deps());
+    expect(result.ok).toBe(false);
+  });
 
   it("makes the relay's record and builds the P-256 open the payer signed for", async () => {
     const { prepared, result, d } = await started();
@@ -324,6 +362,8 @@ describe("Budget page: start", () => {
     const check = (o: Partial<typeof open>, w = wallet, budget = result.budget) => checkBudgetTransaction(result.transaction, { wallet: w, budget, open: { ...open, ...o }, programId: PROGRAM });
     expect(check({})).toBeUndefined();
     expect(check({ total: BigInt(3_000_000) })).toBe("it locks a different amount");
+    expect(check({ openSlots: BUDGET_OPEN_SLOTS })).toBeUndefined();
+    expect(check({ openSlots: budgetOpenSlots(168) })).toBe("it stays open for another time than you picked");
     expect(check({ allowlist: [A.payee] })).toBe("it names other providers");
     expect(check({ judge: Keypair.generate().publicKey.toBase58() })).toBe("it names a judge the page did not show");
     expect(check({}, Keypair.generate().publicKey.toBase58())).toBe("it is not paid for by your wallet");

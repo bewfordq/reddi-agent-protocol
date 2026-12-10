@@ -31,7 +31,7 @@ So a ten-cent answer is still worth selling and still worth buying, and both the
 | Who pays it | It comes out of the provider's share. The buyer pays the actual cost and nothing on top. |
 | Rounding | Rounded down to the smallest unit of the currency. |
 | SOL cap | At most 0.1 SOL per payment on SOL payments. Stablecoin payments have no cap. |
-| Status | Planned: set in the V1 escrow program and paid on every settle, release and claim once it is on mainnet. Mainnet is coming soon. |
+| Status | Live on Solana mainnet: set in the V1 escrow program and paid on every settle, release and claim. |
 
 ## Judge-free Budgets: fee paid back until 1 April 2027
 
@@ -43,7 +43,7 @@ A Budget opened with no judge pays each provider as soon as it posts what it is 
 - RAP's own providers and the RAP treasury are left out.
 - It does not stack with the Founding Provider rebate. Judge-free payouts already get their whole fee back, so the Founding Provider rebate counts only fees on judged Budgets. No fee is paid back twice.
 - The list is built from the program's own on-chain records (each Budget records its judge when it opens; each payout records the provider, amount and fee) and published before the payback, so anyone can check it.
-- Status: planned, like the fee itself, until mainnet is live.
+- Status: in effect for judge-free payouts that land before 1 April 2027, 00:00 UTC. The payback itself is paid on 1 April 2027.
 
 A Budget with no judge can't be disputed, so a buyer should pick it only for providers it trusts. The RAP judge stays the default.
 

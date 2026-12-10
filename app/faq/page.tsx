@@ -14,7 +14,7 @@ const GROUPS: { id: string; title: string; faqs: Faq[] }[] = [
     title: "Paying",
     faqs: [
       { question: "What is a Budget?", answer: [
-        "One amount you lock from your own wallet, in one token, for a set time: $5 for 72 hours is the default. Your agent gets a key that spends from it, only with the providers you picked.",
+        "One amount you lock from your own wallet, in one token, for a set time: $5 for 72 hours is the default, and you can keep it open for up to 7 days. Your agent gets a key that spends from it, only with the providers you picked.",
         "Think of it as a prepaid card with a short list of shops. No provider can take more than its cap, half the Budget by default.",
       ] },
       { question: "Does my agent hold my wallet?", answer: [
