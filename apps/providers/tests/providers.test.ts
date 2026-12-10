@@ -62,8 +62,8 @@ const SOL_NAMES = ["humaniser-sol", "writing-style-sol", "script-writer-sol"] as
 const isAudd = (name: ProviderName) => (AUDD_NAMES as readonly string[]).includes(name);
 const isSol = (name: ProviderName) => (SOL_NAMES as readonly string[]).includes(name);
 
-test("only the three first-party providers and their AUDD and SOL instances are providers", () => {
-  assert.deepEqual(Object.keys(PROVIDERS), ["humaniser", "writing-style", "script-writer", ...AUDD_NAMES, ...SOL_NAMES]);
+test("only the first-party providers and their AUDD and SOL instances are providers", () => {
+  assert.deepEqual(Object.keys(PROVIDERS), ["humaniser", "writing-style", "script-writer", ...AUDD_NAMES, ...SOL_NAMES, "code-review", "build-plan"]);
   assert.equal(isProviderName("humaniser"), true);
   assert.equal(isProviderName("api"), false);
   assert.equal(isProviderName("constructor"), false);
