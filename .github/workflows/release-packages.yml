@@ -203,6 +203,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release
+          # A package's file: dependencies are the other packages here. When they are not
+          # published in this run they still need their own node_modules, or their types
+          # resolve to any and this package's build fails (kit-only release, 11 Dec 2026).
+          for p in $PACKAGES; do
+            case " $PUBLISH " in
+              *" $p "*) ;;
+              *) echo "::group::$p (dependency only)"; (cd "packages/$p" && npm ci --ignore-scripts); echo "::endgroup::" ;;
+            esac
+          done
           for p in $PUBLISH; do
             echo "::group::$p"
             (cd "packages/$p" && npm ci --ignore-scripts && npm run build)
