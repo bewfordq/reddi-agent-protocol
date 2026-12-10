@@ -23,7 +23,16 @@ export type RunProgram = (file: string, args: string[], env?: Record<string, str
 
 const runProgram: RunProgram = (file, args, env) => {
   try {
-    return execFileSync(file, args, { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env: { ...process.env, ...env } } : {}) });
+    let childEnv: NodeJS.ProcessEnv | undefined;
+    if (env) {
+      childEnv = { ...process.env };
+      // An empty value removes the variable from the child's environment.
+      for (const [name, value] of Object.entries(env)) {
+        for (const key of Object.keys(childEnv)) if (key.toLowerCase() === name.toLowerCase()) delete childEnv[key];
+        if (value !== "") childEnv[name] = value;
+      }
+    }
+    return execFileSync(file, args, { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...(childEnv ? { env: childEnv } : {}) });
   } catch (error) {
     // Only permission tools run here, and their output names accounts and paths, never key material.
     const detail = String((error as { stderr?: unknown }).stderr ?? "").trim() || (error instanceof Error ? error.message : String(error));
@@ -49,8 +58,10 @@ const SID = /^S-1-[0-9-]+$/;
  */
 const ACL_SCRIPT = [
   "$ErrorActionPreference='Stop'",
-  "$acl=Get-Acl -LiteralPath $env:RAP_KEY_FILE",
-  "foreach($e in $acl.Access){ if($e.AccessControlType -eq 'Allow'){ 'ALLOW ' + $e.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } }",
+  // .NET directly, not Get-Acl: Windows PowerShell started from PowerShell 7 inherits a module path
+  // where Get-Acl's module will not load. The rules come back as SIDs, so nothing is looked up by name.
+  "$acl=(New-Object System.IO.FileInfo $env:RAP_KEY_FILE).GetAccessControl()",
+  "foreach($e in $acl.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier])){ if($e.AccessControlType -eq 'Allow'){ 'ALLOW ' + $e.IdentityReference.Value } }",
   "'ME ' + [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
 ].join("; ");
 
@@ -61,7 +72,7 @@ export interface WindowsAcl {
 
 export function readWindowsAcl(path: string, fs: WalletFs = realFs()): WindowsAcl {
   // -EncodedCommand (UTF-16LE base64) keeps the script clear of Windows command-line quoting.
-  const output = fs.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(ACL_SCRIPT, "utf16le").toString("base64")], { RAP_KEY_FILE: path });
+  const output = fs.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(ACL_SCRIPT, "utf16le").toString("base64")], { RAP_KEY_FILE: path, PSModulePath: "" });
   let me = "";
   const allowed: string[] = [];
   for (const line of output.split(/\r?\n/)) {
