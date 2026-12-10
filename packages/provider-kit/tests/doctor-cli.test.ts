@@ -14,10 +14,12 @@ import { ata, config, configFile, fakeChain, provider, tokenAccount } from "./he
 
 const key = { ok: true as const, key: { keypair: provider, signMessage: () => new Uint8Array(64) } };
 const okFetch = async () => ({ ok: true, status: 200 });
+/** The public address answers as this provider. */
+const ownAddress = { getJson: async () => ({ status: 200, body: { protocol: "reddi-agent-protocol", walletAddress: provider.publicKey.toBase58(), network: "solana-devnet" } }) };
 const statusOf = (result: Awaited<ReturnType<typeof runDoctor>>, name: string) => result.checks.find((c) => c.name === name)?.status;
 
 test("a correct setup passes every check that can fail", async () => {
-  const result = await runDoctor({ config: config({ upstream: { baseUrl: "https://model.example/v1" }, publicUrl: "https://provider.example" }), chain: fakeChain(null), key, fetchImpl: okFetch, canWrite: () => true });
+  const result = await runDoctor({ config: config({ upstream: { baseUrl: "https://model.example/v1" }, publicUrl: "https://provider.example" }), chain: fakeChain(null), key, fetchImpl: okFetch, reach: ownAddress, canWrite: () => true });
   assert.equal(result.ok, true);
   assert.deepEqual(result.checks.map((c) => c.status), Array(result.checks.length).fill("pass"), formatDoctor(result));
   assert.match(formatDoctor(result), /Ready\.$/);

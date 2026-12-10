@@ -10,9 +10,10 @@
  * 2. `startBudget` makes the relay's record from that signature and builds
  *    the `open_budget` (or `open_token_budget`) transaction for the payer's
  *    wallet: flag 0x08 (the relay's KMS key is the spender), the providers as
- *    the allowlist, half the total as the per-provider cap, 72 h open, 24 h
- *    to dispute, the RAP judge when one is set (`BUDGET_DEFAULT_JUDGE`) and
- *    the payer keeps it. A Budget without a judge also gets flag 0x01, so
+ *    the allowlist, half the total as the per-provider cap, open for the
+ *    payer's pick of 1, 3 or 7 days (72 h by default), 24 h to dispute, the
+ *    RAP judge when one is set (`BUDGET_DEFAULT_JUDGE`) and the payer keeps
+ *    it. A Budget without a judge also gets flag 0x01, so
  *    the relay releases each slice as soon as its provider posts
  *    (`./release`): with no judge, waiting out the window protects nobody.
  *    The agent's key is handed out here, once.
@@ -34,6 +35,7 @@ import { ComputeBudgetProgram, PublicKey, Transaction, type TransactionInstructi
 import { ESCROW_PROTOCOL_TREASURY, treasuryTokenAccount } from "@redditech/x402-solana";
 import {
   BUDGET_ALLOWLIST_LEN,
+  MAX_BUDGET_WINDOW_SLOTS,
   MAX_SOL_BUDGET_LAMPORTS,
   MAX_TOKEN_BUDGET_BASE_UNITS,
   budgetAddress,
@@ -66,6 +68,18 @@ export const BUDGET_NETWORK: BudgetNetwork = budgetNetwork();
 const HOUR_SLOTS = BigInt(9_000);
 /** The spec's defaults: open 72 h, 24 h to dispute after close, 72 h for the judge. */
 export const BUDGET_OPEN_SLOTS = HOUR_SLOTS * BigInt(72);
+/**
+ * How long a payer may keep a Budget open, in hours (Nissan, 10 Dec 2026:
+ * "7 days now, 30 days in V1.1"). 168 h is the program's longest open period
+ * (`MAX_BUDGET_WINDOW_SLOTS`, about 7 days); longer needs a program upgrade.
+ */
+export const BUDGET_OPEN_HOUR_CHOICES = [24, 72, 168] as const;
+export const BUDGET_DEFAULT_OPEN_HOURS = 72;
+/** The open period of a Budget open for `hours` (one of `BUDGET_OPEN_HOUR_CHOICES`). */
+export function budgetOpenSlots(hours: number): bigint {
+  return HOUR_SLOTS * BigInt(hours);
+}
+if (budgetOpenSlots(Math.max(...BUDGET_OPEN_HOUR_CHOICES)) > MAX_BUDGET_WINDOW_SLOTS) throw new Error("a Budget open choice is longer than the program allows");
 export const BUDGET_DISPUTE_SLOTS = HOUR_SLOTS * BigInt(24);
 export const BUDGET_JUDGE_SLOTS = HOUR_SLOTS * BigInt(72);
 /** $5, the default Budget. */
@@ -187,6 +201,8 @@ export type BudgetTerms = {
    * it posts what it is owed (`./release`; Nissan, 27 November 2026).
    */
   judged?: boolean;
+  /** How long the Budget stays open, in hours: one of `BUDGET_OPEN_HOUR_CHOICES` (72 when left out). */
+  openHours?: number;
 };
 
 export type CheckedTerms = {
@@ -198,6 +214,8 @@ export type CheckedTerms = {
   providers: BudgetProvider[];
   email: string;
   emailProof?: string;
+  /** The open period the payer picked, in slots. */
+  openSlots: bigint;
   nonce: Buffer;
   budget: PublicKey;
   /** The judge the Budget names, or null for none. */
@@ -258,11 +276,13 @@ export function checkTerms(input: Partial<Record<keyof BudgetTerms, unknown>>, p
     return fail(503, "email_confirm_not_configured", "New Budgets are paused while alert confirmation is set up. Try again later.");
   }
   if (unproved) return fail(409, "email_unconfirmed", "Confirm your alert email first: we send a link to it, and the Budget opens once you have opened that link.");
+  if (input.openHours !== undefined && !BUDGET_OPEN_HOUR_CHOICES.includes(input.openHours as (typeof BUDGET_OPEN_HOUR_CHOICES)[number])) return fail(400, "invalid_open_period", "Keep a Budget open for 1, 3 or 7 days.");
+  const openSlots = budgetOpenSlots(input.openHours === undefined ? BUDGET_DEFAULT_OPEN_HOURS : (input.openHours as number));
   const cap = total / BigInt(2);
   if (cap < minReservation(total)) return fail(400, "amount_too_small", "That Budget is too small to split between providers.");
   const nonceHex = typeof input.nonce === "string" && /^[0-9a-f]{32}$/.test(input.nonce) ? input.nonce : undefined;
   const nonce = nonceHex ? Buffer.from(nonceHex, "hex") : randomBytes(16);
-  return { network, payer, token: input.token as BudgetTokenName, total, cap, providers: providers as BudgetProvider[], email, ...(typeof input.emailProof === "string" ? { emailProof: input.emailProof } : {}), nonce, budget: budgetAddress(payer, nonce, programId), judge: judged ? defaultBudgetJudge(env) : null, releaseOnCompletion: !judged };
+  return { network, payer, token: input.token as BudgetTokenName, total, cap, providers: providers as BudgetProvider[], email, ...(typeof input.emailProof === "string" ? { emailProof: input.emailProof } : {}), openSlots, nonce, budget: budgetAddress(payer, nonce, programId), judge: judged ? defaultBudgetJudge(env) : null, releaseOnCompletion: !judged };
 }
 
 export function formatBase(units: bigint, decimals: number): string {
@@ -291,7 +311,7 @@ export function authorizationOf(t: CheckedTerms, issuedAt: number, programId: Pu
       tokenName: t.token,
       total: t.total,
       judge: t.judge?.toBase58() ?? null,
-      openSlots: BUDGET_OPEN_SLOTS,
+      openSlots: t.openSlots,
       disputeSlots: BUDGET_DISPUTE_SLOTS,
       judgeSlots: BUDGET_JUDGE_SLOTS,
       spenderMayWaive: t.releaseOnCompletion,
@@ -326,6 +346,7 @@ export function prepareBudget(
       agentSecret,
       ...(checked.emailProof && emailConfirmRequired(checked.network, env) ? { emailProof: checked.emailProof } : {}),
       judged: !checked.releaseOnCompletion,
+      openHours: Number(checked.openSlots / HOUR_SLOTS),
     },
   };
 }
@@ -364,7 +385,7 @@ export async function startBudget(
     spender,
     judge: t.judge,
     spenderMayWaive: t.releaseOnCompletion,
-    openSlots: BUDGET_OPEN_SLOTS,
+    openSlots: t.openSlots,
     disputeSlots: BUDGET_DISPUTE_SLOTS,
     judgeSlots: BUDGET_JUDGE_SLOTS,
     total: t.total,

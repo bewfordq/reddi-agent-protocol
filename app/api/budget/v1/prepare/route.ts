@@ -1,6 +1,6 @@
 import { emailConfirmRequired } from "@/lib/budget/email-confirm";
 import { budgetQrEnabled } from "@/lib/budget/qr";
-import { budgetProviders, budgetProviderView, budgetTokens, defaultBudgetJudge, prepareBudget } from "@/lib/budget/page";
+import { BUDGET_DEFAULT_OPEN_HOURS, BUDGET_OPEN_HOUR_CHOICES, budgetProviders, budgetProviderView, budgetTokens, defaultBudgetJudge, prepareBudget } from "@/lib/budget/page";
 import { BUDGET_NETWORK_LABEL } from "@/lib/budget/network";
 import { budgetOpenProblem } from "@/lib/budget/cluster-gate";
 import { openBudgetRoom } from "@/lib/budget/open-limits";
@@ -29,6 +29,8 @@ export async function GET(request: Request) {
         .map(([name, t]) => [name, { decimals: t.decimals, min: t.min.toString(), max: t.max.toString(), defaultTotal: t.defaultTotal.toString(), mint: t.mint?.toBase58() ?? null }]),
     ),
     judge: defaultBudgetJudge()?.toBase58() ?? null,
+    // How long a Budget may stay open, in hours: the payer picks one.
+    openHours: { choices: BUDGET_OPEN_HOUR_CHOICES, default: BUDGET_DEFAULT_OPEN_HOURS },
     // Not secret: the payer's freeze command names it (docs/BUDGET-PAYER-RECOVERY.md).
     signerOrigin: readSignerConfig()?.origin ?? null,
     // True when the alert email must be confirmed by a link before a Budget opens.

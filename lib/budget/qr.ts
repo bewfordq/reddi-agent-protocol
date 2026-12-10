@@ -32,7 +32,7 @@ import { openBudgetInstruction, p256SpenderAddress } from "@redditech/x402-solan
 import { budgetCommitmentNonce, createSpender, recordIdFor, type CustodyDeps } from "./custody";
 import { emailConfirmRequired } from "./email-confirm";
 import { budgetMintFor, budgetNetwork, type BudgetNetwork } from "./network";
-import { associatedTokenAddress, authorizationOf, BUDGET_DISPUTE_SLOTS, BUDGET_JUDGE_SLOTS, BUDGET_OPEN_SLOTS, checkTerms, formatBase, withPriority, type BudgetFailure, type BudgetTokenName, type CheckedTerms } from "./page";
+import { associatedTokenAddress, authorizationOf, BUDGET_DISPUTE_SLOTS, BUDGET_JUDGE_SLOTS, checkTerms, formatBase, withPriority, type BudgetFailure, type BudgetTokenName, type CheckedTerms } from "./page";
 import type { DurableCounter } from "./rate-limit";
 
 /** How long a QR stays good. Under `AUTHORIZATION_MAX_AGE_SECONDS` (10 min), which the record's `issuedAt` must meet when the wallet asks. */
@@ -64,6 +64,8 @@ export type BudgetQrTicket = {
   providerIds: string[];
   email: string;
   judged: boolean;
+  /** How long the Budget stays open, in hours (one of `BUDGET_OPEN_HOUR_CHOICES`). */
+  openHours: number;
   issuedAt: number;
   /** Base58 Solana Pay reference key, named read-only by the open so the page can find it. */
   reference: string;
@@ -107,7 +109,7 @@ export function openBudgetQrTicket(token: unknown, secret: Buffer, nowMs: number
   }
   if (t.v !== 1 || typeof t.id !== "string" || !HEX32.test(t.id) || typeof t.reference !== "string" || !BASE58.test(t.reference)) return undefined;
   if (typeof t.exp !== "number" || !Number.isSafeInteger(t.exp) || (t.exp + graceSeconds) * 1000 <= nowMs) return undefined;
-  if (typeof t.issuedAt !== "number" || !Number.isSafeInteger(t.issuedAt)) return undefined;
+  if (typeof t.issuedAt !== "number" || !Number.isSafeInteger(t.issuedAt) || typeof t.openHours !== "number" || !Number.isSafeInteger(t.openHours)) return undefined;
   return t as BudgetQrTicket;
 }
 
@@ -144,6 +146,7 @@ export function prepareBudgetQr(
     providerIds: checked.providers.map((p) => p.id),
     email: checked.email,
     judged: !checked.releaseOnCompletion,
+    openHours: Number(checked.openSlots / BigInt(9_000)),
     issuedAt: Math.floor(nowMs / 1000),
     reference: Keypair.generate().publicKey.toBase58(),
     exp: Math.floor(nowMs / 1000) + BUDGET_QR_TICKET_SECONDS,
@@ -161,7 +164,7 @@ export function budgetQrTermsFor(
   agentKeySha256: string,
   env: Env,
 ): { t: CheckedTerms; authorization: ReturnType<typeof authorizationOf> } | BudgetFailure {
-  const raw = { payer, token: ticket.token, total: ticket.total, providerIds: ticket.providerIds, email: ticket.email, judged: ticket.judged };
+  const raw = { payer, token: ticket.token, total: ticket.total, providerIds: ticket.providerIds, email: ticket.email, judged: ticket.judged, openHours: ticket.openHours };
   const first = checkTerms({ ...raw, nonce: undefined }, programId, env);
   if ("ok" in first) return first;
   const nonce = budgetCommitmentNonce(authorizationOf(first, ticket.issuedAt, programId, env, agentKeySha256));
@@ -172,7 +175,7 @@ export function budgetQrTermsFor(
 
 /** What the wallet shows beside the transaction. Display only: nothing relies on it, and it is public on chain, so no email. */
 export function budgetQrMemo(t: CheckedTerms, decimals: number): string {
-  const hours = Number(BUDGET_OPEN_SLOTS / BigInt(9_000));
+  const hours = Number(t.openSlots / BigInt(9_000));
   return `Reddi Agent Protocol Budget: ${formatBase(t.total, decimals)} ${t.token} for your agent, open ${hours} h, ${t.providers.length} provider${t.providers.length === 1 ? "" : "s"}. The agent key goes to the page that showed this QR.`;
 }
 
@@ -241,7 +244,7 @@ export async function buildBudgetQrTransaction(
     spender: await p256SpenderAddress(deps.signer.publicKey),
     judge: t.judge,
     spenderMayWaive: t.releaseOnCompletion,
-    openSlots: BUDGET_OPEN_SLOTS,
+    openSlots: t.openSlots,
     disputeSlots: BUDGET_DISPUTE_SLOTS,
     judgeSlots: BUDGET_JUDGE_SLOTS,
     total: t.total,

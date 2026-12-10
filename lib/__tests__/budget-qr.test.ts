@@ -160,6 +160,20 @@ describe("Budget QR: the wallet's transaction (RAP-TUT-PAY-S1)", () => {
     expect(record.agentSecretSha256).toBe(createHash("sha256").update(prepared.agentSecret).digest("hex"));
   });
 
+  it("keeps the open period the page picked (7 days) through the QR, in the record and the transaction", async () => {
+    const prepared = prepareBudgetQr({ body: { ...body, openHours: 168 }, programId: PROGRAM, secret: SECRET, origin: ORIGIN, nowMs: NOW_MS, env: ENV });
+    if (!prepared.ok) throw new Error(prepared.message);
+    const d = deps();
+    const built = await scan(prepared.ticket, Keypair.generate().publicKey, d);
+    if (!built.ok) throw new Error(built.message);
+    const record = (await d.store.byId(built.id))!;
+    expect(record.terms?.openSlots).toBe((BigInt(168) * BigInt(9_000)).toString());
+    expect(recordAuthorizationProblem(record)).toBeUndefined();
+    const memo = Transaction.from(Buffer.from(built.transaction, "base64")).instructions.find((ix) => ix.programId.equals(MEMO_PROGRAM_ID))!;
+    expect(memo.data.toString("utf8")).toContain("open 168 h");
+    expect(prepareBudgetQr({ body: { ...body, openHours: 5 }, programId: PROGRAM, secret: SECRET, origin: ORIGIN, nowMs: NOW_MS, env: ENV })).toMatchObject({ ok: false, code: "invalid_open_period" });
+  });
+
   it("gives the same wallet the same Budget when it asks again, and refuses a second wallet (RAP-TUT-PAY-S5)", async () => {
     const prepared = prepare();
     const wallet = Keypair.generate().publicKey;

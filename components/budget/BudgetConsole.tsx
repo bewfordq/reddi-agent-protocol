@@ -44,7 +44,14 @@ type TokenName = "SOL" | "USDC" | "AUDD";
 /** The order the token picker lists them in: on mainnet the stablecoins first, so USDC is the default. */
 const TOKEN_ORDER: TokenName[] = MAINNET ? ["USDC", "AUDD", "SOL"] : ["SOL", "USDC", "AUDD"];
 type Provider = { id: string; name: string; model: string; tagline: string; payTo: string; token: TokenName; pricing: { inputPerMillionUsd: string; outputPerMillionUsd: string } | { inputPerMillionAudd: string; outputPerMillionAudd: string } | { inputPerMillionSol: string; outputPerMillionSol: string } };
-type Offer = { providers: Provider[]; tokens: Partial<Record<TokenName, { decimals: number; min?: string; max: string; defaultTotal: string; mint: string | null }>>; judge: string | null; open?: boolean; signerOrigin?: string | null; emailConfirm?: boolean; qr?: boolean };
+/** "1 day", "3 days", "7 days"; hours otherwise. */
+function openPeriod(hours: number): string {
+  if (hours % 24 !== 0) return `${hours} hours`;
+  const days = hours / 24;
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
+type Offer = { providers: Provider[]; tokens: Partial<Record<TokenName, { decimals: number; min?: string; max: string; defaultTotal: string; mint: string | null }>>; judge: string | null; open?: boolean; signerOrigin?: string | null; emailConfirm?: boolean; openHours?: { choices: number[]; default: number }; qr?: boolean };
 type SliceAction = "approve" | "dispute" | "payout";
 type Slice = {
   payee: string;
@@ -153,7 +160,7 @@ function whenSlot(target: string | null | undefined, now: string): string {
   if (!target) return "";
   const ms = Number(BigInt(target) - BigInt(now)) * SLOT_MS;
   const abs = Math.abs(ms);
-  const text = abs >= 2 * 3_600_000 ? `${Math.round(abs / 3_600_000)} h` : `${Math.max(1, Math.round(abs / 60_000))} min`;
+  const text = abs >= 48 * 3_600_000 ? `${Math.round(abs / 86_400_000)} days` : abs >= 2 * 3_600_000 ? `${Math.round(abs / 3_600_000)} h` : `${Math.max(1, Math.round(abs / 60_000))} min`;
   return ms >= 0 ? `in about ${text}` : `about ${text} ago`;
 }
 
@@ -242,6 +249,8 @@ export default function BudgetConsole() {
   const [email, setEmail] = useState("");
   /** Whether the RAP judge stands behind the new Budget. Without one, each provider is paid as soon as it posts. */
   const [judged, setJudged] = useState(true);
+  /** How long the new Budget stays open, in hours. */
+  const [openHours, setOpenHours] = useState(72);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [key, setKey] = useState<string | null>(null);
@@ -274,6 +283,7 @@ export default function BudgetConsole() {
         }
         const first = TOKEN_ORDER.find((name) => body.tokens[name]);
         setOffer(body);
+        if (body.openHours) setOpenHours(body.openHours.default);
         if (!first) return;
         const firstToken = body.tokens[first]!;
         setToken(first);
@@ -414,7 +424,7 @@ export default function BudgetConsole() {
       const prepared = await fetch("/api/budget/v1/prepare", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ payer: publicKey.toBase58(), token, total: units.toString(), providerIds: picked, email, emailProof: storedEmailProof(publicKey.toBase58(), email), judged: withJudge }),
+        body: JSON.stringify({ payer: publicKey.toBase58(), token, total: units.toString(), providerIds: picked, email, emailProof: storedEmailProof(publicKey.toBase58(), email), judged: withJudge, ...(offer.openHours ? { openHours } : {}) }),
       });
       const terms = (await prepared.json()) as { terms?: { nonce?: string }; message?: string; budget?: string };
       if (prepared.status === 409 && errorCode(terms) === "email_unconfirmed") {
@@ -459,6 +469,7 @@ export default function BudgetConsole() {
           allowlist: picked.map((id) => offer.providers.find((p) => p.id === id)?.payTo ?? ""),
           judge: withJudge ? offer.judge : null,
           releaseOnCompletion: !withJudge,
+          ...(offer.openHours ? { openSlots: BigInt(openHours) * BigInt(9_000) } : {}),
         },
       }, () => {
         submitted = record;
@@ -512,7 +523,7 @@ export default function BudgetConsole() {
       const response = await fetch("/api/budget/v1/qr/prepare", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token, total: units.toString(), providerIds: picked, email, judged: judged && offer.judge !== null }),
+        body: JSON.stringify({ token, total: units.toString(), providerIds: picked, email, judged: judged && offer.judge !== null, ...(offer.openHours ? { openHours } : {}) }),
       });
       const body = (await response.json()) as { ticket?: string; agentSecret?: string; solanaPayUrl?: string; expiresAt?: number };
       if (!response.ok || !body.ticket || !body.agentSecret || !body.solanaPayUrl || !body.expiresAt) {
@@ -808,8 +819,23 @@ export default function BudgetConsole() {
                 </fieldset>
               ) : null}
 
+              {offer.openHours ? (
+                <fieldset>
+                  <legend className="text-sm font-semibold text-white">How long it stays open</legend>
+                  <div className="mt-3 flex flex-wrap gap-3" role="radiogroup" aria-label="Open for" data-testid="budget-open-hours">
+                    {offer.openHours.choices.map((hours) => (
+                      <label key={hours} className={`flex items-center gap-2 rounded-2xl border px-4 py-2 ${openHours === hours ? "border-brand-green bg-brand-green/10" : "border-white/10 bg-black/20"}`}>
+                        <input type="radio" name="budget-open-hours" checked={openHours === hours} onChange={() => setOpenHours(hours)} data-testid={`budget-open-${hours}`} />
+                        <span className="text-white">{openPeriod(hours)}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <span className="mt-2 block text-sm text-gray-400">Longer suits an agent that works for you all week. If your agent closes it early, a judged provider still waits for the end of this period, unless you approve its share.</span>
+                </fieldset>
+              ) : null}
+
               <ul className="grid gap-3 text-sm leading-6 text-gray-200 sm:grid-cols-2 lg:grid-cols-4" data-testid="budget-terms">
-                <li className={card}><span className="font-semibold text-white">Open 72 hours.</span> Close it any time; what nobody has taken comes straight back.</li>
+                <li className={card}><span className="font-semibold text-white">Open {openPeriod(offer.openHours ? openHours : 72)}.</span> Close it any time; what nobody has taken comes straight back.</li>
                 <li className={card}><span className="font-semibold text-white">Half each, at most.</span> No one provider can take more than half{units !== undefined ? <> ({amount(units / BigInt(2), t.decimals, token)})</> : null}.</li>
                 {offer.judge && judged ? (
                   <>
@@ -941,7 +967,7 @@ function BudgetDashboard(props: {
 
       {view.reviewFromOpenEnd ? (
         <p className="rounded-xl border border-amber-300/30 bg-amber-300/10 p-4 text-sm leading-6 text-amber-100" data-testid="budget-review-note">
-          Your agent closed this Budget early. Each provider waits until the Budget&apos;s 72 hours are up before it is paid, unless you approve its share now.
+          Your agent closed this Budget early. Each provider waits until the Budget&apos;s open period is up ({whenSlot(view.openEndsSlot, view.slot)}) before it is paid, unless you approve its share now.
         </p>
       ) : null}
 

@@ -35,7 +35,7 @@ export default function BudgetPage() {
           <p className="mt-4 text-sm text-gray-400" data-testid="budget-boundary">
             {appNetwork() === "mainnet"
               ? "Runs on Solana mainnet: a Budget locks real funds from your wallet."
-              : "Runs on Solana devnet: test tokens have no value. Mainnet is coming soon."}
+              : "Practice Budgets on Solana devnet: test tokens have no value. Real Budgets run on the mainnet app."}
           </p>
         </header>
 
