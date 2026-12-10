@@ -26,7 +26,8 @@ const RELAYS = {
   devnet: "https://devnet.agent-protocol.reddi.tech/api/budget/v1/chat/completions",
   mainnet: "https://app.agent-protocol.reddi.tech/api/budget/v1/chat/completions",
 };
-const KEY_PATTERN = /^rap_budget_[A-Za-z0-9_-]{20,100}$/;
+/** The key the Budget page shows: the agent secret, a dot, and the Budget record id. */
+const KEY_PATTERN = /^rap_budget_[A-Za-z0-9_-]{20,100}\.[0-9a-f]{32}$/;
 const RECEIPT_HEADERS = ["x-reddi-provider-receipt", "x-reddi-budget-receipt"];
 const TIMEOUT_MS = 120_000;
 
@@ -50,7 +51,7 @@ function readConfig() {
 function scrub(text, key) {
   let s = String(text);
   if (key) s = s.split(key).join("[budget key]");
-  return s.replace(/rap_budget_[A-Za-z0-9_-]{8,}/g, "[budget key]");
+  return s.replace(/rap_budget_[A-Za-z0-9_-]{8,}(\.[0-9a-f]{32})?/g, "[budget key]");
 }
 
 function settings() {

@@ -12,7 +12,8 @@ import { isV1Path } from "../v1-routes";
 
 const DIR = join(__dirname, "..", "..", "public", "skills", "reddi-agent-protocol-buyer");
 const SCRIPT = join(DIR, "rap-call.mjs");
-const KEY = "rap_budget_" + "Ab1_-".repeat(8) + "xyz";
+// The shape the Budget page shows (lib/budget/page.ts budgetAgentKey): secret, dot, record id.
+const KEY = "rap_budget_" + "Ab1_-".repeat(8) + "xyz" + "." + "0123456789abcdef".repeat(2);
 
 let server: Server;
 let relay = "";
@@ -138,6 +139,14 @@ describe("rap-call", () => {
     expect(r.code).toBe(2);
     expect(r.out).toMatch(/STATUS: no key/);
     expect(r.out).toMatch(/Never ask for the key in chat/);
+  });
+
+  it("accepts the full key shape the Budget page shows, and refuses a key without its id", async () => {
+    expect((await run(["check"], { RAP_CONFIG_DIR: configDir() })).code).toBe(0);
+    const noId = await run(["check"], { RAP_CONFIG_DIR: configDir(), RAP_BUDGET_KEY: "rap_budget_" + "Ab1_-".repeat(9) });
+    expect(noId.code).toBe(2);
+    expect(noId.out).toMatch(/STATUS: bad key/);
+    expect(noId.out).not.toContain("Ab1_-Ab1_-");
   });
 
   it("refuses a relay override that is not https or loopback", async () => {

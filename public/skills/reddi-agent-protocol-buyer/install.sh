@@ -97,7 +97,7 @@ if [ "$ask_key" -eq 1 ]; then
     IFS= read -rs key <"$tty_in" || key=""
     printf '\n'
     key="$(printf '%s' "$key" | tr -d '[:space:]')"
-    if [ -n "$key" ] && ! printf '%s' "$key" | grep -Eq '^rap_budget_[A-Za-z0-9_-]{20,100}$'; then
+    if [ -n "$key" ] && ! printf '%s' "$key" | grep -Eq '^rap_budget_[A-Za-z0-9_-]{20,100}[.][0-9a-f]{32}$'; then
       key=""; say "That does not look like a Budget key. Nothing was saved. Run this again to try once more."
     fi
   fi
@@ -121,5 +121,8 @@ if node "$target/rap-call.mjs" check >/dev/null; then
   say "Budget key saved for $network. Your agent can now pay providers on this Budget."
 else
   say "No Budget key saved yet. Run this installer again when you have one."
+fi
+if [ "${agent:-}" = "openclaw" ]; then
+  say "If your OpenClaw agents each list their skills in openclaw.json, add \"$NAME\" to the skills list of the agent that should buy, then restart the gateway."
 fi
 say "Start a new session of your agent so it picks up the skill."
