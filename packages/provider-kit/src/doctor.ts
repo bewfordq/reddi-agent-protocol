@@ -16,6 +16,7 @@ import { agentAddress, readAgentRecord } from "./registry.js";
 import { ADL_PATH, maxPerCall, providerAdlText } from "./adl.js";
 import { createBusyProbe, loadedOllamaModels, ollamaRoot } from "./busy.js";
 import type { Upstream } from "./upstream.js";
+import { publicAddressChecks, type ReachabilityDeps } from "./reachability.js";
 
 export type CheckStatus = "pass" | "warn" | "fail";
 export interface DoctorCheck {
@@ -41,6 +42,8 @@ export interface DoctorInput {
   fetchImpl?: FetchLike;
   /** Stands in for the network under the Anthropic client, for tests. */
   anthropicFetch?: typeof fetch;
+  /** Stand-ins for public DNS, the public request and the Tailscale CLI, for tests. */
+  reach?: ReachabilityDeps;
   /** True when the directory can be written. Defaults to a real check. */
   canWrite?: (directory: string) => boolean;
   /** The model client for the cold-start check. Defaults to the one `start` uses. */
@@ -246,20 +249,7 @@ export async function runDoctor(input: DoctorInput): Promise<{ ok: boolean; chec
     add(await coldStartCheck(config, input, fetchImpl));
   }
 
-  const host = new URL(config.publicUrl).hostname;
-  const local = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
-  if (local) {
-    add({ name: "Public address", status: config.network === "solana-mainnet-beta" ? "fail" : "warn", detail: `${config.publicUrl} is only reachable from this machine`, fix: "Set publicUrl to the https address buyers will use before you list." });
-  } else {
-    try {
-      const response = await fetchImpl(`${config.publicUrl}/healthz`, { method: "GET", signal: AbortSignal.timeout(10_000) });
-      add(response.ok
-        ? { name: "Public address", status: "pass", detail: `${config.publicUrl} answers` }
-        : { name: "Public address", status: "warn", detail: `${config.publicUrl}/healthz answered with status ${response.status}`, fix: "Start the provider (rap-provider start) and check the address routes to it." });
-    } catch {
-      add({ name: "Public address", status: "warn", detail: `${config.publicUrl} did not answer`, fix: "Start the provider (rap-provider start) and check the address routes to it." });
-    }
-  }
+  for (const check of await publicAddressChecks(config, input.reach)) add(check);
 
   const replayDirectory = dirname(resolve(config.replayFile));
   add((input.canWrite ?? defaultCanWrite)(replayDirectory)
