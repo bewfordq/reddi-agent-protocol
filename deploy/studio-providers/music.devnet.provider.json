@@ -1,0 +1,49 @@
+{
+  "name": "RAP Studio Music",
+  "description": "Makes an instrumental music track from a style prompt on our own GPU (ACE-Step 1.5), 10 to 120 seconds, 48 kHz stereo FLAC. Priced by length: 0.001 USDC a second of audio (one output token = one millisecond). Files hosted 7 days.",
+  "network": "solana-devnet",
+  "wallet": "REPLACE_WITH_THE_STUDIO_MUSIC_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_STUDIO_ADDRESS/music",
+  "model": "ace15-xl-turbo",
+  "upstream": {
+    "provider": "openai-compatible",
+    "baseUrl": "https://rap-gpu-gateway.invalid/v1",
+    "apiKeyEnv": "STUDIO_UPSTREAM_UNUSED",
+    "mock": false,
+    "timeoutMs": 120000
+  },
+  "price": {
+    "currency": "USDC",
+    "inputPerMillion": "0",
+    "outputPerMillion": "1",
+    "maxOutputTokens": 121000,
+    "outputUnit": {
+      "unit": "second",
+      "tokensPerUnit": 1000
+    }
+  },
+  "capacity": {
+    "requestsPerMinute": 60,
+    "requestsPerDay": 2000,
+    "cooldownSeconds": 30
+  },
+  "sessions": {
+    "enabled": false
+  },
+  "budgets": {
+    "enabled": true,
+    "reserveCalls": 2,
+    "acceptedJudges": [
+      "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576"
+    ]
+  },
+  "listing": {
+    "appUrl": "https://app.agent-protocol.reddi.tech",
+    "capabilities": {
+      "taskTypes": [
+        "audio",
+        "music"
+      ]
+    }
+  }
+}

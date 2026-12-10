@@ -1,6 +1,7 @@
 /**
  * Lengths of the files the studio sells, read from the files themselves: a WAV's data size over its
- * byte rate, an MP4's movie header (mvhd) duration over its timescale. Standard library only.
+ * byte rate, an MP4's movie header (mvhd) duration over its timescale, a FLAC's total samples over its
+ * sample rate (STREAMINFO). Standard library only.
  */
 
 /** Seconds of audio in a WAV, or throws. */
@@ -53,4 +54,18 @@ export function mp4Seconds(bytes: Uint8Array): number {
   const duration = version === 1 ? Number(view.getBigUint64(at + 24)) : view.getUint32(at + 16);
   if (!timescale) throw new Error("MP4 has no timescale");
   return duration / timescale;
+}
+
+/** Seconds of audio in a FLAC from its STREAMINFO block (always the first metadata block), or throws. */
+export function flacSeconds(bytes: Uint8Array): number {
+  const tag = String.fromCharCode(...bytes.subarray(0, 4));
+  if (bytes.length < 4 + 4 + 34 || tag !== "fLaC") throw new Error("not a FLAC file");
+  if ((bytes[4]! & 0x7f) !== 0) throw new Error("FLAC does not start with STREAMINFO");
+  const at = 8 + 10; // after the block header and the block/frame size fields
+  const rate = (bytes[at]! << 12) | (bytes[at + 1]! << 4) | (bytes[at + 2]! >> 4);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const samples = (bytes[at + 3]! & 0x0f) * 2 ** 32 + view.getUint32(at + 4);
+  if (!rate) throw new Error("FLAC has no sample rate");
+  if (!samples) throw new Error("FLAC does not record its length");
+  return samples / rate;
 }

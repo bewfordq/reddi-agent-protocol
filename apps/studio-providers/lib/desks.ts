@@ -1,5 +1,5 @@
 /**
- * The six RAP studio desks (Script, Voice, Video, Stitch, Image, Lip-sync), each on its own path of this one Vercel
+ * The seven RAP studio desks (Script, Voice, Video, Stitch, Image, Lip-sync, Music), each on its own path of this one Vercel
  * project and each a separate registered provider with its own wallet. The configs are the reviewed
  * files in deploy/studio-providers; what differs per deployment comes from the environment:
  *
@@ -21,6 +21,7 @@ import video from "../../../deploy/studio-providers/video.devnet.provider.json" 
 import stitch from "../../../deploy/studio-providers/stitch.devnet.provider.json" with { type: "json" };
 import image from "../../../deploy/studio-providers/image.devnet.provider.json" with { type: "json" };
 import lipsync from "../../../deploy/studio-providers/lipsync.devnet.provider.json" with { type: "json" };
+import music from "../../../deploy/studio-providers/music.devnet.provider.json" with { type: "json" };
 
 export const DESKS = {
   script: { prefix: "SCRIPT", file: script },
@@ -29,6 +30,7 @@ export const DESKS = {
   stitch: { prefix: "STITCH", file: stitch },
   image: { prefix: "IMAGE", file: image },
   lipsync: { prefix: "LIPSYNC", file: lipsync },
+  music: { prefix: "MUSIC", file: music },
 } as const satisfies Record<Desk, unknown>;
 
 export type Loaded = { ok: true; provider: ServerlessProvider } | { ok: false; message: string };

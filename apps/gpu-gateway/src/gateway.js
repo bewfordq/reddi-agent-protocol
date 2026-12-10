@@ -295,7 +295,7 @@ export class Gateway {
     if (!PLAIN_FILE.test(file)) throw new Refused("bad file name");
     if (bytes.byteLength === 0 || bytes.byteLength > MAX_FILE_BYTES) throw new Refused("file is empty or larger than 25 MB", 413);
     if (!task.files[file] && Object.keys(task.files).length >= MAX_FILES_PER_TASK) throw new Refused("too many files", 413);
-    const allowed = ["video/mp4", "image/png", "audio/wav", "text/markdown; charset=utf-8"];
+    const allowed = ["video/mp4", "image/png", "audio/wav", "audio/flac", "text/markdown; charset=utf-8"];
     const contentType = allowed.includes(type) ? type : "application/octet-stream";
     const sha256 = await sha256hex(bytes);
     await this.files.put(`${task.id}/${file}`, bytes, { expirationTtl: FILE_TTL_S });

@@ -6,7 +6,7 @@ import { signDeskRequest, signLink } from "../src/auth.js";
 const BUDGET = "CcSH3XrYivZhbeGnEWx498dWa6A4fUNPwEsUyJotBWCy";
 const OTHER_BUDGET = "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576";
 const RUNNER = "r".repeat(40);
-const SECRETS = { script: "s".repeat(40), voice: "v".repeat(40), video: "w".repeat(40), stitch: "x".repeat(40), image: "i".repeat(40), lipsync: "y".repeat(40) };
+const SECRETS = { script: "s".repeat(40), voice: "v".repeat(40), video: "w".repeat(40), stitch: "x".repeat(40), image: "i".repeat(40), lipsync: "y".repeat(40), music: "m".repeat(40) };
 
 class FakeStore {
   constructor() {
@@ -242,6 +242,26 @@ test("a lip-sync takes a RAP-made frame and voice, needs consent, and keeps the 
   advance(82 * 24 * 3600 * 1000);
   await gw.sweep();
   assert.equal(await gw.consentRecord(ok.body.task), null, "swept after 90 days");
+});
+
+test("the music desk runs instrumental ACE-Step tracks of 10 to 120 s and its FLAC keeps its type", async () => {
+  const { desk, runner, gw } = setup();
+  const ok = await desk("music", "POST", "/v1/tasks", { budget: BUDGET, job: { kind: "music", prompt: "warm lo-fi, soft keys", params: { seconds: 45, bpm: 84, seed: 9 } } });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  assert.deepEqual((await gw.getTask(ok.body.task)).job, { kind: "music", model: "ace15-xl-turbo", prompt: "warm lo-fi, soft keys", params: { seconds: 45, bpm: 84, seed: 9 } });
+  const plain = await desk("music", "POST", "/v1/tasks", { budget: OTHER_BUDGET, job: { kind: "music", prompt: "drums" } });
+  assert.equal((await gw.getTask(plain.body.task)).job.params.seconds, 30);
+  for (const params of [{ seconds: 5 }, { seconds: 121 }, { bpm: 300 }, { key: "C major" }, { lyrics: "la la" }]) {
+    assert.equal((await desk("music", "POST", "/v1/tasks", { budget: OTHER_BUDGET, job: { kind: "music", prompt: "x", params } })).status, 400, JSON.stringify(params));
+  }
+  assert.equal((await desk("music", "POST", "/v1/tasks", { budget: OTHER_BUDGET, job: { kind: "music", prompt: "x", model: "other" } })).status, 400);
+  assert.equal((await desk("music", "POST", "/v1/tasks", { budget: OTHER_BUDGET, job: { kind: "speech", prompt: "x" } })).status, 400);
+  assert.equal((await desk("voice", "POST", "/v1/tasks", { budget: OTHER_BUDGET, job: { kind: "music", prompt: "x" } })).status, 400);
+
+  const next = await runner("GET", "/v1/runner/next");
+  await runner("POST", `/v1/runner/tasks/${next.body.task}`, { rgpu_job: "20261128-000000-009", status: "running" });
+  assert.equal((await runner("PUT", `/v1/runner/tasks/${next.body.task}/files/track.flac`, new Uint8Array([1, 2]), { type: "audio/flac" })).status, 200);
+  assert.equal((await gw.getTask(next.body.task)).files["track.flac"].type, "audio/flac");
 });
 
 test("prompts and params have limits", async () => {
