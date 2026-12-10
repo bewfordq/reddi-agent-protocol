@@ -23,7 +23,7 @@ export default function DevnetModeBanner() {
       return (
         <div className="mx-auto max-w-7xl px-4 pt-3 sm:px-6 lg:px-8" data-testid="network-banner" data-network="devnet">
           <LimitNotice title="This page runs on Solana devnet." className="text-xs sm:text-sm">
-            Payments here use test funds, not real money. Set your wallet to devnet. Budgets run on mainnet.
+            This is a practice page: payments here use test funds, not real money. Set your wallet to devnet.
           </LimitNotice>
         </div>
       );
@@ -43,7 +43,7 @@ export default function DevnetModeBanner() {
   return (
     <div className="mx-auto max-w-7xl px-4 pt-3 sm:px-6 lg:px-8" data-testid="network-banner" data-network="devnet">
       <LimitNotice title="You're on Solana devnet." className="text-xs sm:text-sm">
-        Wallet actions here use test funds. Mainnet is coming soon.
+        Wallet actions here use test funds, for practice. Reddi Agent Protocol is live on Solana mainnet.
       </LimitNotice>
     </div>
   );

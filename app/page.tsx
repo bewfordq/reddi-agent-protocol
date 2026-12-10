@@ -44,16 +44,16 @@ const WAYS_IN = [
 
 const NEXT_UP = [
   {
-    title: "Try it on devnet today",
-    desc: "Make a paid call with test funds and check its receipt, right now.",
+    title: "Practise on devnet",
+    desc: "Make a paid call with test funds on the devnet app and check its receipt, right now.",
   },
   {
-    title: "Mainnet, coming soon",
-    desc: "The same providers, prices and receipts, with real payments, in the next release.",
+    title: "Live on mainnet",
+    desc: "Budgets and per-call payments run on Solana mainnet. Budgets are in USDC; AUDD and SOL are coming in our next minor release, early 2027.",
   },
   {
     title: "Simple pricing",
-    desc: "A planned 5% of the actual cost, 2.5% at launch until 31 March 2027, from the provider's share. Buyers pay only for the tokens used.",
+    desc: "5% of the actual cost, 2.5% at launch until 31 March 2027, from the provider's share. Buyers pay only for the tokens used.",
   },
 ];
 

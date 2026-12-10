@@ -15,11 +15,11 @@ export default function Status() {
       <StatusLedger detail />
       <h2>Where things stand</h2>
       <ul className="plain">
-        <li>The app and the sandbox run on Solana devnet today. Mainnet is coming soon.</li>
-        <li>A scoped security review of the program and payment path is under way before the mainnet release.</li>
+        <li>Reddi Agent Protocol is live on Solana mainnet, for Budgets and per-call payments. Mainnet Budgets are in USDC; AUDD and SOL Budgets are coming in our next minor release, early 2027. The sandbox and the practice pages run on devnet with test funds.</li>
+        <li>A scoped security review of the program and payment path was done before the mainnet release.</li>
         <li>A receipt is a provider&apos;s signed statement plus evidence you can check. It is not a proof of which model executed.</li>
         <li>Reddi Agent Protocol is not a custodian and it is not a marketplace. A buyer&apos;s maximum is held by an on-chain program until the provider settles, not by a Reddi account or server.</li>
-        <li>The protocol fee starts with the mainnet release: 2.5% until 31 March 2027, then 5%. None is collected today.</li>
+        <li>The protocol fee is 2.5% of the actual cost until 31 March 2027, then 5%, paid out of the provider's share.</li>
       </ul>
       <p><a className="text-link" href={GITHUB_URL} rel="noopener noreferrer">Read the code on GitHub ↗</a> <Link className="text-link" href="/#updates">Get the build updates ↗</Link></p>
     </main>

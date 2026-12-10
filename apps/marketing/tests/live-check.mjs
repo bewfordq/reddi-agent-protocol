@@ -3,11 +3,11 @@
 // notice first: the health report, each main page, indexing, the sandbox hand-off to the developer app, and that the
 // cron endpoint still refuses a caller without the bearer.
 const origin = (process.env.LIVE_ORIGIN ?? "https://agent-protocol.reddi.tech").replace(/\/$/, "");
-// The stage line every page carries (lib/copy.ts STAGE). MARKETING_EXPECTED_STAGE is "live" once the site is built with
-// NEXT_PUBLIC_RAP_MAINNET_LIVE=true (4 December 2026), or "soon" (the default) before that.
-const STAGE_LINES = { soon: /mainnet is coming soon/i, live: /Budgets run on Solana mainnet/ };
-const stage = process.env.MARKETING_EXPECTED_STAGE ?? "soon";
-if (!(stage in STAGE_LINES)) { console.error(`FAIL MARKETING_EXPECTED_STAGE must be soon or live, not ${stage}`); process.exit(1); }
+// The stage line every page carries (lib/copy.ts STAGE). It also accepts the launch line the site carried from
+// 4 December 2026 until the 10 December 2026 copy is promoted to release/1.0, so the check passes either side of it.
+const STAGE_LINES = { live: /Live on Solana mainnet|Budgets run on Solana mainnet/ };
+const stage = process.env.MARKETING_EXPECTED_STAGE ?? "live";
+if (!(stage in STAGE_LINES)) { console.error(`FAIL MARKETING_EXPECTED_STAGE must be live, not ${stage}`); process.exit(1); }
 const problems = [];
 const check = (ok, what) => { if (!ok) problems.push(what); };
 const get = async (path, init) => {
