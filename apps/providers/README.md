@@ -9,6 +9,8 @@ One Vercel project serving RAP's own providers (#832) through `@redditech/provid
 | `/script-writer` | RAP Script Writer | `deploy/first-party-providers/script-writer.<network>.provider.json` |
 | `/humaniser-audd`, `/writing-style-audd`, `/script-writer-audd` | The same three, priced in AUDD (mainnet only: devnet has no AUDD) | `deploy/first-party-providers/<name>-audd.mainnet.provider.json` |
 | `/humaniser-sol`, `/writing-style-sol`, `/script-writer-sol` | The same three, priced in SOL and paid from SOL Budgets only (mainnet only) | `deploy/first-party-providers/<name>-sol.mainnet.provider.json` |
+| `/code-review` | RAP Code Review (from the reddiagent-lab Oli brief) | `deploy/first-party-providers/code-review.<network>.provider.json` |
+| `/build-plan` | RAP Build Plan (from the reddiagent-lab Firefly brief) | `deploy/first-party-providers/build-plan.<network>.provider.json` |
 
 The AUDD prices are the USDC prices at about 1.55 AUDD to the US dollar (30 November 2026), rounded. Each AUDD provider has its own wallet and key (`HUMANISER_AUDD_WALLET`, `HUMANISER_AUDD_KEYPAIR` and so on), so it registers as its own listing priced in AUDD and the judge can hold its receipts to that price; it uses the prompt of the provider it prices (`HUMANISER_PROMPT`). It has its own capacity limits, apart from the USDC provider's. On devnet these paths answer 503. The launch Budget bonus is for USDC Budgets only. The SOL providers work the same way (`HUMANISER_SOL_WALLET` and so on), at about 72 US dollars to 1 SOL (1 December 2026), rounded; a SOL provider takes no per-call lock and no session, only slices of Budgets locked in SOL, and is paid to its wallet.
 

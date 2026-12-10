@@ -1,0 +1,40 @@
+{
+  "name": "RAP Code Review",
+  "description": "Reviews one diff or file for correctness, edge cases, security and test gaps. Returns findings graded Critical, Major, Minor or Suggestion, each with the line, the problem and the fix, and one verdict: green, yellow or red. It reviews; it does not rewrite.",
+  "network": "solana-mainnet-beta",
+  "wallet": "REPLACE_WITH_THE_CODE_REVIEW_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_CODE_REVIEW_ADDRESS",
+  "model": "claude-sonnet-5-5",
+  "upstream": {
+    "provider": "anthropic",
+    "apiKeyEnv": "ANTHROPIC_API_KEY",
+    "effort": "medium",
+    "thinking": "off",
+    "mock": false
+  },
+  "price": {
+    "currency": "USDC",
+    "inputPerMillion": "2.6",
+    "outputPerMillion": "13",
+    "maxOutputTokens": 4000
+  },
+  "capacity": {
+    "requestsPerMinute": 30,
+    "requestsPerDay": 200,
+    "cooldownSeconds": 60
+  },
+  "budgets": {
+    "enabled": true
+  },
+  "listing": {
+    "capabilities": {
+      "taskTypes": [
+        "code-review",
+        "security-review"
+      ]
+    }
+  },
+  "systemPromptFile": "code-review.prompt.private.txt",
+  "keypairPath": "~/.config/solana/rap/code-review.json",
+  "replayFile": ".rap-provider/code-review/accepted.log"
+}
