@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import test from "node:test";
-import { assetEnvName, collectionBytes, collectionDocument, collectionPointer, FLEET, main, payToFromRegistration, rawCid, registrationUrl } from "../solana-agent-registry-fleet.mjs";
+import { assetEnvName, collectionBytes, collectionDocument, collectionPointer, FLEET, loadSdk, main, payToFromRegistration, rawCid, registrationUrl } from "../solana-agent-registry-fleet.mjs";
 
 test("the CID is IPFS's CIDv1 raw sha-256", () => {
   assert.equal(rawCid(Buffer.alloc(0)), "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku");
@@ -32,4 +33,10 @@ test("mainnet register refuses without --mainnet and sends nothing", async () =>
   const errors = [];
   assert.equal(await main(["register", "--network", "mainnet"], () => {}, (m) => errors.push(m)), 1);
   assert.match(errors[0], /--mainnet/);
+});
+
+test("the SDK and web3.js load when provider-kit is installed", { skip: !existsSync(new URL("../../packages/provider-kit/node_modules/8004-solana/dist/index.js", import.meta.url)) }, async () => {
+  const { SolanaSDK, web3 } = await loadSdk();
+  assert.equal(typeof SolanaSDK, "function");
+  assert.equal(typeof web3.Keypair.generate, "function");
 });
