@@ -10,7 +10,9 @@ import { FileReplayStore } from "../src/replay.js";
 const keypair = Keypair.generate();
 const wallet = keypair.publicKey.toBase58();
 const file = JSON.stringify([...keypair.secretKey]);
-const load = (overrides: Partial<Parameters<typeof loadProviderKey>[0]> = {}) => loadProviderKey({ keypairPath: "/keys/id.json", wallet, readFile: () => file, fileMode: () => 0o100600, ...overrides });
+// These cases check mode bits, so they say so on every OS; Windows access lists are tested in wallet.test.ts.
+const unixFs = { platform: "linux" as const, run: () => "" };
+const load = (overrides: Partial<Parameters<typeof loadProviderKey>[0]> = {}) => loadProviderKey({ keypairPath: "/keys/id.json", wallet, readFile: () => file, fileMode: () => 0o100600, walletFs: unixFs, ...overrides });
 
 test("a key file for the configured wallet loads and signs", () => {
   const result = load();
