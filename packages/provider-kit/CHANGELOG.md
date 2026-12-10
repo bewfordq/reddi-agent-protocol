@@ -2,6 +2,17 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
+## Unreleased
+
+### Added
+
+- Set up a provider wallet without the Solana CLI (#1369). `rap-provider wallet new [--out <file>]` writes a new keypair file (the same 64-number JSON array `solana-keygen` writes) at `~/.config/rap/provider-wallet.json` by default, readable by its owner only, prints the address and a backup warning, and never prints the secret; it refuses, and overwrites nothing, when a file is already there. `rap-provider init --new-wallet` does that and writes the address and key path into `provider.json`. `rap-provider wallet address` prints the configured key file's address. `rap-provider wallet protect` makes a key file private (mode 600, or on Windows an access list naming only the current user).
+- `rap-provider token-account` makes the wallet's associated token account for the price currency (Token or Token-2022), after printing the cost (about 0.002 SOL rent) and asking; `--yes` skips the question. It refuses on mainnet without `--mainnet`, sends nothing when the account already exists, and a SOL-priced provider needs none. `doctor`'s fix line for a missing token account now names this command instead of `spl-token`.
+
+### Fixed
+
+- The kit runs natively on Windows. A key file's privacy is checked against its Windows access list (by security identifier, read with Windows PowerShell) instead of Unix mode bits, which Windows reports as 666 for every file, so the kit used to refuse every key on Windows. A key file other accounts can read is refused with `rap-provider wallet protect` as the fix. `~\` paths expand like `~/`. CI now runs the kit's tests and a CLI smoke run on Windows, macOS and Linux.
+
 ## 0.6.0 — 2026-12-08
 
 ### Added

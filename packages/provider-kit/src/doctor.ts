@@ -111,7 +111,7 @@ export async function runDoctor(input: DoctorInput): Promise<{ ok: boolean; chec
       const token = terms;
       const tokenAccount = treasuryTokenAccount({ mint: token.mint, tokenProgram: token.tokenProgram }, token.payee);
       const held = await chain.readAccount(tokenAccount);
-      const createCommand = `spl-token create-account ${token.mint.toBase58()} --owner ${config.wallet}${token.tokenProgram.toBase58() === TOKEN_2022_PROGRAM ? ` --program-id ${TOKEN_2022_PROGRAM}` : ""} --fee-payer ${config.keypairPath?.trim() || "<your keypair file>"} --url ${config.network === "solana-devnet" ? "devnet" : "mainnet-beta"}`;
+      const createCommand = `rap-provider token-account${config.network === "solana-mainnet-beta" ? " --mainnet" : ""}`;
       const heldCheck = checkTokenAccount(tokenAccount, held, { mint: token.mint, tokenProgram: token.tokenProgram, owner: token.payee });
       let recoveryReady = false;
       if (token.payoutAccount) {
@@ -173,7 +173,7 @@ export async function runDoctor(input: DoctorInput): Promise<{ ok: boolean; chec
   const keyNote = keyFile ? ` (read ${keyFile} to compare its public key; nothing from it is printed or sent${keyFile === SOLANA_CLI_DEFAULT_KEY ? ". This is the Solana CLI's default key: set keypairPath to use a dedicated provider wallet" : ""})` : "";
   add(input.key.ok
     ? { name: "Signing key", status: "pass", detail: `the key file belongs to the configured wallet${keyNote}` }
-    : { name: "Signing key", status: "fail", detail: `${input.key.message}${keyNote}`, fix: "Point keypairPath (or RAP_PROVIDER_KEYPAIR_PATH) at the wallet's keypair file." });
+    : { name: "Signing key", status: "fail", detail: `${input.key.message}${keyNote}`, fix: input.key.message.includes("wallet protect") ? "Make the key file private with the command above, then run doctor again." : "Point keypairPath (or RAP_PROVIDER_KEYPAIR_PATH) at the wallet's keypair file, or make a new wallet with rap-provider init --new-wallet --force." });
 
   if (config.upstream.mock) {
     add({ name: "Model", status: config.network === "solana-mainnet-beta" ? "fail" : "warn", detail: "mock answers are on, so buyers would pay for canned text", fix: "Set upstream.mock to false and upstream.baseUrl to your model before you list." });
