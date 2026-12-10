@@ -19,6 +19,11 @@
  * - The model keys named in the configs (OPENROUTER_API_KEY on devnet;
  *   OPENAI_API_KEY and ANTHROPIC_API_KEY on mainnet), and on mainnet
  *   SOLANA_RPC_URL (sensitive: it carries the RPC key).
+ * - <NAME>_SOLANA_AGENT_ASSET per provider, such as HUMANISER_SOLANA_AGENT_ASSET:
+ *   its asset on the Solana Agent Registry (8004-solana), so its ADL and
+ *   /.well-known/agent-registration.json name it. The kit's single
+ *   RAP_SOLANA_AGENT_ASSET is ignored here: this project serves several
+ *   providers and each has its own asset.
  *
  * A provider that is not fully set up refuses calls with 503 and logs why; it
  * never starts with a placeholder or a missing secret.
@@ -112,7 +117,16 @@ export function loadProvider(name: ProviderName, env: Env, pool: () => PgPool | 
   // The key and replay files are for a long-running server; here the key, the
   // prompt and the records come from the environment and the database.
   const { keypairPath: _k, replayFile: _r, systemPromptFile: _s, ...reviewed } = reviewedConfig as ProviderConfigFile & Record<string, unknown>;
-  const file = { ...reviewed, wallet, publicUrl: `${base}/${name}` } as ProviderConfigFile;
+  const agentAsset = env[`${entry.prefix}_SOLANA_AGENT_ASSET`]?.trim();
+  const reviewedRegistry = (reviewed as { solanaAgentRegistry?: Record<string, unknown> }).solanaAgentRegistry;
+  const file = {
+    ...reviewed,
+    wallet,
+    publicUrl: `${base}/${name}`,
+    ...(agentAsset ? { solanaAgentRegistry: { ...reviewedRegistry, asset: agentAsset } } : {}),
+  } as ProviderConfigFile;
+  // One project, several providers: never let a project-wide asset name them all.
+  const { RAP_SOLANA_AGENT_ASSET: _shared, ...providerEnv } = env;
   const bonusSettings = launchBonusSettings(env);
   if (!bonusSettings.ok && !bonusSettings.off) log?.({ event: "launch_bonus_settings_invalid", provider: name, reason: bonusSettings.message, alert: true });
   const bonus = launchBonusHooks({
@@ -122,7 +136,7 @@ export function loadProvider(name: ProviderName, env: Env, pool: () => PgPool | 
   });
   return createServerlessProvider({
     file,
-    env,
+    env: providerEnv,
     pool: db,
     budgetCallPricing: bonus.budgetCallPricing,
     budgetCallPricingVoided: bonus.budgetCallPricingVoided,
