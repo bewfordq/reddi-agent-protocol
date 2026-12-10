@@ -6,6 +6,7 @@ import { budgetOpenProblem } from "@/lib/budget/cluster-gate";
 import { openBudgetRoom } from "@/lib/budget/open-limits";
 import { BUDGET_NETWORK, BUDGET_PROGRAM_ID, budgetChain, budgetCustodyDeps, budgetGate, budgetJudgeNotReady, budgetStore } from "@/lib/budget/runtime";
 import { readSignerConfig } from "@/lib/budget/signer-client";
+import { connectorConfig } from "@/lib/mcp-connector/config";
 import { rateLimited, readJsonBody, tryError, tryJson } from "@/lib/try/http";
 
 export const runtime = "nodejs";
@@ -37,6 +38,8 @@ export async function GET(request: Request) {
     emailConfirm: emailConfirmRequired(BUDGET_NETWORK),
     // "Pay with your phone" (#1375): devnet only, behind BUDGET_QR=on.
     qr: budgetQrEnabled(BUDGET_NETWORK) && !emailConfirmRequired(BUDGET_NETWORK),
+    // True when chat apps can connect to this Budget through /connect (#1378).
+    connector: connectorConfig(process.env, BUDGET_NETWORK).ok,
   });
 }
 
