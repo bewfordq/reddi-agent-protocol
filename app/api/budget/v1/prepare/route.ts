@@ -1,4 +1,5 @@
 import { emailConfirmRequired } from "@/lib/budget/email-confirm";
+import { budgetQrEnabled } from "@/lib/budget/qr";
 import { BUDGET_DEFAULT_OPEN_HOURS, BUDGET_OPEN_HOUR_CHOICES, budgetProviders, budgetProviderView, budgetTokens, defaultBudgetJudge, prepareBudget } from "@/lib/budget/page";
 import { BUDGET_NETWORK_LABEL } from "@/lib/budget/network";
 import { budgetOpenProblem } from "@/lib/budget/cluster-gate";
@@ -34,6 +35,8 @@ export async function GET(request: Request) {
     signerOrigin: readSignerConfig()?.origin ?? null,
     // True when the alert email must be confirmed by a link before a Budget opens.
     emailConfirm: emailConfirmRequired(BUDGET_NETWORK),
+    // "Pay with your phone" (#1375): devnet only, behind BUDGET_QR=on.
+    qr: budgetQrEnabled(BUDGET_NETWORK) && !emailConfirmRequired(BUDGET_NETWORK),
   });
 }
 
