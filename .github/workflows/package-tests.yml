@@ -170,9 +170,12 @@ jobs:
         working-directory: packages/provider-kit
         run: npm ci
 
-      - name: Run the kit's tests (Postgres tests skip without a database)
+      # The two database suites run against Postgres in the package-tests job above.
+      - name: Run the kit's tests (all but the database suites)
         working-directory: packages/provider-kit
-        run: npm test
+        run: |
+          npm run build
+          node ci/os-tests.mjs
 
       - name: CLI smoke run
         working-directory: packages/provider-kit
