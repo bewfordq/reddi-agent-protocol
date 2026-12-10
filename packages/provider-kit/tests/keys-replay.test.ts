@@ -65,8 +65,8 @@ test("a batch of keys is written all together or not at all", () => {
 
 test("a second process cannot share the file, and a dead owner's lock is taken over", () => {
   const path = join(mkdtempSync(join(tmpdir(), "rap-replay-")), "accepted.log");
-  // pid 1 is alive on any Unix system and is never this process.
-  writeFileSync(`${path}.lock`, "1");
+  // The parent (the test runner) is alive on every OS and is never this process. (pid 1 does not exist on Windows.)
+  writeFileSync(`${path}.lock`, String(process.ppid));
   assert.throws(() => new FileReplayStore(path), /another provider process/);
   writeFileSync(`${path}.lock`, "2147483646");
   const store = new FileReplayStore(path);

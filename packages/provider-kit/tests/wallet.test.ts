@@ -218,7 +218,7 @@ test("RAP-TUT-WALLET-S7: on Windows a key file other accounts can read is refuse
 
   // A failure to read the access list is not taken as private.
   const broken: WalletFs = { platform: "win32", run: () => { throw new Error("no powershell"); } };
-  assert.match(keyFileExposure(keyPath, broken) ?? "", /could not be read; run: rap-provider wallet protect/);
+  assert.match(keyFileExposure(keyPath, broken) ?? "", /permissions could not be read \(no powershell\); run: rap-provider wallet protect/);
 });
 
 test("on Windows, protect removes inheritance and grants the current user only, by SID", () => {
@@ -244,7 +244,7 @@ test("on Windows, a file that stays readable by others is reported, not called p
   const stubborn: WalletFs = { platform: "win32", run: (file) => (file === "powershell.exe" ? `ALLOW ${ME}\r\nALLOW ${USERS}\r\nME ${ME}` : "ok") };
   const made = createWalletFile(keyPath, stubborn);
   assert.equal(made.ok, false);
-  assert.match(made.ok ? "" : made.message, /could not be made private\. Run: rap-provider wallet protect/);
+  assert.match(made.ok ? "" : made.message, /could not be made private \(other accounts can still read the key file \(S-1-5-32-545\)\)\. Run: rap-provider wallet protect/);
   assert.ok(existsSync(keyPath), "the key is kept, so an address already shared is not lost");
 });
 

@@ -21,8 +21,15 @@ export function defaultWalletPath(home: string = homedir()): string {
 /** Runs a program and returns its standard output. Replaced in tests. */
 export type RunProgram = (file: string, args: string[], env?: Record<string, string>) => string;
 
-const runProgram: RunProgram = (file, args, env) =>
-  execFileSync(file, args, { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env: { ...process.env, ...env } } : {}) });
+const runProgram: RunProgram = (file, args, env) => {
+  try {
+    return execFileSync(file, args, { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env: { ...process.env, ...env } } : {}) });
+  } catch (error) {
+    // Only permission tools run here, and their output names accounts and paths, never key material.
+    const detail = String((error as { stderr?: unknown }).stderr ?? "").trim() || (error instanceof Error ? error.message : String(error));
+    throw new Error(`${file} failed: ${detail.replace(/\s+/g, " ").slice(0, 300)}`);
+  }
+};
 
 export interface WalletFs {
   platform: NodeJS.Platform;
@@ -53,7 +60,8 @@ export interface WindowsAcl {
 }
 
 export function readWindowsAcl(path: string, fs: WalletFs = realFs()): WindowsAcl {
-  const output = fs.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ACL_SCRIPT], { RAP_KEY_FILE: path });
+  // -EncodedCommand (UTF-16LE base64) keeps the script clear of Windows command-line quoting.
+  const output = fs.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(ACL_SCRIPT, "utf16le").toString("base64")], { RAP_KEY_FILE: path });
   let me = "";
   const allowed: string[] = [];
   for (const line of output.split(/\r?\n/)) {
@@ -62,7 +70,7 @@ export function readWindowsAcl(path: string, fs: WalletFs = realFs()): WindowsAc
     if (kind === "ME") me = sid;
     if (kind === "ALLOW") allowed.push(sid);
   }
-  if (!me) throw new Error("the current user could not be read");
+  if (!me) throw new Error(`the current user could not be read from: ${output.replace(/\s+/g, " ").slice(0, 300)}`);
   return { me, allowed };
 }
 
@@ -86,8 +94,8 @@ export function keyFileExposure(path: string, fs: WalletFs = realFs(), fileMode:
     try {
       const strangers = windowsAclStrangers(readWindowsAcl(path, fs));
       return strangers.length === 0 ? undefined : `the key file can be read by other Windows accounts (${strangers.join(", ")}); run: ${protectCommand(path)}`;
-    } catch {
-      return `the key file's Windows permissions could not be read; run: ${protectCommand(path)}`;
+    } catch (error) {
+      return `the key file's Windows permissions could not be read (${error instanceof Error ? error.message : "unknown error"}); run: ${protectCommand(path)}`;
     }
   }
   try {
@@ -157,8 +165,8 @@ export function createWalletFile(path: string, fs: WalletFs = realFs()): NewWall
   }
   try {
     protectKeyFile(path, fs);
-  } catch {
-    return { ok: false, message: `The wallet ${address} was written to ${path}, but it could not be made private. Run: ${protectCommand(path)}` };
+  } catch (error) {
+    return { ok: false, message: `The wallet ${address} was written to ${path}, but it could not be made private (${error instanceof Error ? error.message : "unknown error"}). Run: ${protectCommand(path)}` };
   }
   return { ok: true, path, address };
 }

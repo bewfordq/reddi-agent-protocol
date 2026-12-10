@@ -361,8 +361,8 @@ async function runWallet(args: string[], io: CliIo): Promise<number> {
     if (action === "protect") {
       try {
         protectKeyFile(path, io.walletFs);
-      } catch {
-        io.err(`${path} could not be made private. Check that you own the file.`);
+      } catch (error) {
+        io.err(`${path} could not be made private (${error instanceof Error ? error.message : "unknown error"}). Check that you own the file.`);
         return 1;
       }
       const left = keyFileExposure(path, io.walletFs);
