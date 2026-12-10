@@ -5,6 +5,7 @@ import { budgetOpenProblem } from "@/lib/budget/cluster-gate";
 import { openBudgetRoom } from "@/lib/budget/open-limits";
 import { BUDGET_NETWORK, BUDGET_PROGRAM_ID, budgetChain, budgetCustodyDeps, budgetGate, budgetJudgeNotReady, budgetStore } from "@/lib/budget/runtime";
 import { readSignerConfig } from "@/lib/budget/signer-client";
+import { connectorConfig } from "@/lib/mcp-connector/config";
 import { rateLimited, readJsonBody, tryError, tryJson } from "@/lib/try/http";
 
 export const runtime = "nodejs";
@@ -32,6 +33,8 @@ export async function GET(request: Request) {
     signerOrigin: readSignerConfig()?.origin ?? null,
     // True when the alert email must be confirmed by a link before a Budget opens.
     emailConfirm: emailConfirmRequired(BUDGET_NETWORK),
+    // True when chat apps can connect to this Budget through /connect (#1378).
+    connector: connectorConfig(process.env, BUDGET_NETWORK).ok,
   });
 }
 

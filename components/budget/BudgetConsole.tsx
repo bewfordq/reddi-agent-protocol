@@ -41,7 +41,7 @@ type TokenName = "SOL" | "USDC" | "AUDD";
 /** The order the token picker lists them in: on mainnet the stablecoins first, so USDC is the default. */
 const TOKEN_ORDER: TokenName[] = MAINNET ? ["USDC", "AUDD", "SOL"] : ["SOL", "USDC", "AUDD"];
 type Provider = { id: string; name: string; model: string; tagline: string; payTo: string; token: TokenName; pricing: { inputPerMillionUsd: string; outputPerMillionUsd: string } | { inputPerMillionAudd: string; outputPerMillionAudd: string } | { inputPerMillionSol: string; outputPerMillionSol: string } };
-type Offer = { providers: Provider[]; tokens: Partial<Record<TokenName, { decimals: number; min?: string; max: string; defaultTotal: string; mint: string | null }>>; judge: string | null; open?: boolean; signerOrigin?: string | null; emailConfirm?: boolean };
+type Offer = { providers: Provider[]; tokens: Partial<Record<TokenName, { decimals: number; min?: string; max: string; defaultTotal: string; mint: string | null }>>; judge: string | null; open?: boolean; signerOrigin?: string | null; emailConfirm?: boolean; connector?: boolean };
 type SliceAction = "approve" | "dispute" | "payout";
 type Slice = {
   payee: string;
@@ -604,6 +604,7 @@ export default function BudgetConsole() {
   -H "authorization: Bearer <your key>" \\
   -H "content-type: application/json" \\
   -d '{"model":"${keyModel ?? "<provider model>"}","messages":[{"role":"user","content":"Hello"}]}'`}</pre>
+          {offer?.connector ? <ChatAppPanel /> : null}
           <p className="mt-3 text-sm text-gray-400">
             Setting up the agent itself? <Link className="underline hover:text-white" href="/agent-setup">Agent setup</Link> has the steps for each kind of agent.
           </p>
@@ -900,5 +901,22 @@ function BudgetDashboard(props: {
         <p className="text-sm text-gray-400">Done. <a className="underline" href={explorerTxUrl(props.lastSignature)} target="_blank" rel="noreferrer">See the transaction</a>.</p>
       ) : null}
     </section>
+  );
+}
+
+/** Shown with the key when this server runs the chat-app connector (#1378): the address to add and where the key goes. */
+function ChatAppPanel() {
+  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  return (
+    <div className="mt-5 rounded-2xl border border-white/10 bg-black/30 p-4" data-testid="budget-chat-app">
+      <p className="text-sm font-semibold text-white">Using Claude, ChatGPT or another chat app?</p>
+      <p className="mt-1 max-w-3xl text-sm leading-6 text-gray-300">
+        Add this address as a custom connector in the app. When it asks you to sign in, paste the key on our connect page, not in the chat: the app only ever gets a sign-in that can spend up to the limit you set, and you can disconnect it any time.
+      </p>
+      <code className="mt-3 block max-w-full overflow-x-auto rounded-xl border border-white/10 bg-black/40 px-4 py-3 font-mono text-sm text-gray-100" data-testid="budget-chat-app-address">{`${origin}/api/mcp`}</code>
+      <p className="mt-3 text-sm text-gray-400">
+        Steps for each app are on the <Link className="underline hover:text-white" href="/connect">connect page</Link>.
+      </p>
+    </div>
   );
 }
