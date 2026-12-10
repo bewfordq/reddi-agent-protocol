@@ -118,23 +118,33 @@ export async function startProvider(config: ProviderConfig, options: { log?: (ev
     });
   }, SESSION_SWEEP_MS);
   sweep.unref();
+  // Off unless upstream.warmUp is set: load the model before buyers arrive, and keep it loaded.
+  const warm = config.upstream.warmUp;
+  const runWarmUp = () => {
+    void handler.warmUp().then((result) => options.log?.({ event: "warm_up", ...result })).catch(() => undefined);
+  };
+  const keepWarm = warm?.keepWarmMinutes ? setInterval(runWarmUp, warm.keepWarmMinutes * 60_000) : undefined;
+  keepWarm?.unref();
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(config.port, options.host ?? "0.0.0.0", () => resolve());
   }).catch((error: unknown) => {
     clearInterval(sweep);
+    if (keepWarm) clearInterval(keepWarm);
     sessionStore?.close();
     budgetSlices?.close();
     pendingSettles.close();
     replayStore.close();
     throw error;
   });
+  if (warm?.onStart) runWarmUp();
   return {
     ok: true,
     server,
     close: () =>
       new Promise<void>((resolve) => {
         clearInterval(sweep);
+        if (keepWarm) clearInterval(keepWarm);
         server.close(() => {
           sessionStore?.close();
           budgetSlices?.close();
