@@ -113,7 +113,7 @@ export function JobsExample({ title = "What this page shows once you have jobs" 
           </tbody>
         </table>
       </div>
-      <p className="text-sm text-ink-muted">Examples only. Today this runs on Solana devnet with test funds; mainnet is coming soon.</p>
+      <p className="text-sm text-ink-muted">Examples only. Reddi Agent Protocol is live on Solana mainnet; practise on devnet with test funds.</p>
     </section>
   );
 }

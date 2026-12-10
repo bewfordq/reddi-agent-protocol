@@ -21,7 +21,7 @@ export default function Home() {
           <h1>You paid for inference.<br /><span>Get the receipt.</span></h1>
           <p className="hero-description">One OpenAI-style request. One payment over x402, priced per token. One signed receipt that names the provider, the model it says it ran, the tokens used and the payment that covered it.</p>
           <div className="hero-actions">
-            <a className="button primary" href="#updates">Tell me when it opens</a>
+            <a className="button primary" href="#updates">Get the build updates</a>
             <Link className="text-link" href="/sandbox">See the devnet sandbox ↗</Link>
             <Link className="text-link" href="/watch">Watch the 30-second trailer ↗</Link>
           </div>
