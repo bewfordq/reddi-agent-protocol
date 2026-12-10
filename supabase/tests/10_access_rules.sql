@@ -971,4 +971,46 @@ do $$ begin
   if exists (select 1 from public.budget_spenders where budget like 'BUDGET-%') then raise exception 'a mainnet record reached the devnet table'; end if;
 end $$;
 
+-- The chat-app connector's connections (#1378): devnet rows for the service role only,
+-- mainnet rows for the mainnet app's role only; no other role reads a token hash or a sealed key.
+set role service_role;
+insert into public.mcp_connections (id, network, spender_id, status, access_hash, record, version)
+  values (repeat('d', 32), 'solana-devnet', '0123456789abcdef0123456789abcdef', 'active', repeat('1', 64), '{}', 1);
+update public.mcp_connections set version = 2, status = 'revoked', access_hash = null where id = repeat('d', 32);
+do $$ begin
+  begin
+    insert into public.mcp_connections (id, network, spender_id, status, access_hash, record, version)
+      values (repeat('e', 32), 'solana-devnet', '0123456789abcdef0123456789abcdef', 'active', 'not-a-hash', '{}', 1);
+  exception when check_violation then return;
+  end;
+  raise exception 'a connection stored a token that is not a hash';
+end $$;
+reset role;
+do $$
+declare r text;
+begin
+  foreach r in array array['anon', 'authenticated', 'budget_mainnet_app', 'budget_mainnet_signer', 'budget_mainnet_judge', 'budget_mainnet_watch'] loop
+    execute format('set role %I', r);
+    perform pg_temp.expect_no_access(r || ' reads the devnet connections', 'select count(*) from public.mcp_connections');
+    perform pg_temp.expect_no_access(r || ' adds a devnet connection', $q$insert into public.mcp_connections (id, network, spender_id, status, record, version) values (repeat('f', 32), 'solana-devnet', '0123456789abcdef0123456789abcdef', 'pending', '{}', 1)$q$);
+    reset role;
+  end loop;
+  foreach r in array array['anon', 'authenticated', 'service_role', 'budget_mainnet_signer', 'budget_mainnet_judge', 'budget_mainnet_watch'] loop
+    execute format('set role %I', r);
+    perform pg_temp.expect_no_access(r || ' reads the mainnet connections', 'select count(*) from budget_mainnet.mcp_connections');
+    perform pg_temp.expect_no_access(r || ' adds a mainnet connection', $q$insert into budget_mainnet.mcp_connections (id, network, spender_id, status, record, version) values (repeat('f', 32), 'solana-mainnet-beta', repeat('a', 32), 'pending', '{}', 1)$q$);
+    reset role;
+  end loop;
+end $$;
+set role budget_mainnet_app;
+insert into budget_mainnet.mcp_connections (id, network, spender_id, status, code_hash, record, version)
+  values (repeat('d', 32), 'solana-mainnet-beta', repeat('a', 32), 'pending', repeat('2', 64), '{}', 1);
+update budget_mainnet.mcp_connections set status = 'active', code_hash = null, access_hash = repeat('3', 64), version = 2 where id = repeat('d', 32);
+select pg_temp.expect_no_access('mainnet app deletes a connection', 'delete from budget_mainnet.mcp_connections');
+reset role;
+do $$ begin
+  if (select status from budget_mainnet.mcp_connections where id = repeat('d', 32)) <> 'active' then raise exception 'the mainnet app could not update its connection'; end if;
+  if (select status from public.mcp_connections where id = repeat('d', 32)) <> 'revoked' then raise exception 'the devnet app could not revoke its connection'; end if;
+end $$;
+
 select 'access rules: all checks passed' as result;

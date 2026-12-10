@@ -19,7 +19,7 @@ import { createHash } from "crypto";
 import { rpcClientKey } from "@/lib/rpc/rate-limit";
 import type { BudgetNetwork } from "./network";
 
-export type BudgetRoute = "prepare" | "start" | "read" | "chat";
+export type BudgetRoute = "prepare" | "start" | "read" | "chat" | "connect" | "connect_server";
 type Scope = "ip" | "key" | "payer" | "global";
 type Rule = { scope: Scope; windowSeconds: number; limit: number };
 
@@ -39,6 +39,15 @@ export const BUDGET_RATE_RULES: Record<BudgetRoute, Rule[]> = {
     { scope: "key", windowSeconds: 60, limit: 60 },
     { scope: "ip", windowSeconds: 60, limit: 240 },
   ],
+  // The chat-app connector's connect and disconnect forms (#1378): a person's browser.
+  connect: [
+    { scope: "ip", windowSeconds: 3_600, limit: 120 },
+    { scope: "global", windowSeconds: 3_600, limit: 5_000 },
+  ],
+  // The connector's registration, token and revoke endpoints: called by the chat
+  // apps' servers, which share a few addresses among all their users, so only a
+  // global ceiling (tokens are 256-bit random, so guessing is not the risk).
+  connect_server: [{ scope: "global", windowSeconds: 3_600, limit: 20_000 }],
 };
 
 /** Counts one hit; answers the seconds to wait (0: allowed), or "unavailable". */

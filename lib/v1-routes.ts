@@ -31,6 +31,8 @@ export const V1_PAGE_PREFIXES = [
   "/terms",
   "/privacy",
   "/updates",
+  // The chat-app connector's sign-in page (#1378).
+  "/connect",
 ] as const;
 
 export const V1_API_PREFIXES = [
@@ -39,6 +41,8 @@ export const V1_API_PREFIXES = [
   "/api/cron",
   "/api/jobs",
   "/api/listings",
+  // The chat-app connector: its MCP endpoint and OAuth server (#1378).
+  "/api/mcp",
   "/api/onboarding/capabilities",
   "/api/onboarding/planner",
   "/api/pass",
@@ -52,6 +56,9 @@ export const V1_API_PREFIXES = [
   "/api/sandbox",
   "/api/try",
 ] as const;
+
+/** OAuth discovery documents of the chat-app connector (#1378), with their path-suffixed forms (RFC 9728, RFC 8414). */
+export const V1_WELL_KNOWN_PREFIXES = ["/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"] as const;
 
 /** Pages below an allowed prefix that are still not part of V1. */
 export const V1_EXCLUDED_PREFIXES = ["/agents/candidates"] as const;
@@ -79,6 +86,7 @@ export function isV1Path(pathname: string): boolean {
   if (path.startsWith("/api/")) return V1_API_PREFIXES.some((prefix) => under(path, prefix));
   if (V1_EXCLUDED_PREFIXES.some((prefix) => under(path, prefix))) return false;
   if (V1_PAGE_PREFIXES.some((prefix) => under(path, prefix))) return true;
+  if (V1_WELL_KNOWN_PREFIXES.some((prefix) => under(path, prefix))) return true;
   // Route handlers under these look like files but are not V1 (old fixture manifests).
   if (FILE_LIKE_EXCLUDED_PREFIXES.some((prefix) => under(path, prefix))) return false;
   // Files in public/ (llms.txt, skill.md, images) and the ".md" page aliases.
