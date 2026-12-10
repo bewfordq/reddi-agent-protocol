@@ -28,6 +28,9 @@ describe("V1 launch surface (#1149)", () => {
     for (const path of ["/llms.txt", "/llms-full.txt", "/skill.md", "/provider.md", "/pricing.md", "/adl.md", "/register.md", "/agent-setup.md"]) expect(isV1Path(path)).toBe(true);
     // Route handlers that only look like files are not served (stale fixture manifests).
     for (const path of ["/app/runs/x.json", "/.well-known/ai-catalog.json", "/.well-known/app-agent.json"]) expect([path, isV1Path(path)]).toEqual([path, false]);
+    // The chat-app connector's OAuth discovery documents are served, with their path-suffixed forms (#1378).
+    for (const path of ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/api/mcp", "/.well-known/oauth-authorization-server"]) expect([path, isV1Path(path)]).toEqual([path, true]);
+    expect(isV1Path("/.well-known/openid-configuration")).toBe(false);
   });
 
   it("refuses every legacy page", () => {
@@ -40,7 +43,7 @@ describe("V1 launch surface (#1149)", () => {
     for (const path of ["/api/manager/readiness", "/api/torque/leaderboard", "/api/hosted-rap/search", "/api/generate", "/api/generate-live", "/api/dogfood/seed", "/api/onboarding/wallet", "/api/onboarding/operator-key", "/api/bake-trace", "/api/source-adapters/pay-sh", "/api/orchestrator/policy", "/api/planner/runs", "/api/heartbeat"]) {
       expect([path, isV1Path(path)]).toEqual([path, false]);
     }
-    for (const path of ["/api/budget/v1/chat/completions", "/api/try/v1/pay", "/api/pass/v1/start", "/api/cron/budget-watch/health", "/api/rpc", "/api/listings/abc/adl", "/api/auth/session", "/api/jobs"]) {
+    for (const path of ["/api/budget/v1/chat/completions", "/api/try/v1/pay", "/api/pass/v1/start", "/api/cron/budget-watch/health", "/api/rpc", "/api/listings/abc/adl", "/api/auth/session", "/api/jobs", "/api/mcp/oauth/token"]) {
       expect([path, isV1Path(path)]).toEqual([path, true]);
     }
   });

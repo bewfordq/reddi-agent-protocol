@@ -8,6 +8,7 @@ exports[`V1 launch surface (#1149) holds the count of pages outside V1, so a new
   "/agents",
   "/agents/[wallet]",
   "/budget",
+  "/connect",
   "/dashboard",
   "/docs",
   "/faq",
