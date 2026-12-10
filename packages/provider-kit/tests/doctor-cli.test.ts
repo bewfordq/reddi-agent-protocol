@@ -14,10 +14,12 @@ import { ata, config, configFile, fakeChain, provider, tokenAccount } from "./he
 
 const key = { ok: true as const, key: { keypair: provider, signMessage: () => new Uint8Array(64) } };
 const okFetch = async () => ({ ok: true, status: 200 });
+/** The public address answers as this provider. */
+const ownAddress = { getJson: async () => ({ status: 200, body: { protocol: "reddi-agent-protocol", walletAddress: provider.publicKey.toBase58(), network: "solana-devnet" } }) };
 const statusOf = (result: Awaited<ReturnType<typeof runDoctor>>, name: string) => result.checks.find((c) => c.name === name)?.status;
 
 test("a correct setup passes every check that can fail", async () => {
-  const result = await runDoctor({ config: config({ upstream: { baseUrl: "https://model.example/v1" }, publicUrl: "https://provider.example" }), chain: fakeChain(null), key, fetchImpl: okFetch, canWrite: () => true });
+  const result = await runDoctor({ config: config({ upstream: { baseUrl: "https://model.example/v1" }, publicUrl: "https://provider.example" }), chain: fakeChain(null), key, fetchImpl: okFetch, reach: ownAddress, canWrite: () => true });
   assert.equal(result.ok, true);
   assert.deepEqual(result.checks.map((c) => c.status), Array(result.checks.length).fill("pass"), formatDoctor(result));
   assert.match(formatDoctor(result), /Ready\.$/);
@@ -30,9 +32,7 @@ test("a missing token account fails with the command that creates it", async () 
   assert.equal(result.ok, false);
   const check = result.checks.find((c) => c.name === "USDC token account")!;
   assert.equal(check.status, "fail");
-  assert.match(check.fix!, /^Create it: spl-token create-account 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU --owner .* --fee-payer <your keypair file> --url devnet$/);
-  const named = await runDoctor({ config: config({ keypairPath: "~/keys/provider.json" }), chain, key, fetchImpl: okFetch, canWrite: () => true });
-  assert.match(named.checks.find((c) => c.name === "USDC token account")!.fix!, / --fee-payer ~\/keys\/provider\.json --url devnet$/);
+  assert.equal(check.fix, "Create it: rap-provider token-account");
 });
 
 test("with budgets on, a wallet that is not a registered agent is warned: no budget could reserve a slice for it", async () => {

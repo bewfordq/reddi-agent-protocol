@@ -15,9 +15,43 @@ export interface CapacityLimits {
   requestsPerDay?: number;
   /** How long to stay busy after the model answers 429 (too many requests). */
   cooldownSeconds: number;
+  /**
+   * Calls the model may run at once, in this process. Past it the provider
+   * says busy before any lock. 1 suits a single consumer GPU.
+   */
+  maxConcurrent?: number;
 }
 
-export type CapacityCheck = { ok: true } | { ok: false; reason: "cooling_down" | "minute_limit" | "day_limit"; retryAfterSeconds: number };
+export type BusyReason = "cooling_down" | "minute_limit" | "day_limit" | "concurrent_limit" | "gpu_busy";
+export type CapacityCheck = { ok: true } | { ok: false; reason: BusyReason; retryAfterSeconds: number };
+
+/** How long a buyer is told to wait when every concurrent slot is taken, or the GPU is busy. */
+export const CONCURRENT_RETRY_SECONDS = 5;
+export const GPU_BUSY_RETRY_SECONDS = 15;
+
+/**
+ * Calls running on the model right now, in this process. A home provider runs
+ * one process; a host with several instances gets a limit per instance.
+ */
+export class ConcurrencyGate {
+  private running = 0;
+  constructor(readonly max?: number) {}
+  get inFlight(): number {
+    return this.running;
+  }
+  get full(): boolean {
+    return this.max !== undefined && this.running >= this.max;
+  }
+  /** Takes a slot if one is free. */
+  enter(): boolean {
+    if (this.full) return false;
+    this.running += 1;
+    return true;
+  }
+  leave(): void {
+    this.running = Math.max(0, this.running - 1);
+  }
+}
 
 export interface CapacityState {
   /** Start times (ms) of calls in the last minute. */
@@ -87,8 +121,10 @@ export class Capacity {
   }
 }
 
-export const BUSY_MESSAGES: Record<Exclude<CapacityCheck, { ok: true }>["reason"], string> = {
+export const BUSY_MESSAGES: Record<BusyReason, string> = {
   cooling_down: "The model behind this provider is cooling down after a rate limit.",
   minute_limit: "This provider has taken all the calls its model allows this minute.",
   day_limit: "This provider has taken all the calls its model allows today and is offline until midnight UTC.",
+  concurrent_limit: "This provider's model is busy with as many calls as it runs at once.",
+  gpu_busy: "This provider's GPU is busy with other work, or its model is not loaded yet.",
 };

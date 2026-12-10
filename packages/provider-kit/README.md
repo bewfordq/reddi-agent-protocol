@@ -34,26 +34,26 @@ The buyer is charged only after the model has answered, and the answer is sent o
 
 ## Quickstart on devnet
 
-You need Node 20 or newer and the Solana CLI (https://solana.com/docs/intro/installation). Devnet SOL and USDC come from web faucets: the command-line airdrop is closed on devnet.
+You need Node 20 or newer, on macOS, Linux or Windows (no WSL needed). The kit makes the wallet and its token account itself, so the Solana CLI is optional. Devnet SOL and USDC come from web faucets: the command-line airdrop is closed on devnet.
 
 ```bash
 npm install -g @redditech/provider-kit
 
-# 1. A wallet for the provider. Fund its address with 0.5 devnet SOL at
-#    https://faucet.solana.com, then create its USDC token account.
-#    solana-keygen asks for an optional passphrase (press Enter for none) and
-#    prints a seed phrase once: keep it private, it is the wallet.
-solana-keygen new --outfile ~/.config/solana/provider.json
-solana address -k ~/.config/solana/provider.json
-solana balance -k ~/.config/solana/provider.json --url devnet   # after the faucet
-spl-token create-account 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU \
-  --owner "$(solana address -k ~/.config/solana/provider.json)" \
-  --fee-payer ~/.config/solana/provider.json --url devnet
+# 1. A config and a new provider wallet. The key file goes to
+#    ~/.config/rap/provider-wallet.json (on Windows, under your user folder),
+#    readable by you only. Back it up: it is the only way to spend what the
+#    wallet earns. The kit never prints it. The config starts with mock answers
+#    so you can try the payment flow first.
+rap-provider init --new-wallet
 
-# 2. A config. It starts with mock answers so you can try the payment flow first.
-rap-provider init --wallet "$(solana address -k ~/.config/solana/provider.json)"
-#    init points keypairPath at the Solana CLI default, ~/.config/solana/id.json.
-#    Set "keypairPath": "~/.config/solana/provider.json" in provider.json instead.
+# 2. Fund the address init printed with 0.5 devnet SOL at
+#    https://faucet.solana.com, then make its USDC token account (about
+#    0.002 SOL; it shows the cost and asks first).
+rap-provider wallet address
+rap-provider token-account
+
+#    Already have a wallet? Use rap-provider init --wallet <address> and set
+#    "keypairPath" in provider.json to its key file instead.
 
 # 3. Check the setup. This reads only; it sends and spends nothing. It opens the
 #    key file named in keypairPath to check it matches your wallet, and says which
@@ -67,9 +67,8 @@ rap-provider start
 In another terminal, make a paid call as a buyer with the example scripts in this repository (clone it, then run `npm ci && npm run build` in `packages/x402-solana` and `packages/provider-kit`). Use a second, devnet-only wallet: give it 0.5 devnet SOL at https://faucet.solana.com for fees, and devnet USDC at https://faucet.circle.com (choose Solana Devnet), which also creates its USDC token account.
 
 ```bash
-solana-keygen new --outfile ~/.config/solana/buyer.json
-solana address -k ~/.config/solana/buyer.json   # fund this address at both faucets
-BUYER_KEYPAIR_PATH=~/.config/solana/buyer.json \
+rap-provider wallet new --out ~/.config/rap/buyer.json   # fund the address it prints at both faucets
+BUYER_KEYPAIR_PATH=~/.config/rap/buyer.json \
   node packages/provider-kit/examples/paid-call.mjs http://localhost:8787 "Write a haiku about escrow"
 ```
 
@@ -92,6 +91,21 @@ then `UPSTREAM_API_KEY=... rap-provider start`. For a local model, point `baseUr
 
 To sell more than a raw model, add instructions with `"systemPrompt"` or, for long or private ones, `"systemPromptFile": "prompt.txt"` (a path next to the config). The prompt stays on your server. Its tokens are part of every call, so they are counted in the quote the buyer sees.
 
+### A model on your own GPU
+
+If the GPU behind your model also runs games, ComfyUI or other models, tell the kit, so it says "busy" before a buyer locks anything rather than taking a call that times out:
+
+```json
+"upstream": { "baseUrl": "http://localhost:11434/v1", "mock": false, "warmUp": { "onStart": true, "keepWarmMinutes": 10 } },
+"capacity": { "maxConcurrent": 1, "busyCheck": "ollama" }
+```
+
+- `maxConcurrent: 1` runs one paid call at a time. A second buyer gets `503 provider_busy` with `retry-after` and locks nothing.
+- `busyCheck: "ollama"` reads Ollama's `/api/ps` before every quote and says busy while another model is loaded on the GPU. Ollama cannot see other GPU work such as ComfyUI or a game: for that use `"busyCheck": { "url": "http://localhost:7777/gpu-free" }`, any address that answers 2xx when the GPU is free (a GPU queue's health route, or a small script of your own). A check that fails or takes over 2 seconds counts as busy.
+- `warmUp` loads the model at start and every `keepWarmMinutes` with one tiny unpaid request, skipped while a call runs or the GPU is busy. It is off unless you set it, because a loaded model holds GPU memory your other work may want.
+- Set `OLLAMA_KEEP_ALIVE` (for example `30m`) on the Ollama server so the model is not unloaded between calls, and pick a model that fits in the GPU memory left beside your other work.
+- `rap-provider doctor` times one tiny request to a model on your own machine or network and warns when it takes half of `upstream.timeoutMs` (120 s by default) or more: a cold call that slow may time out after the buyer locks.
+
 RAP's own first-party providers, the video script writer and the humaniser, are set up this way: see [examples/first-party](examples/first-party/README.md) for their configs, prices and an outline of their private instructions.
 
 ## List your provider
@@ -110,6 +124,10 @@ What `register` does, in order, and what it costs:
 1. Checks the key file is your configured wallet's, the RPC endpoint is your network, and the app serves the same network. If any is wrong it stops before sending anything.
 2. If your wallet has no registry record, sends `register_agent`. The program burns a 0.01 SOL registration fee and your wallet pays the record's rent. Run again, it does not register twice.
 3. Signs one sign-in message with your wallet (it moves no funds), sent to the sign-in service the app names, and then creates or updates your listing: name, public address, model, currency and per-token price, with your ADL document. A paused currency is listed as paused.
+
+### A public address for a provider at home
+
+A provider on your own machine (a Mac mini, a Linux or Windows box with a GPU running Ollama or LM Studio) sits behind your router. The simplest way to give it a public https address is Tailscale Funnel: `tailscale funnel --bg 8787` serves the kit's port, and only that port, at `https://<machine>.<tailnet>.ts.net`. Set that as `publicUrl`, restart, and run `rap-provider doctor`. For a `ts.net` address, doctor looks the name up in public DNS and calls it the way a buyer outside your tailnet would, checks `/.well-known/reddi-agent.json` there names your wallet and network, and fails if Funnel exposes anything other than the kit's port, such as the model server. The step-by-step guide for macOS, Windows and Linux, with a Cloudflare named tunnel as the alternative, is [docs/PROVIDER-PUBLIC-ADDRESS.md](https://github.com/nissan/reddi-agent-protocol/blob/main/docs/PROVIDER-PUBLIC-ADDRESS.md).
 
 ### Your ADL document
 
@@ -163,7 +181,7 @@ On mainnet, `register` and `update` also need `--mainnet`, so a real spend is ne
 | `price.inputPerMillion`, `price.outputPerMillion` | Decimal prices per million tokens. |
 | `price.maxOutputTokens` | The most output tokens one call may use. Default 1000. |
 | `systemPrompt`, `systemPromptFile` | Instructions placed before every request. |
-| `keypairPath` | The wallet's keypair file. Must not be readable by other users (`chmod 600`). |
+| `keypairPath` | The wallet's keypair file (the 64-number JSON array `solana-keygen` also writes). Must not be readable by other users: `rap-provider wallet protect` fixes that on any system (`chmod 600`, or on Windows an access list naming only you). |
 | `replayFile` | Where accepted escrows are remembered. Default `.rap-provider/accepted-escrows.log`. Keep it on a disk that survives restarts. |
 | `rpcUrl`, `port` | Also settable as `SOLANA_RPC_URL` and `PORT`. An RPC endpoint is required on mainnet. It must answer `getSignatureStatuses` with `searchTransactionHistory`, which is how the kit tells whether a recorded settle landed after a restart; an endpoint without transaction history leaves those settles pending. Helius does. |
 | `listing.appUrl`, `listing.capabilities` | For `register`: the app to list in, and what the listing says the provider can do. |
@@ -174,6 +192,11 @@ On mainnet, `register` and `update` also need `--mainnet`, so a real spend is ne
 | `capacity.requestsPerMinute` | Off unless set. Calls your model takes in any 60 seconds. Past it the provider answers `503 provider_busy` with `retry-after` before a buyer locks anything. Set it to a free model's rate limit. |
 | `capacity.requestsPerDay` | Off unless set. Calls your model takes in a UTC day, a cap on your model bill. Past it the provider is offline until midnight UTC. |
 | `capacity.cooldownSeconds` | Default 60. How long the provider stays busy after the model answers 429. The call that hit the 429 is refunded in full. |
+| `capacity.maxConcurrent` | Off unless set. Calls the model runs at once (per process). Past it the provider answers `503 provider_busy` (reason `concurrent_limit`, `retry-after: 5`) before a buyer locks anything. 1 suits one consumer GPU. |
+| `capacity.busyCheck` | Off unless set. `"ollama"`, or `{ "url": "...", "timeoutMs": 2000 }`. Asked before every quote; busy (reason `gpu_busy`, `retry-after: 15`) while another Ollama model holds the GPU, or the URL does not answer 2xx. See "A model on your own GPU". |
+| `capacity.busyCheckCacheSeconds` | Default 5. How long a busy-check answer is reused. |
+| `upstream.timeoutMs` | Default 120000. How long a call waits for the model. |
+| `upstream.warmUp` | Off unless set. `{ "onStart": true, "keepWarmMinutes": 10 }` loads the model with one tiny unpaid request at start and on that interval. Not for `mock` or `anthropic`. |
 | `lockBoundDelegations` | Off unless `true`. Also accepts a payer's consent given as a memo it signed in the lock transaction, which is how a phone wallet pays through a Solana Pay QR code (it signs a transaction but no separate message). Each new delegation costs one transaction read from your RPC before the lock is checked, and anyone can make the kit try one, so this spends RPC credits; the kit keeps what it read for the same transaction (up to 1,000) and remembers one not found for 5 seconds. The memo counts only for the lock its transaction made: a lock made again at the same address needs a new delegation. If the read fails the call is refused with `payment_check_unavailable` and nothing is charged. |
 | `sessions.enabled` | Devnet only for now; refused on mainnet. `false` by default: session calls are refused with `sessions_not_offered` and single calls are unchanged. Set `true` to offer sessions, and watch for log lines with `"alert": true` (`session_settle_waiting`, `session_refunded_unpaid`). |
 | `sessions.idleSeconds` | How long a session may sit without a call before the kit settles it. 30 to 3600, default 600. |
@@ -189,6 +212,7 @@ On mainnet, `register` and `update` also need `--mainnet`, so a real spend is ne
 | `budgets.maxFrontedRent` | The most rent, in SOL, you hold in reservation accounts at once (about 0.002 SOL each, returned when the slice is paid out). 0.002 to 10, default `0.05`, about 25 budgets. Past it a new budget is refused with `503 provider_budget_slots_full`; raises of slices you hold go on. |
 | `budgets.maxPayerAccountsPerDay` | How many payers' token accounts you create in a day when a payer closed its own before your payout (about 0.002 SOL each, not returned). 0 to 1000, default 3. Past it the payout is sent without one and an alert is logged (`budget_payer_account_missing`). |
 | `budgets.file` | Where your slices are remembered. Default `.rap-provider/budgets.jsonl`. Keep it on a disk that survives restarts. |
+| `cors.allowOrigins` | Off unless set. Browser pages allowed to call you, as exact origins: `["https://my-page.example"]`, or on devnet `["http://localhost:5173"]` for the starter test page. Up to 16; no wildcards or paths; plain http only for localhost, and only on devnet. A listed page may send the payment headers and read the price, the answer and the receipt headers; any other page is blocked by its browser. Agents and servers do not need it. See "Calling your provider from a web page". |
 
 ## Paid in SOL
 
@@ -253,6 +277,32 @@ Budgets are accepted on mainnet from 0.4.1 under the same rules as devnet: the b
 `spenderSignedReserve` and `budgetRequestHeaders` in `@redditech/x402-solana/budget-provider` build the agent's side.
 
 An operator can set what a budget pays for each call with `budgetCallPricing` (a handler dependency, or an option of `createServerlessProvider`), for example a launch bonus. It is told the budget's payer, mint, total and `createdSlot` as read from the chain and the call's cost, and returns `paid` (at most the cost), which is what the slice is charged and posted, and an optional `bonus` block for the receipt. If it throws, the call is refused and nothing is charged. When a priced call is refused afterwards (its receipt or its record failed), `budgetCallPricingVoided({ budget, createdSlot, requestId })` is called so the operator can undo what it set aside, and the sweep calls `onBudgetDone({ budget, createdSlot })` once a slice is settled and gone, retrying on the next sweep if it throws.
+
+## Calling your provider from a web page
+
+Browsers block a page on one site from reading answers from another unless the other site says it may (CORS). The kit says so for no page by default. To try your provider from a page in your browser, such as the starter test page on `http://localhost:5173`, list the page's origin and restart:
+
+```json
+"cors": { "allowOrigins": ["http://localhost:5173"] }
+```
+
+The page can then read your `402` offer, pay from a Budget or a lock, and read the answer and its signed receipt (`x-reddi-provider-receipt`). Listing an origin gives that page nothing it could not do from a server; it only lets a browser do it. Localhost pages are refused on mainnet, so remove them before you switch `network`.
+
+### Try it from your browser: the test page
+
+Before you go live, pay your own provider from your own wallet, the way an agent will. The kit ships a small page for it, on devnet only:
+
+1. In `provider.json` (devnet), set `"budgets": { "enabled": true }` and `"cors": { "allowOrigins": ["http://localhost:5173"] }`, register the provider (`rap-provider register`; a Budget can only pay a registered provider), and start it.
+2. In a browser wallet such as Phantom or Solflare, switch to devnet, and get a little devnet SOL (https://faucet.solana.com) and 0.30 devnet USDC (https://faucet.circle.com, Solana Devnet).
+3. In another terminal, in the same folder:
+
+```bash
+rap-provider test-page
+```
+
+It serves the page on this machine only, at `http://localhost:5173`, with your provider's address filled in (`--port 5174` for another port; list that origin instead). Connect the wallet, check the provider, open a Budget (one signature; only your provider may draw from it), ask a few things, and watch each answer arrive with its tokens, its cost and "Receipt verified". Close the Budget when you are done: one signature returns what your provider did not reserve, and your provider is paid its share after the dispute window, about an hour.
+
+The page holds no keys of yours. Your wallet signs the open and the close; a fresh spender key signs each call and lives only in that browser tab. If you close the tab with a Budget open, open the page again with the same wallet and it offers to close it. The page refuses a mainnet provider before anything is signed, and it sends every transaction to devnet itself.
 
 ## What the kit does to protect you and your buyers
 
