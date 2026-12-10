@@ -17,7 +17,7 @@ import { UpstreamError, type Upstream, type UpstreamRequest } from "@redditech/p
 import type { GatewayClient, GatewayTask } from "./gateway-client.ts";
 import { flacSeconds, mp4Seconds, wavSeconds } from "./media.ts";
 
-export type Desk = "script" | "voice" | "video" | "stitch" | "image" | "lipsync" | "music";
+export type Desk = "script" | "voice" | "video" | "stitch" | "image" | "lipsync" | "music" | "transcribe";
 
 const TASK_ID = /^t_[A-Za-z0-9_-]{16,40}$/;
 
@@ -68,6 +68,15 @@ async function billable(desk: Desk, task: GatewayTask, gateway: GatewayClient): 
     return { units: images, unit: "image", detail: { images } };
   }
   if (desk === "video" && task.kind === "image") return { units: 0, unit: "millisecond", detail: { note: "start frames are included in the clip price" } };
+  if (desk === "transcribe") {
+    // Billed by the length of the buyer's recording, which the gateway read from its own headers at start.
+    const name = pick(".txt");
+    if (!name) throw new UpstreamError("the task has no transcript file");
+    const seconds = task.input_seconds;
+    if (typeof seconds !== "number" || !(seconds > 0)) throw new UpstreamError("the task does not say how long the recording was");
+    const text = new TextDecoder().decode(await gateway.fileBytes(task.task, name));
+    return { units: Math.round(seconds * 1000), unit: "millisecond", detail: { seconds, characters: text.length }, text };
+  }
   if (desk === "music") {
     const name = pick(".flac");
     if (!name) throw new UpstreamError("the task has no FLAC file");

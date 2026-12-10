@@ -1,16 +1,18 @@
 // What each studio desk may ask rtwin1 to run. Anything not described here is refused before it is queued.
 // The rgpu runner on rtwin1 checks the job again (defence in depth), but these are the rules that matter.
 
-export const DESKS = ["script", "voice", "video", "stitch", "image", "lipsync", "music"];
+import { readInputAudio } from "./audio.js";
+
+export const DESKS = ["script", "voice", "video", "stitch", "image", "lipsync", "music", "transcribe"];
 
 const PLAIN_FILE = /^[A-Za-z0-9._-]{1,80}$/;
 const TASK_ID = /^t_[A-Za-z0-9_-]{16,40}$/;
 
 // Rough GPU minutes a task holds the card, for the daily cap. CPU kinds (speech, stitch) count 0.
-export const GPU_MINUTES = { text: 1, image: 1, video: 7, speech: 0, stitch: 0, music: 2 };
+export const GPU_MINUTES = { text: 1, image: 1, video: 7, speech: 0, stitch: 0, music: 2, transcript: 0 };
 
 // Active (queued or running) tasks one desk may hold for one Budget.
-export const ACTIVE_PER_BUDGET = { script: 1, voice: 1, video: 5, stitch: 1, image: 4, lipsync: 2, music: 2 };
+export const ACTIVE_PER_BUDGET = { script: 1, voice: 1, video: 5, stitch: 1, image: 4, lipsync: 2, music: 2, transcribe: 2 };
 
 // The image desk's sizes (each within the 1024x1024 the image workflows allow) and styles (which model).
 export const IMAGE_SIZES = { square: [1024, 1024], landscape: [1024, 576], portrait: [576, 1024] };
@@ -65,11 +67,13 @@ function consentOf(value) {
 /**
  * Checks a desk's job and returns { job, refs, consent? }: the job as rgpu will get it (refs still by task
  * id), the earlier tasks it reads (a ref may name the desks it must come from) and, for a lip-sync, the
- * buyer's consent record, which is kept with the task and never sent to the GPU. Models and sizes are
+ * buyer's consent record, which is kept with the task and never sent to the GPU, and for a transcript the
+ * buyer's recording ({ ext, type, bytes, seconds }). Models and sizes are
  * fixed here, not chosen by the caller.
  */
 export function checkJob(desk, job, env = {}) {
-  onlyKeys(job, desk === "lipsync" ? ["kind", "prompt", "params", "image_from", "audio_from", "consent"] : ["kind", "prompt", "params", "image_from"], "job");
+  const keys = { lipsync: ["kind", "prompt", "params", "image_from", "audio_from", "consent"], transcribe: ["kind", "audio"] };
+  onlyKeys(job, keys[desk] ?? ["kind", "prompt", "params", "image_from"], "job");
   const params = job.params ?? {};
   switch (desk) {
     case "script": {
@@ -157,6 +161,12 @@ export function checkJob(desk, job, env = {}) {
       if (params.bpm !== undefined) out.bpm = int(params.bpm, 60, 200, "bpm");
       if (params.seed !== undefined) out.seed = int(params.seed, 0, 2 ** 31 - 1, "seed");
       return { job: { kind: "music", model: "ace15-xl-turbo", prompt: text(job.prompt, 1000, "prompt"), params: out }, refs: [] };
+    }
+    case "transcribe": {
+      if (job.kind !== "transcript") throw new Refused("the transcribe desk runs transcript jobs only");
+      // The recording is the buyer's own upload: kept apart from the job and handed to the runner with it.
+      const input = readInputAudio(job.audio);
+      return { job: { kind: "transcript", model: "parakeet-v2", prompt: "", params: {} }, refs: [], input };
     }
     default:
       throw new Refused("unknown desk", 403);

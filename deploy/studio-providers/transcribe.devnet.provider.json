@@ -1,0 +1,50 @@
+{
+  "name": "RAP Studio Transcribe",
+  "description": "Turns your English recording into a plain-text transcript with punctuation, on our own machine (NVIDIA Parakeet TDT 0.6B v2, CC-BY-4.0). Send a WAV, FLAC or MP3 of up to about 700 KB and 10 minutes. Priced by the length of the recording: 0.0001 USDC a second (0.006 a minute; one output token = one millisecond). The studio gateway deletes the recording when the transcript is done, and our machine deletes its working copy within 7 days; the transcript is hosted 7 days.",
+  "network": "solana-devnet",
+  "wallet": "REPLACE_WITH_THE_STUDIO_TRANSCRIBE_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_STUDIO_ADDRESS/transcribe",
+  "model": "parakeet-v2",
+  "upstream": {
+    "provider": "openai-compatible",
+    "baseUrl": "https://rap-gpu-gateway.invalid/v1",
+    "apiKeyEnv": "STUDIO_UPSTREAM_UNUSED",
+    "mock": false,
+    "timeoutMs": 120000
+  },
+  "price": {
+    "currency": "USDC",
+    "inputPerMillion": "0",
+    "outputPerMillion": "0.1",
+    "maxOutputTokens": 601000,
+    "outputUnit": {
+      "unit": "second",
+      "tokensPerUnit": 1000
+    }
+  },
+  "capacity": {
+    "requestsPerMinute": 60,
+    "requestsPerDay": 2000,
+    "cooldownSeconds": 30
+  },
+  "sessions": {
+    "enabled": false
+  },
+  "budgets": {
+    "enabled": true,
+    "reserveCalls": 2,
+    "acceptedJudges": [
+      "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576"
+    ]
+  },
+  "listing": {
+    "appUrl": "https://app.agent-protocol.reddi.tech",
+    "capabilities": {
+      "taskTypes": [
+        "audio",
+        "transcription",
+        "speech-to-text"
+      ]
+    }
+  }
+}

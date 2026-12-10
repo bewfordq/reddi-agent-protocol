@@ -12,6 +12,8 @@ export const FILE_TTL_S = 7 * 24 * 3600;
 const MAX_FILE_BYTES = 25 * 1024 * 1024; // the KV value limit
 const MAX_FILES_PER_TASK = 4;
 const MAX_BODY_BYTES = 64 * 1024;
+// A new task may carry a buyer's recording (Transcribe): about 1 MB of audio, base64-encoded.
+const MAX_TASK_BODY_BYTES = 1_400_000;
 const CLAIM_TIMEOUT_MS = 15 * 60 * 1000;
 const KEEP_TASK_MS = 8 * 24 * 3600 * 1000;
 // A lip-sync's consent record outlives its task and files: kept 90 days as the evidence of who agreed.
@@ -46,6 +48,14 @@ function newTaskId() {
   return "t_" + btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+const inputKey = (task) => `input:${task.id}/${task.input.file}`;
+
+function toBase64(bytes) {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
+
 /** What a desk sees of a task. */
 function view(task) {
   return {
@@ -59,6 +69,7 @@ function view(task) {
     eta_s: task.eta_s ?? null,
     error: task.error || "",
     files: task.status === "ready" ? task.files : {},
+    ...(task.input ? { input_seconds: task.input.seconds } : {}),
     created: task.created,
     finished: task.finished || null,
   };
@@ -115,7 +126,7 @@ export class Gateway {
     const extra = Object.keys(body).filter((k) => !["budget", "job"].includes(k));
     if (extra.length) throw new Refused(`not allowed: ${extra.join(", ")}`);
     if (typeof body.budget !== "string" || !BUDGET.test(body.budget)) throw new Refused("budget must be a Budget address");
-    const { job, refs, consent } = checkJob(desk, body.job, this.env);
+    const { job, refs, consent, input } = checkJob(desk, body.job, this.env);
 
     const all = await this.tasks();
     for (const ref of refs) {
@@ -146,11 +157,14 @@ export class Gateway {
       job,
       refs: refs.map((r) => r.task),
       ...(consent ? { consent: { ...consent, at: new Date(this.now()).toISOString() } } : {}),
+      ...(input ? { input: { file: `input.${input.ext}`, type: input.type, bytes: input.bytes.byteLength, seconds: input.seconds } } : {}),
       gpu_min: gpu,
       status: "queued",
       files: {},
       created: new Date(this.now()).toISOString(),
     };
+    // The recording waits in file storage (task records are small) until the runner takes it.
+    if (input) await this.files.put(inputKey(task), input.bytes, { expirationTtl: FILE_TTL_S });
     await this.save(task);
     return view(task);
   }
@@ -166,6 +180,7 @@ export class Gateway {
     if (task.status === "queued") {
       task.status = "cancelled";
       task.finished = new Date(this.now()).toISOString();
+      if (task.input) await this.files.delete(inputKey(task));
       await this.save(task);
     } else if (ACTIVE.has(task.status)) {
       task.cancel_requested = true; // the runner sees it in its next report's reply
@@ -254,7 +269,19 @@ export class Gateway {
       task.status = "claimed";
       task.claimed_at = new Date(nowMs).toISOString();
       await this.save(task);
-      return { task: task.id, job: resolveRefs(task.job, (id) => byId.get(id).rgpu_job) };
+      const job = resolveRefs(task.job, (id) => byId.get(id).rgpu_job);
+      if (task.input) {
+        const bytes = await this.files.get(inputKey(task), { type: "arrayBuffer" });
+        if (!bytes) {
+          task.status = "failed";
+          task.error = "the recording is no longer stored";
+          task.finished = new Date(nowMs).toISOString();
+          await this.save(task);
+          continue;
+        }
+        job.audio = toBase64(new Uint8Array(bytes));
+      }
+      return { task: task.id, job };
     }
     return null;
   }
@@ -284,6 +311,8 @@ export class Gateway {
       task.status = state.status;
       task.error = typeof state.error === "string" ? state.error.slice(0, 300) : "";
       task.finished = new Date(this.now()).toISOString();
+      // A buyer's recording is kept only until its task ends.
+      if (task.input) await this.files.delete(inputKey(task));
     }
     await this.save(task);
     return { ok: true, cancel: Boolean(task.cancel_requested) };
@@ -295,7 +324,7 @@ export class Gateway {
     if (!PLAIN_FILE.test(file)) throw new Refused("bad file name");
     if (bytes.byteLength === 0 || bytes.byteLength > MAX_FILE_BYTES) throw new Refused("file is empty or larger than 25 MB", 413);
     if (!task.files[file] && Object.keys(task.files).length >= MAX_FILES_PER_TASK) throw new Refused("too many files", 413);
-    const allowed = ["video/mp4", "image/png", "audio/wav", "audio/flac", "text/markdown; charset=utf-8"];
+    const allowed = ["video/mp4", "image/png", "audio/wav", "audio/flac", "text/markdown; charset=utf-8", "text/plain; charset=utf-8"];
     const contentType = allowed.includes(type) ? type : "application/octet-stream";
     const sha256 = await sha256hex(bytes);
     await this.files.put(`${task.id}/${file}`, bytes, { expirationTtl: FILE_TTL_S });
@@ -359,10 +388,11 @@ export class Gateway {
   }
 
   async handleDesk(request, method, path, rest) {
+    const limit = method === "POST" && rest.length === 0 ? MAX_TASK_BODY_BYTES : MAX_BODY_BYTES;
     const length = Number(request.headers.get("content-length") || 0);
-    if (length > MAX_BODY_BYTES) throw new Refused("request body too large", 413);
+    if (length > limit) throw new Refused("request body too large", 413);
     const bodyBytes = method === "POST" ? await request.arrayBuffer() : new ArrayBuffer(0);
-    if (bodyBytes.byteLength > MAX_BODY_BYTES) throw new Refused("request body too large", 413);
+    if (bodyBytes.byteLength > limit) throw new Refused("request body too large", 413);
     const { desk, nonce } = await verifyDesk(request.headers, { method, path, bodyBytes, secrets: deskSecrets(this.env), now: this.now() / 1000 });
     await this.useNonce(nonce);
     await this.rateLimit(desk);
