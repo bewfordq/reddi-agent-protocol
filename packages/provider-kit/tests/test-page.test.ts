@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, createPrivateKey, sign as edSign } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { signReddiReceiptV2, type ReddiReceiptV2 } from "@redditech/agent-protocol/receipt-v2";
@@ -144,7 +144,7 @@ test("the test page server serves the page on loopback with a CSP, and nothing o
     assert.equal(page.status, 200);
     assert.equal(page.headers.get("content-type"), "text/html; charset=utf-8");
     assert.equal(page.headers.get("content-security-policy"), TEST_PAGE_CSP);
-    assert.equal((await fetch(`${base}/..%2F${outside.split("/").pop()}%2Fsecret.txt`)).status, 404);
+    assert.equal((await fetch(`${base}/..%2F${basename(outside)}%2Fsecret.txt`)).status, 404);
     assert.equal((await fetch(`${base}/nope.js`)).status, 404);
     assert.equal((await fetch(`${base}/`, { method: "POST" })).status, 405);
   } finally {
