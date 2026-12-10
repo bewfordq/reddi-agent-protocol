@@ -9,9 +9,10 @@
  *   rap-provider status [--config provider.json]
  *   rap-provider adl [--config provider.json] [--json]
  *   rap-provider agent-registry register|update|status [--config provider.json] [--dry-run] [--mainnet]
+ *   rap-provider test-page [--config provider.json] [--port 5173]
  */
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PublicKey } from "@solana/web3.js";
 import { createProviderChain, type ProviderChain } from "./chain.js";
@@ -25,6 +26,7 @@ import { AGENT_REGISTRY_MIN_LAMPORTS, createAgentRegistryClient, type AgentRegis
 import { AGENT_REGISTRATION_PATH, checkAgentRegistryLink } from "@redditech/agent-protocol/solana-agent-registry";
 import { loadProviderKey } from "./keys.js";
 import { startProvider } from "./server.js";
+import { DEFAULT_TEST_PAGE_PORT, serveTestPage, TEST_PAGE_DIR, testPageAdvice } from "./test-page.js";
 
 const HELP = `rap-provider: run your own paid provider on Reddi Agent Protocol
 
@@ -44,6 +46,10 @@ Commands
            this wallet and record the asset in the config, so the ADL and the
            registry point at each other. update fixes a record that drifted;
            status checks the link. About 0.01 SOL; nothing is sent twice.
+  test-page Serve the starter test page on this machine (devnet only): your
+           browser wallet opens a devnet Budget, pays your provider and checks
+           each receipt. Needs budgets.enabled and the page's address in
+           cors.allowOrigins.
 
 Options
   --config <file>    Config file. Default: provider.json
@@ -54,6 +60,7 @@ Options
   --dry-run          With register or agent-registry: print what would be sent
                      and send nothing.
   --mainnet          With agent-registry on mainnet: confirm it may spend SOL.
+  --port <number>    With test-page: the port to serve it on. Default: 5173
 
 Environment
   SOLANA_RPC_URL             RPC endpoint. Required on mainnet.
@@ -159,6 +166,41 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
     const { terms } = config;
     io.out(`${config.name} is listening on :${config.port} (${config.network}). ${terms.price.inputPerMillion} in / ${terms.price.outputPerMillion} out ${terms.price.currency} per million tokens.${config.upstream.mock ? " Mock answers are ON." : ""}`);
     const stop = () => void started.close().then(() => process.exit(0));
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    return new Promise<number>(() => undefined);
+  }
+
+  if (command === "test-page") {
+    const port = Number(option(args, "--port") ?? DEFAULT_TEST_PAGE_PORT);
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
+      io.err("--port must be a port number.");
+      return 1;
+    }
+    const path = option(args, "--config") ?? DEFAULT_CONFIG_FILE;
+    const config = existsSync(path) ? loadConfig(args, io) : undefined;
+    if (existsSync(path) && !config) return 1;
+    const origin = `http://localhost:${port}`;
+    const advice = testPageAdvice(config, origin);
+    if (!advice.ok) {
+      io.err(advice.lines.join("\n"));
+      return 1;
+    }
+    if (!existsSync(join(TEST_PAGE_DIR, "index.html"))) {
+      io.err("The test page is not built in this install. Run npm run build in packages/provider-kit, or reinstall @redditech/provider-kit.");
+      return 1;
+    }
+    let server: import("node:http").Server;
+    try {
+      server = await serveTestPage({ port });
+    } catch (error) {
+      io.err(`The test page cannot listen on port ${port}: ${error instanceof Error ? error.message : String(error)}. Try --port 5174 (and list http://localhost:5174 in cors.allowOrigins).`);
+      return 1;
+    }
+    for (const line of advice.lines) io.out(line);
+    const query = config ? `?provider=${encodeURIComponent(config.publicUrl)}` : "";
+    io.out(`Test page: ${origin}/${query}\nDevnet only. Open it in the browser with your wallet. Ctrl+C to stop.`);
+    const stop = () => server.close(() => process.exit(0));
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
     return new Promise<number>(() => undefined);
