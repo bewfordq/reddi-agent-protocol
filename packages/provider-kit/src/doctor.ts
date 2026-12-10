@@ -1,6 +1,8 @@
 /**
- * `rap-provider doctor`: a read-only preflight. It sends nothing and spends
- * nothing. Each line says what was checked and, when it failed, what to do.
+ * `rap-provider doctor`: a read-only preflight. It sends nothing on chain and
+ * spends nothing. For a model you run yourself it sends one tiny request to
+ * time a cold start. Each line says what was checked and, when it failed,
+ * what to do.
  */
 import { accessSync, constants, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -12,6 +14,8 @@ import { isSolTerms, SOLANA_CLI_DEFAULT_KEY, type ProviderConfig } from "./confi
 import type { ProviderKeyResult } from "./keys.js";
 import { agentAddress, readAgentRecord } from "./registry.js";
 import { ADL_PATH, maxPerCall, providerAdlText } from "./adl.js";
+import { createBusyProbe, loadedOllamaModels, ollamaRoot } from "./busy.js";
+import type { Upstream } from "./upstream.js";
 
 export type CheckStatus = "pass" | "warn" | "fail";
 export interface DoctorCheck {
@@ -28,7 +32,7 @@ export const WALLET_MIN_LAMPORTS = 10_000_000n;
 const RENT_EXEMPT_EMPTY_LAMPORTS = 890_880n;
 const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 
-type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number }>;
+type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json?(): Promise<unknown> }>;
 
 export interface DoctorInput {
   config: ProviderConfig;
@@ -39,6 +43,33 @@ export interface DoctorInput {
   anthropicFetch?: typeof fetch;
   /** True when the directory can be written. Defaults to a real check. */
   canWrite?: (directory: string) => boolean;
+  /** The model client for the cold-start check. Defaults to the one `start` uses. */
+  upstream?: Upstream;
+  /** Milliseconds, for timing the cold-start check. */
+  clock?: () => number;
+}
+
+/** A cold call that takes this share of `upstream.timeoutMs` or more is too close to the limit. */
+export const COLD_START_WARN_SHARE = 0.5;
+
+/**
+ * A model on this machine or the operator's own network (where timing it costs
+ * nothing): plain http, a private or tailnet address, or a .local / .ts.net name.
+ */
+export function ownModelServer(baseUrl: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    return false;
+  }
+  if (url.protocol === "http:") return true;
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host === "::1" || host.endsWith(".local") || host.endsWith(".ts.net")) return true;
+  const ip = host.split(".").map(Number);
+  if (ip.length !== 4 || ip.some((n) => !Number.isInteger(n))) return false;
+  const [a, b] = ip;
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127);
 }
 
 const sol = (lamports: bigint) => `${(Number(lamports) / 1e9).toFixed(4)} SOL`;
@@ -202,6 +233,19 @@ export async function runDoctor(input: DoctorInput): Promise<{ ok: boolean; chec
     }
   }
 
+  if (config.busyCheck) {
+    const answer = await createBusyProbe(config.busyCheck, { fetchImpl: fetchImpl as never }).check(0);
+    const what = config.busyCheck.kind === "ollama" ? "Ollama's loaded models" : config.busyCheck.url;
+    add(answer.busy
+      ? { name: "Busy check", status: "warn", detail: `busy now (${answer.detail}), so buyers are told to come back later`, fix: `Free the GPU, or check ${what} answers as you expect.` }
+      : { name: "Busy check", status: "pass", detail: `free now, asked before every quote (${what})` });
+  }
+
+  const u = config.upstream;
+  if (!u.mock && u.provider === "openai-compatible" && u.baseUrl && ownModelServer(u.baseUrl)) {
+    add(await coldStartCheck(config, input, fetchImpl));
+  }
+
   const host = new URL(config.publicUrl).hostname;
   const local = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
   if (local) {
@@ -224,6 +268,47 @@ export async function runDoctor(input: DoctorInput): Promise<{ ok: boolean; chec
 
   return done();
 }
+
+/**
+ * Times one tiny request to the model. With Ollama it says whether the model
+ * was already loaded, since a warm answer says nothing about a cold one.
+ */
+async function coldStartCheck(config: ProviderConfig, input: DoctorInput, fetchImpl: FetchLike): Promise<DoctorCheck> {
+  const u = config.upstream;
+  const clock = input.clock ?? Date.now;
+  const limit = u.timeoutMs;
+  let wasLoaded: boolean | undefined;
+  if (config.busyCheck?.kind === "ollama") {
+    try {
+      const response = await fetchImpl(`${ollamaRoot(u.baseUrl!)}/api/ps`, { method: "GET", signal: AbortSignal.timeout(5_000) });
+      if (response.ok && response.json) {
+        const ours = (n: string) => (n.includes(":") ? n : `${n}:latest`);
+        wasLoaded = loadedOllamaModels(await response.json()).some((n) => ours(n) === ours(u.model));
+      }
+    } catch {
+      // Unknown: timed as it comes.
+    }
+  }
+  const upstream = input.upstream ?? (await import("./server.js")).upstreamFor(config);
+  const started = clock();
+  try {
+    await upstream.createChatCompletion({ model: u.model, messages: [{ role: "user", content: "Hi" }], max_tokens: 1 });
+  } catch {
+    const ms = clock() - started;
+    return ms >= limit * 0.95
+      ? { name: "Cold start", status: "warn", detail: `the model did not answer within upstream.timeoutMs (${secs(limit)})`, fix: COLD_FIX }
+      : { name: "Cold start", status: "warn", detail: "a one-token request to the model failed", fix: "Check the model server is running and upstream.model names a model it has." };
+  }
+  const ms = clock() - started;
+  const timed = `${secs(ms)} for a one-token answer${wasLoaded === true ? " (the model was already loaded, so this is a warm time)" : wasLoaded === false ? " (the model was not loaded, so this includes loading it)" : ""}`;
+  if (ms >= limit * COLD_START_WARN_SHARE) {
+    return { name: "Cold start", status: "warn", detail: `${timed}, near the ${secs(limit)} upstream.timeoutMs: a paid call on a cold model may time out after the buyer locks`, fix: COLD_FIX };
+  }
+  return { name: "Cold start", status: "pass", detail: `${timed}, well inside the ${secs(limit)} upstream.timeoutMs${wasLoaded === true && !u.warmUp ? ". Run doctor with the model unloaded to time a cold start" : ""}` };
+}
+
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const COLD_FIX = 'Turn on upstream.warmUp ({ "onStart": true, "keepWarmMinutes": 10 }), set OLLAMA_KEEP_ALIVE (for example 30m) so the model stays loaded, pick a smaller model, or raise upstream.timeoutMs.';
 
 const MARK: Record<CheckStatus, string> = { pass: "ok  ", warn: "warn", fail: "FAIL" };
 

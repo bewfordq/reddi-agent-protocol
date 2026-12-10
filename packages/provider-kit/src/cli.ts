@@ -32,7 +32,7 @@ const HELP = `rap-provider: run your own paid provider on Reddi Agent Protocol
 
 Commands
   init     Write a starting provider.json (devnet, USDC, mock answers).
-  doctor   Check the setup without sending or spending anything.
+  doctor   Check the setup without spending anything (sends nothing on chain).
   start    Serve the paid endpoint.
   register Put the provider in the on-chain registry and list it in the app
            with its per-token price. Run it again to update the listing.

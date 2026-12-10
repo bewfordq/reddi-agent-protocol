@@ -79,8 +79,9 @@ import type { ProviderChain } from "./chain.js";
 import { MemoryPendingSettleStore, type PendingCallSettle, type PendingSettleStore } from "./pending.js";
 import { isSolTerms, MAX_BODY_BYTES, type ProviderConfig, type ProviderTerms } from "./config.js";
 import { ADL_PATH, AGENT_REGISTRATION_PATH, budgetTerms, providerAdlText, providerAgentRegistration } from "./adl.js";
-import { UpstreamError, type Upstream, type UpstreamMessage } from "./upstream.js";
-import { BUSY_MESSAGES, Capacity, type CapacityCheck } from "./capacity.js";
+import { UpstreamError, type Upstream, type UpstreamMessage, type UpstreamRequest } from "./upstream.js";
+import { BUSY_MESSAGES, Capacity, CONCURRENT_RETRY_SECONDS, ConcurrencyGate, GPU_BUSY_RETRY_SECONDS, type CapacityCheck } from "./capacity.js";
+import { createBusyProbe, type BusyProbe } from "./busy.js";
 import { MemoryHeldAnswerStore, MemoryLockLease, type HeldAnswerStore, type HeldCall, type LockLease } from "./state.js";
 import { BUDGET_PAYMENT_HEADER, budgetLeaseKey, budgetSweepKey, createBudgetDesk, MemoryBudgetSliceStore, type BudgetSliceStore } from "./budgets.js";
 import { reservationAddress } from "@redditech/x402-solana/budget";
@@ -172,6 +173,8 @@ export interface ProviderDeps {
   pendingSettles?: PendingSettleStore;
   /** How many calls the model takes. In memory, from the config's limits, when not given. */
   capacity?: Capacity;
+  /** Whether the GPU is free, asked before every quote. Built from `config.busyCheck` when not given. */
+  busyProbe?: BusyProbe;
   /** One request at a time per lock. In memory when not given; shared by every instance when several serve one provider. */
   lease?: LockLease;
   /** Answers waiting for their settle. In memory when not given; shared by every instance when several serve one provider. */
@@ -273,6 +276,8 @@ export type ProviderHandler = ((request: Request) => Promise<Response>) & {
   settleDueSessions(): Promise<{ status: string }[]>;
   /** Posts, closes and pays out budget slices that are due. Empty when budgets are off. */
   settleDueBudgets(): Promise<{ budget: string; status: string }[]>;
+  /** Loads the model with one tiny unpaid request (`upstream.warmUp`). Skipped while a call runs or the GPU is busy. */
+  warmUp(): Promise<{ warmed: boolean; ms?: number; reason?: string }>;
 };
 
 export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps): ProviderHandler {
@@ -488,10 +493,62 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
   const limits = deps.capacity ?? new Capacity(config.capacity);
   // A capacity store that cannot be read counts as busy for a moment: fail closed, nothing is taken.
   const unknownCapacity: CapacityCheck = { ok: false, reason: "cooling_down", retryAfterSeconds: 10 };
+  // Calls on the model now. A slot is taken with the rate limits and given back when the model answers.
+  const gate = new ConcurrencyGate(config.capacity.maxConcurrent);
+  const concurrentBusy: CapacityCheck = { ok: false, reason: "concurrent_limit", retryAfterSeconds: CONCURRENT_RETRY_SECONDS };
+  const probe = deps.busyProbe ?? (config.busyCheck ? createBusyProbe(config.busyCheck) : undefined);
+  const gpuFree = async (at: number): Promise<CapacityCheck> => {
+    if (!probe) return { ok: true };
+    // A check that throws counts as busy: nothing is offered on a GPU that cannot be seen.
+    const answer = await probe.check(at).catch(() => ({ busy: true as const, detail: "the busy check failed" }));
+    return answer.busy ? { ok: false, reason: "gpu_busy", retryAfterSeconds: GPU_BUSY_RETRY_SECONDS } : { ok: true };
+  };
   const capacity = {
-    check: (at: number) => limits.check(at).catch(() => unknownCapacity),
-    take: (at: number) => limits.take(at).catch(() => unknownCapacity),
+    /** Before a quote or a lock: a free slot, a free GPU, and room in the rate limits. Takes nothing. */
+    check: async (at: number): Promise<CapacityCheck> => {
+      if (gate.full) return concurrentBusy;
+      const gpu = await gpuFree(at);
+      if (!gpu.ok) return gpu;
+      return limits.check(at).catch(() => unknownCapacity);
+    },
+    /** Right before the model runs. A slot taken here is given back by `callModel`. */
+    take: async (at: number): Promise<CapacityCheck> => {
+      if (!gate.enter()) return concurrentBusy;
+      const taken = await limits.take(at).catch(() => unknownCapacity);
+      if (!taken.ok) gate.leave();
+      return taken;
+    },
     coolDown: (at: number) => limits.coolDown(at),
+  };
+  /** Runs the model for a call that took a slot with `capacity.take`, and gives the slot back. */
+  const callModel = async (request: UpstreamRequest): Promise<Record<string, unknown>> => {
+    try {
+      return await deps.upstream.createChatCompletion(request);
+    } finally {
+      gate.leave();
+    }
+  };
+  /**
+   * One tiny unpaid request that loads the model, for `upstream.warmUp`.
+   * Skipped while a call runs or the GPU is busy; holds a slot while it runs,
+   * so a buyer arriving during a cold load hears "busy" rather than waiting.
+   */
+  const warmUp = async (): Promise<{ warmed: boolean; ms?: number; reason?: string }> => {
+    if (config.upstream.mock) return { warmed: false, reason: "mock" };
+    if (gate.inFlight > 0) return { warmed: false, reason: "call_in_flight" };
+    const gpu = await gpuFree(nowMs());
+    if (!gpu.ok) return { warmed: false, reason: "gpu_busy" };
+    if (!gate.enter()) return { warmed: false, reason: "call_in_flight" };
+    const started = Date.now();
+    try {
+      await callModel({ model: config.upstream.model, messages: [{ role: "user", content: "Hi" }], max_tokens: 1 });
+      const ms = Date.now() - started;
+      log({ event: "model_warmed", ms });
+      return { warmed: true, ms };
+    } catch (error) {
+      log({ event: "warm_up_failed", detail: error instanceof Error ? error.message : "unknown" });
+      return { warmed: false, reason: "upstream_failed" };
+    }
   };
   const busy = (v: Exclude<CapacityCheck, { ok: true }>, message: string, extra: Record<string, unknown> = {}) =>
     refuse(503, "provider_busy", `${BUSY_MESSAGES[v.reason]} ${message}`, { charged: false, busy: { reason: v.reason, retryAfterSeconds: v.retryAfterSeconds }, ...extra }, { "retry-after": String(v.retryAfterSeconds) });
@@ -638,7 +695,7 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     }
     let upstream: Record<string, unknown>;
     try {
-      upstream = await deps.upstream.createChatCompletion({ model: config.upstream.model, messages: c.upstreamMessages, ...(c.temperature === undefined ? {} : { temperature: c.temperature }), max_tokens: c.worstCase.outputTokens });
+      upstream = await callModel({ model: config.upstream.model, messages: c.upstreamMessages, ...(c.temperature === undefined ? {} : { temperature: c.temperature }), max_tokens: c.worstCase.outputTokens });
     } catch (error) {
       await noteUpstreamFailure(error);
       ledger.release(reservation);
@@ -751,7 +808,7 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
       if (!taken.ok) return busy(taken, `Nothing was charged; call ${sequence} can be sent again in ${taken.retryAfterSeconds} seconds.`);
       let upstream: Record<string, unknown>;
       try {
-        upstream = await deps.upstream.createChatCompletion({ model: config.upstream.model, messages: c.upstreamMessages, ...(c.temperature === undefined ? {} : { temperature: c.temperature }), max_tokens: c.worstCase.outputTokens });
+        upstream = await callModel({ model: config.upstream.model, messages: c.upstreamMessages, ...(c.temperature === undefined ? {} : { temperature: c.temperature }), max_tokens: c.worstCase.outputTokens });
       } catch (error) {
         await noteUpstreamFailure(error);
         log({ event: "upstream_failed", requestId, budget: slice.budget, sequence, detail: error instanceof Error ? error.message : "unknown" });
@@ -1223,7 +1280,7 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
 
     let upstream: Record<string, unknown>;
     try {
-      upstream = await deps.upstream.createChatCompletion({ model: config.upstream.model, messages: upstreamMessages, ...(temperature === undefined ? {} : { temperature }), max_tokens: outputTokens });
+      upstream = await callModel({ model: config.upstream.model, messages: upstreamMessages, ...(temperature === undefined ? {} : { temperature }), max_tokens: outputTokens });
     } catch (error) {
       await noteUpstreamFailure(error);
       // No work was delivered, so the provider gives the whole lock back.
@@ -1477,5 +1534,5 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     return refuse(404, "not_found", "No such route.");
   }
   const settleDueBudgets = async () => (budgetDesk ? budgetDesk.settleDue() : []);
-  return Object.assign(handle, { settleDueSessions, settleDueBudgets });
+  return Object.assign(handle, { settleDueSessions, settleDueBudgets, warmUp });
 }
