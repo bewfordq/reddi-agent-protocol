@@ -17,7 +17,7 @@ import { UpstreamError, type Upstream, type UpstreamRequest } from "@redditech/p
 import type { GatewayClient, GatewayTask } from "./gateway-client.ts";
 import { mp4Seconds, wavSeconds } from "./media.ts";
 
-export type Desk = "script" | "voice" | "video" | "stitch" | "image";
+export type Desk = "script" | "voice" | "video" | "stitch" | "image" | "lipsync";
 
 const TASK_ID = /^t_[A-Za-z0-9_-]{16,40}$/;
 

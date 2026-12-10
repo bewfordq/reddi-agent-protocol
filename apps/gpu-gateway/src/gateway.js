@@ -14,6 +14,8 @@ const MAX_FILES_PER_TASK = 4;
 const MAX_BODY_BYTES = 64 * 1024;
 const CLAIM_TIMEOUT_MS = 15 * 60 * 1000;
 const KEEP_TASK_MS = 8 * 24 * 3600 * 1000;
+// A lip-sync's consent record outlives its task and files: kept 90 days as the evidence of who agreed.
+export const KEEP_CONSENT_MS = 90 * 24 * 3600 * 1000;
 const BUDGET = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const ACTIVE = new Set(["queued", "claimed", "running"]);
 const DONE_BAD = new Set(["failed", "refused", "cancelled"]);
@@ -113,12 +115,13 @@ export class Gateway {
     const extra = Object.keys(body).filter((k) => !["budget", "job"].includes(k));
     if (extra.length) throw new Refused(`not allowed: ${extra.join(", ")}`);
     if (typeof body.budget !== "string" || !BUDGET.test(body.budget)) throw new Refused("budget must be a Budget address");
-    const { job, refs } = checkJob(desk, body.job, this.env);
+    const { job, refs, consent } = checkJob(desk, body.job, this.env);
 
     const all = await this.tasks();
     for (const ref of refs) {
       const source = all.find((t) => t.id === ref.task);
       if (!source || source.budget !== body.budget) throw new Refused(`no task ${ref.task} in this Budget`, 404);
+      if (ref.desks && !ref.desks.includes(source.desk)) throw new Refused(`task ${ref.task} must come from the ${ref.desks.join(" or ")} desk`);
       if (DONE_BAD.has(source.status)) throw new Refused(`task ${ref.task} did not finish: ${source.status}`, 409);
     }
     const active = all.filter((t) => ACTIVE.has(t.status));
@@ -142,6 +145,7 @@ export class Gateway {
       budget: body.budget,
       job,
       refs: refs.map((r) => r.task),
+      ...(consent ? { consent: { ...consent, at: new Date(this.now()).toISOString() } } : {}),
       gpu_min: gpu,
       status: "queued",
       files: {},
@@ -227,6 +231,10 @@ export class Gateway {
         await this.save(task);
       }
       if (!ACTIVE.has(task.status) && nowMs - Date.parse(task.created) > KEEP_TASK_MS) {
+        if (task.consent) {
+          const record = { task: task.id, desk: task.desk, budget: task.budget, refs: task.refs, status: task.status, consent: task.consent };
+          await this.store.put(`consent:${task.id}`, record);
+        }
         await this.store.delete(`task:${task.id}`);
         task.pruned = true;
       }
@@ -379,9 +387,19 @@ export class Gateway {
     return json(404, { error: "not found" });
   }
 
-  /** Drops expired nonces and rate counters (run from the alarm). */
+  /** A lip-sync's consent record, from its task while that is kept and after that for 90 days. */
+  async consentRecord(id) {
+    const task = await this.getTask(id);
+    if (task?.consent) return { task: task.id, desk: task.desk, budget: task.budget, refs: task.refs, status: task.status, consent: task.consent };
+    return (await this.store.get(`consent:${id}`)) || null;
+  }
+
+  /** Drops expired nonces, rate counters and consent records older than 90 days (run from the alarm). */
   async sweep() {
     const nowMs = this.now();
+    for (const [key, record] of await this.store.list({ prefix: "consent:" })) {
+      if (nowMs - Date.parse(record.consent.at) > KEEP_CONSENT_MS) await this.store.delete(key);
+    }
     for (const [key, expires] of await this.store.list({ prefix: "nonce:" })) if (expires < nowMs) await this.store.delete(key);
     const minute = Math.floor(nowMs / 60_000);
     for (const key of (await this.store.list({ prefix: "rate:" })).keys()) if (Number(key.split(":")[2]) < minute - 1) await this.store.delete(key);

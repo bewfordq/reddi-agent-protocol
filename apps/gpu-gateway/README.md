@@ -16,7 +16,7 @@ and one KV namespace (files, kept 7 days, the hosting period in the studio quote
 
 | Caller | Auth | Routes |
 | --- | --- | --- |
-| Studio desks (script, voice, video, stitch, image) | HMAC-SHA256 per desk over timestamp, nonce, method, path and body hash (`src/auth.js`); 60 s clock window; each nonce once | `POST /v1/tasks`, `GET /v1/tasks/ID`, `POST /v1/tasks/ID/cancel`, `POST /v1/tasks/ID/collected` (true once, so a desk bills a task once), `POST /v1/tasks/ID/link`, `GET /v1/tasks/ID/files/NAME` |
+| Studio desks (script, voice, video, stitch, image, lipsync) | HMAC-SHA256 per desk over timestamp, nonce, method, path and body hash (`src/auth.js`); 60 s clock window; each nonce once | `POST /v1/tasks`, `GET /v1/tasks/ID`, `POST /v1/tasks/ID/cancel`, `POST /v1/tasks/ID/collected` (true once, so a desk bills a task once), `POST /v1/tasks/ID/link`, `GET /v1/tasks/ID/files/NAME` |
 | rgpu runner on rtwin1 | `Authorization: Bearer RUNNER_TOKEN` | `GET /v1/runner/next`, `POST /v1/runner/tasks/ID`, `PUT /v1/runner/tasks/ID/files/NAME` |
 | Anyone with a link | HMAC-signed link, expires (at most 7 days) | `GET /f/TASK/FILE?e=&s=` |
 | Anyone | none | `GET /health` (`ok`, `paused`, `runner_online`) |
@@ -27,9 +27,12 @@ and one KV namespace (files, kept 7 days, the hosting period in the studio quote
   (qwen3), voice = Kokoro speech, video = z-image-turbo still at 832x480 then wan22-i2v-14b clips of at most
   5 s, stitch = ffmpeg with fixed settings, image = z-image-turbo ("realistic") or flux2-klein-4b
   ("painterly") at 1024x1024, 1024x576 or 576x1024. Prompts up to 4,000 characters (script), 2,000 (voice),
-  1,500 (video, image). Unknown keys are refused.
-- Inputs are earlier tasks of the same Budget, by task id and plain file name. Never a URL.
-- Active tasks per desk per Budget: script 1, voice 1, video 5, stitch 1, image 4.
+  1,500 (video, image), lipsync = wan22-s2v-14b, at most 77 frames (4.8 s), animating a frame from the
+  image or video desk with speech from the voice desk, and only with a consent record (`subject` synthetic,
+  self or licensed + a statement), kept with the task and for 90 days after it, never sent to rtwin1. Unknown keys are refused.
+- Inputs are earlier tasks of the same Budget, by task id and plain file name. Never a URL. A lip-sync's
+  inputs must also come from the named desks.
+- Active tasks per desk per Budget: script 1, voice 1, video 5, stitch 1, image 4, lipsync 2.
 - GPU queue at most `MAX_QUEUED_GPU_TASKS` (6); `DAILY_GPU_MINUTES` (120) estimated GPU minutes per UTC day.
 - `DESK_REQUESTS_PER_MINUTE` (30) per desk. Desk bodies up to 64 KB; files up to 25 MB, 4 per task.
 - `GATEWAY_PAUSED = "true"` refuses new tasks and hands the runner nothing (kill switch).
@@ -43,7 +46,7 @@ anything here, so no GPU time is spent for an unpaid call. This Worker never see
 cd apps/gpu-gateway
 npx wrangler@4 login
 npx wrangler@4 kv namespace create rap-gpu-gateway-files   # paste the id into wrangler.toml
-for s in RUNNER_TOKEN LINK_SECRET DESK_SECRET_SCRIPT DESK_SECRET_VOICE DESK_SECRET_VIDEO DESK_SECRET_STITCH DESK_SECRET_IMAGE; do
+for s in RUNNER_TOKEN LINK_SECRET DESK_SECRET_SCRIPT DESK_SECRET_VOICE DESK_SECRET_VIDEO DESK_SECRET_STITCH DESK_SECRET_IMAGE DESK_SECRET_LIPSYNC; do
   npx wrangler@4 secret put "$s"                           # paste each value; none is printed
 done
 npx wrangler@4 deploy
