@@ -1,6 +1,6 @@
 name: Studio providers app
 
-# Builds and tests apps/studio-providers, the four RAP Studio desks (devnet) that
+# Builds and tests apps/studio-providers, the RAP Studio desks (devnet) that
 # sell GPU work from the studio gateway through the provider kit. Offline: no
 # secrets, no RPC and no gateway.
 
