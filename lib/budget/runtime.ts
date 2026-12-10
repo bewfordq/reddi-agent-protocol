@@ -70,6 +70,11 @@ export function budgetChain(): BudgetChainReader & IncidentChain {
 
 const counter = supabaseCounter(BUDGET_NETWORK);
 
+/** The durable counter of this build's network, for one-time claims (`./qr`). Undefined when Supabase is not configured. */
+export function budgetCounter() {
+  return counter;
+}
+
 /**
  * A response when this Budget route must not be served now, else undefined:
  * for an open (`prepare`, `start`) the mainnet switch, then the durable rate

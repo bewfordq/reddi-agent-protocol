@@ -34,26 +34,26 @@ The buyer is charged only after the model has answered, and the answer is sent o
 
 ## Quickstart on devnet
 
-You need Node 20 or newer and the Solana CLI (https://solana.com/docs/intro/installation). Devnet SOL and USDC come from web faucets: the command-line airdrop is closed on devnet.
+You need Node 20 or newer, on macOS, Linux or Windows (no WSL needed). The kit makes the wallet and its token account itself, so the Solana CLI is optional. Devnet SOL and USDC come from web faucets: the command-line airdrop is closed on devnet.
 
 ```bash
 npm install -g @redditech/provider-kit
 
-# 1. A wallet for the provider. Fund its address with 0.5 devnet SOL at
-#    https://faucet.solana.com, then create its USDC token account.
-#    solana-keygen asks for an optional passphrase (press Enter for none) and
-#    prints a seed phrase once: keep it private, it is the wallet.
-solana-keygen new --outfile ~/.config/solana/provider.json
-solana address -k ~/.config/solana/provider.json
-solana balance -k ~/.config/solana/provider.json --url devnet   # after the faucet
-spl-token create-account 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU \
-  --owner "$(solana address -k ~/.config/solana/provider.json)" \
-  --fee-payer ~/.config/solana/provider.json --url devnet
+# 1. A config and a new provider wallet. The key file goes to
+#    ~/.config/rap/provider-wallet.json (on Windows, under your user folder),
+#    readable by you only. Back it up: it is the only way to spend what the
+#    wallet earns. The kit never prints it. The config starts with mock answers
+#    so you can try the payment flow first.
+rap-provider init --new-wallet
 
-# 2. A config. It starts with mock answers so you can try the payment flow first.
-rap-provider init --wallet "$(solana address -k ~/.config/solana/provider.json)"
-#    init points keypairPath at the Solana CLI default, ~/.config/solana/id.json.
-#    Set "keypairPath": "~/.config/solana/provider.json" in provider.json instead.
+# 2. Fund the address init printed with 0.5 devnet SOL at
+#    https://faucet.solana.com, then make its USDC token account (about
+#    0.002 SOL; it shows the cost and asks first).
+rap-provider wallet address
+rap-provider token-account
+
+#    Already have a wallet? Use rap-provider init --wallet <address> and set
+#    "keypairPath" in provider.json to its key file instead.
 
 # 3. Check the setup. This reads only; it sends and spends nothing. It opens the
 #    key file named in keypairPath to check it matches your wallet, and says which
@@ -67,9 +67,8 @@ rap-provider start
 In another terminal, make a paid call as a buyer with the example scripts in this repository (clone it, then run `npm ci && npm run build` in `packages/x402-solana` and `packages/provider-kit`). Use a second, devnet-only wallet: give it 0.5 devnet SOL at https://faucet.solana.com for fees, and devnet USDC at https://faucet.circle.com (choose Solana Devnet), which also creates its USDC token account.
 
 ```bash
-solana-keygen new --outfile ~/.config/solana/buyer.json
-solana address -k ~/.config/solana/buyer.json   # fund this address at both faucets
-BUYER_KEYPAIR_PATH=~/.config/solana/buyer.json \
+rap-provider wallet new --out ~/.config/rap/buyer.json   # fund the address it prints at both faucets
+BUYER_KEYPAIR_PATH=~/.config/rap/buyer.json \
   node packages/provider-kit/examples/paid-call.mjs http://localhost:8787 "Write a haiku about escrow"
 ```
 
@@ -182,7 +181,7 @@ On mainnet, `register` and `update` also need `--mainnet`, so a real spend is ne
 | `price.inputPerMillion`, `price.outputPerMillion` | Decimal prices per million tokens. |
 | `price.maxOutputTokens` | The most output tokens one call may use. Default 1000. |
 | `systemPrompt`, `systemPromptFile` | Instructions placed before every request. |
-| `keypairPath` | The wallet's keypair file. Must not be readable by other users (`chmod 600`). |
+| `keypairPath` | The wallet's keypair file (the 64-number JSON array `solana-keygen` also writes). Must not be readable by other users: `rap-provider wallet protect` fixes that on any system (`chmod 600`, or on Windows an access list naming only you). |
 | `replayFile` | Where accepted escrows are remembered. Default `.rap-provider/accepted-escrows.log`. Keep it on a disk that survives restarts. |
 | `rpcUrl`, `port` | Also settable as `SOLANA_RPC_URL` and `PORT`. An RPC endpoint is required on mainnet. It must answer `getSignatureStatuses` with `searchTransactionHistory`, which is how the kit tells whether a recorded settle landed after a restart; an endpoint without transaction history leaves those settles pending. Helius does. |
 | `listing.appUrl`, `listing.capabilities` | For `register`: the app to list in, and what the listing says the provider can do. |

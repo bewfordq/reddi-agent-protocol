@@ -11,6 +11,7 @@ import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Keypair } from "@solana/web3.js";
+import { keyFileExposure, type WalletFs } from "./wallet.js";
 
 export interface ProviderKey {
   /** Signs transactions. Hold it only inside the chain adapter. */
@@ -24,17 +25,18 @@ export type ProviderKeyResult = { ok: true; key: ProviderKey } | { ok: false; me
 const PKCS8_ED25519_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
 
 export function expandHome(path: string): string {
-  return path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+  return path === "~" ? homedir() : path.startsWith("~/") || path.startsWith("~\\") ? join(homedir(), path.slice(2)) : path;
 }
 
-export function loadProviderKey(input: { keypairPath: string | undefined; wallet: string; readFile?: (path: string) => string; fileMode?: (path: string) => number }): ProviderKeyResult {
+export function loadProviderKey(input: { keypairPath: string | undefined; wallet: string; readFile?: (path: string) => string; fileMode?: (path: string) => number; walletFs?: WalletFs }): ProviderKeyResult {
   const raw = input.keypairPath?.trim();
   if (!raw) return { ok: false, message: "no key file is configured: set keypairPath in the config or RAP_PROVIDER_KEYPAIR_PATH" };
   const path = expandHome(raw);
   let bytes: number[];
   try {
-    const mode = (input.fileMode ?? ((p: string) => statSync(p).mode))(path);
-    if ((mode & 0o077) !== 0) return { ok: false, message: "the key file must not be readable by group or others (run: chmod 600 on it)" };
+    // On Windows the file's access list is checked; elsewhere its mode bits.
+    const exposure = keyFileExposure(path, input.walletFs, input.fileMode ?? ((p: string) => statSync(p).mode));
+    if (exposure) return { ok: false, message: exposure };
     const parsed: unknown = JSON.parse((input.readFile ?? ((p: string) => readFileSync(p, "utf8")))(path));
     if (!Array.isArray(parsed) || parsed.length !== 64 || !parsed.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
       return { ok: false, message: "the key file is not a 64-byte Solana keypair" };

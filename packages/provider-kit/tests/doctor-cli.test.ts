@@ -32,9 +32,7 @@ test("a missing token account fails with the command that creates it", async () 
   assert.equal(result.ok, false);
   const check = result.checks.find((c) => c.name === "USDC token account")!;
   assert.equal(check.status, "fail");
-  assert.match(check.fix!, /^Create it: spl-token create-account 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU --owner .* --fee-payer <your keypair file> --url devnet$/);
-  const named = await runDoctor({ config: config({ keypairPath: "~/keys/provider.json" }), chain, key, fetchImpl: okFetch, canWrite: () => true });
-  assert.match(named.checks.find((c) => c.name === "USDC token account")!.fix!, / --fee-payer ~\/keys\/provider\.json --url devnet$/);
+  assert.equal(check.fix, "Create it: rap-provider token-account");
 });
 
 test("with budgets on, a wallet that is not a registered agent is warned: no budget could reserve a slice for it", async () => {
