@@ -43,6 +43,10 @@ import codeReviewDevnet from "../../../deploy/first-party-providers/code-review.
 import codeReviewMainnet from "../../../deploy/first-party-providers/code-review.mainnet.provider.json" with { type: "json" };
 import buildPlanDevnet from "../../../deploy/first-party-providers/build-plan.devnet.provider.json" with { type: "json" };
 import buildPlanMainnet from "../../../deploy/first-party-providers/build-plan.mainnet.provider.json" with { type: "json" };
+import researchDevnet from "../../../deploy/first-party-providers/research.devnet.provider.json" with { type: "json" };
+import researchMainnet from "../../../deploy/first-party-providers/research.mainnet.provider.json" with { type: "json" };
+import costEstimateDevnet from "../../../deploy/first-party-providers/cost-estimate.devnet.provider.json" with { type: "json" };
+import costEstimateMainnet from "../../../deploy/first-party-providers/cost-estimate.mainnet.provider.json" with { type: "json" };
 import humaniserAuddMainnet from "../../../deploy/first-party-providers/humaniser-audd.mainnet.provider.json" with { type: "json" };
 import writingStyleAuddMainnet from "../../../deploy/first-party-providers/writing-style-audd.mainnet.provider.json" with { type: "json" };
 import scriptWriterAuddMainnet from "../../../deploy/first-party-providers/script-writer-audd.mainnet.provider.json" with { type: "json" };
@@ -64,6 +68,8 @@ export const PROVIDERS = {
   "script-writer-sol": { prefix: "SCRIPT_WRITER_SOL", promptPrefix: "SCRIPT_WRITER", mainnet: scriptWriterSolMainnet },
   "code-review": { prefix: "CODE_REVIEW", devnet: codeReviewDevnet, mainnet: codeReviewMainnet },
   "build-plan": { prefix: "BUILD_PLAN", devnet: buildPlanDevnet, mainnet: buildPlanMainnet },
+  research: { prefix: "RESEARCH", devnet: researchDevnet, mainnet: researchMainnet },
+  "cost-estimate": { prefix: "COST_ESTIMATE", devnet: costEstimateDevnet, mainnet: costEstimateMainnet },
 } as const satisfies Record<string, Entry>;
 
 export type ProviderName = keyof typeof PROVIDERS;
