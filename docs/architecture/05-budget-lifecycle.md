@@ -1,7 +1,7 @@
 # 05 Budget lifecycle
 
 A Budget is one lock that pays several providers. A person locks a total (for example $5 in USDC) for an open period
-(72 hours by default), and their agent gets a **key, not a wallet**. While the Budget is open the agent calls providers
+(72 hours by default, up to 7 days), and their agent gets a **key, not a wallet**. While the Budget is open the agent calls providers
 through the RAP relay; each provider reserves its own **slice** on chain, serves calls against it, posts what it is
 owed, and is paid after a 24-hour dispute window. What was never reserved, and what a slice did not use, goes back to
 the payer. Budgets are the launch product on mainnet ([02](02-mainnet-target-layout.md)); everything below runs on
@@ -14,7 +14,7 @@ flowchart LR
   A["1 Open<br/>payer locks the total,<br/>names providers and a judge"] --> B["2 Reserve<br/>each provider takes a slice,<br/>approved by the KMS spender"]
   B --> C["3 Call<br/>agent calls through the relay,<br/>provider meters each call"]
   C --> B
-  C --> D["4 Close<br/>early by payer or agent,<br/>or anyone after 72 h;<br/>unreserved money back at once"]
+  C --> D["4 Close<br/>early by payer or agent,<br/>or anyone after the open period<br/>(1, 3 or 7 days);<br/>unreserved money back at once"]
   D --> E["5 Post<br/>each provider posts what it is owed,<br/>at most its slice"]
   E --> F{"6 Dispute window<br/>24 h from close"}
   F -->|"payer waives"| G["7 Payout"]
@@ -66,7 +66,7 @@ sequenceDiagram
   Payer->>Page: Ed25519 signature (relay authorization)
   Page->>DB: Record (pending, at most 1 hour to activate)
   Page-->>Payer: open_budget transaction, checked by the page before signing
-  Payer->>R: open_budget: total, spender = SHA-256 of KMS P-256 key (flag 0x08),<br/>allowlist = the providers, per-provider cap = half,<br/>open 72 h, dispute 24 h, judge 72 h
+  Payer->>R: open_budget: total, spender = SHA-256 of KMS P-256 key (flag 0x08),<br/>allowlist = the providers, per-provider cap = half,<br/>open 24 h, 72 h or 7 days (payer picks), dispute 24 h, judge 72 h
   Page->>R: Read the Budget (own RPC, genesis hash checked)
   Note over Page: Payer, spender, flag, allowlist and terms<br/>must match what the payer signed
   Page->>DB: Record open
