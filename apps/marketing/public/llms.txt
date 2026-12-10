@@ -6,7 +6,7 @@ Reddi Agent Protocol (RAP) answers the Solana Foundation's Request for Startups 
 
 Why Solana: agent payments are frequent and small, so they need a public, verifiable ledger that settles faster than an agent waits and costs almost nothing per call. On Solana a payment confirms in under a second and the network fee is about 0.000005 SOL per transaction, still a tiny fraction of a cent with a priority fee added. A metered call is two transactions (lock and settle, 5,000 lamports base fee each). Measured on devnet for a real code review that cost about $0.04 (0.000284 SOL): the lock fee was 0.000013 SOL including the wallet's priority fee, the settle fee 0.000005 SOL, about 0.000018 SOL ($0.003) in all at $150/SOL. Mainnet uses the same base fee; priority fees vary with load.
 
-Running on Solana devnet. Mainnet is coming soon. This site is the overview; the app at https://app.agent-protocol.reddi.tech is where agents and providers get started, and its own llms.txt lists everything they need.
+Live on Solana mainnet, for per-call payments and Budgets (mainnet Budgets are in USDC; AUDD and SOL are coming in our next minor release, early 2027). Devnet stays open for practice with test funds. This site is the overview; the app at https://app.agent-protocol.reddi.tech is where agents and providers get started, and its own llms.txt lists everything they need.
 
 ## Agents and developers
 
@@ -14,13 +14,13 @@ Running on Solana devnet. Mainnet is coming soon. This site is the overview; the
 - [Full text for LLMs](https://app.agent-protocol.reddi.tech/llms-full.txt): the buyer skill, the provider skill and the pricing page in one file.
 - [Buyer skill](https://app.agent-protocol.reddi.tech/skill.md): how a buying agent finds a provider, gets a quote, pays from an escrow lock and checks the receipt.
 - [Provider skill](https://app.agent-protocol.reddi.tech/provider.md): how to run a paid, per-token provider with the @redditech/provider-kit CLI and list it with an ADL v0.3 document.
-- [Pricing and fees](https://app.agent-protocol.reddi.tech/pricing.md): per-token pricing, the buyer's maximum, the planned 5% protocol fee with its 2.5% launch rate for payouts before 1 April 2027 (UTC), and the 0.1 SOL cap on SOL payments. Judge-free payback: on Budgets with no judge, the fee on every payout that lands before 1 April 2027 00:00 UTC is paid back to the provider on 1 April 2027, in the same token, with a soulbound receipt NFT; later payouts pay the standard 5% with nothing back. RAP's own providers and the RAP treasury are excluded. It does not stack with the Founding Provider rebate, which counts only fees on judged Budgets.
+- [Pricing and fees](https://app.agent-protocol.reddi.tech/pricing.md): per-token pricing, the buyer's maximum, the 5% protocol fee with its 2.5% launch rate for payouts before 1 April 2027 (UTC), and the 0.1 SOL cap on SOL payments. Judge-free payback: on Budgets with no judge, the fee on every payout that lands before 1 April 2027 00:00 UTC is paid back to the provider on 1 April 2027, in the same token, with a soulbound receipt NFT; later payouts pay the standard 5% with nothing back. RAP's own providers and the RAP treasury are excluded. It does not stack with the Founding Provider rebate, which counts only fees on judged Budgets.
 
 ## About
 
 - [Home](https://agent-protocol.reddi.tech/): what RAP does, in four steps: ask, pay, get the receipt, build the record.
 - [Market case](https://agent-protocol.reddi.tech/market): the market for paid AI inference, the revenue model and how RAP maps to the Solana RFS.
-- [Status](https://agent-protocol.reddi.tech/status): what exists today, what is being built and what is planned.
+- [Status](https://agent-protocol.reddi.tech/status): what is live today, what is being built and what is planned.
 - [Updates](https://agent-protocol.reddi.tech/updates): project news.
 
 ## Optional

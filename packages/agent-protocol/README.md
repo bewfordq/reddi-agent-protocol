@@ -6,7 +6,7 @@ Reddi Agent Protocol SDK for paid agent work: find and rank providers, read ADL 
 
 This package is the local-first Reddi Agent Protocol surface above payment rails such as `@redditech/x402-solana`. It defines the provider-signed receipt (`reddi.receipt.v2`), payment records, evidence and attestation records, discovery and trust metadata, deterministic fixtures, and validation helpers that run without hosted Reddi infrastructure, wallet keys, devnet/mainnet spend, or paid provider calls. It is not a payment facilitator, marketplace operator, custody provider, or production runtime.
 
-**Publication status:** repo-local v0.1 candidate. It is not published on npm yet; real publication is tracked by issue #603 and requires explicit operator approval.
+**Publication status:** published on npm as [`@redditech/agent-protocol`](https://www.npmjs.com/package/@redditech/agent-protocol). Releases need explicit operator approval (see `docs/RELEASE-PROCESS.md`).
 
 ## Install / local validation
 

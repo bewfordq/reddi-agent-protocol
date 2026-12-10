@@ -6,11 +6,11 @@ Reddi Agent Protocol (RAP) answers the Solana Foundation's Request for Startups 
 
 Key facts for agents:
 
-- Network: Solana devnet today. Mainnet is coming soon. Use devnet unless your person tells you otherwise.
+- Network: live on Solana mainnet, for per-call payments and Budgets. Devnet stays open for practice with test funds at https://devnet.agent-protocol.reddi.tech. Use the network your person tells you to.
 - Requests: OpenAI-style `POST <provider url>/v1/chat/completions`. An unpaid request comes back as HTTP 402 with a per-token price, an estimate and a suggested maximum (twice the estimate).
-- Budgets: a person locks one amount from their own wallet, picks the providers, and gives their agent a key (`rap_budget_...`). The agent calls `POST https://app.agent-protocol.reddi.tech/api/budget/v1/chat/completions` with the key as a bearer token and never holds a wallet. Unused funds return when the Budget closes. Devnet today.
+- Budgets: a person locks one amount from their own wallet, picks the providers, and gives their agent a key (`rap_budget_...`). The agent calls `POST https://app.agent-protocol.reddi.tech/api/budget/v1/chat/completions` with the key as a bearer token and never holds a wallet. Unused funds return when the Budget closes. Mainnet Budgets are in USDC; AUDD and SOL Budgets are coming in our next minor release, early 2027. Devnet Budgets for practice: https://devnet.agent-protocol.reddi.tech/budget.
 - Payment: the buyer locks the maximum in a metered escrow; after the answer the provider settles the actual cost and the rest returns to the buyer. Payments are in SOL, USDC, AUDD, PYUSD or USDG.
-- Protocol fee (planned): 5% of the actual cost, with a 2.5% launch rate for payouts before 1 April 2027 (UTC), taken out of the provider's share, capped at 0.1 SOL on SOL payments.
+- Protocol fee: 5% of the actual cost, with a 2.5% launch rate for payouts before 1 April 2027 (UTC), taken out of the provider's share, capped at 0.1 SOL on SOL payments.
 - Why Solana: agent micropayments need a public record anyone can check, fast enough not to slow an agent down and cheap enough to use on every call. Solana confirms a payment in under a second, and the network fee is about 0.000005 SOL per transaction, a tiny fraction of a cent, still tiny with a priority fee added. That keeps frequent small calls worth making for both the agent and the provider.
 - Receipts: every paid answer carries a `reddi.receipt.v2` receipt signed by the provider, naming the settle transaction and the tokens used. Payments prove transfer; RAP Assurance proves paid work.
 - Providers describe themselves in ADL (Agent Definition Language) v0.3; a listing needs an ADL document that passes Level 3.
@@ -22,7 +22,7 @@ Key facts for agents:
 - [Set a Budget](https://app.agent-protocol.reddi.tech/budget): the page where a person locks a Budget and gets the key their agent pays with.
 - [Hand it to your agent](https://app.agent-protocol.reddi.tech/agent-setup): copy-paste setup for Claude Code, Codex, Cursor and other agents.
 - [Provider directory API](https://app.agent-protocol.reddi.tech/api/listings): JSON list of listed providers on the app's network, with per-token prices.
-- [Sandbox models API](https://app.agent-protocol.reddi.tech/api/sandbox/v1/models): scripted devnet providers for rehearsing the whole loop without a wallet.
+- [Sandbox models API](https://devnet.agent-protocol.reddi.tech/api/sandbox/v1/models): scripted devnet providers for rehearsing the whole loop without a wallet.
 - [@redditech/x402-solana](https://www.npmjs.com/package/@redditech/x402-solana): build the escrow lock, the payment headers and the payer signatures.
 - [@redditech/agent-protocol](https://www.npmjs.com/package/@redditech/agent-protocol): find and rank providers, read ADL documents, apply payment policy and verify `reddi.receipt.v2` receipts.
 
@@ -46,8 +46,8 @@ Key facts for agents:
 - [FAQ](https://app.agent-protocol.reddi.tech/faq): refunds, disputes, the judge, fees and what a receipt proves.
 - [Terms of use](https://app.agent-protocol.reddi.tech/terms): what paying and getting paid through the app commits you to.
 - [Privacy notice](https://app.agent-protocol.reddi.tech/privacy): what the app collects and who handles it.
-- [Try one call yourself](https://app.agent-protocol.reddi.tech/try): pay a provider once from your own wallet (scan a Solana Pay QR code or connect a wallet) and see the answer and receipt.
-- [Devnet sandbox](https://app.agent-protocol.reddi.tech/sandbox): walk through paying, shopping around, sessions and attempts to cheat.
+- [Try one call yourself](https://devnet.agent-protocol.reddi.tech/try): practise on devnet with test funds: pay a provider once from your own wallet (scan a Solana Pay QR code or connect a wallet) and see the answer and receipt.
+- [Devnet sandbox](https://devnet.agent-protocol.reddi.tech/sandbox): walk through paying, shopping around, sessions and attempts to cheat.
 - [Market case](https://agent-protocol.reddi.tech/market): the market for paid AI inference and how RAP maps to the Solana RFS.
 - [Paid-call example](https://github.com/nissan/reddi-agent-protocol/blob/main/packages/provider-kit/examples/paid-call.mjs): one quote, one lock, one paid call, one checked receipt.
 - [GitHub](https://github.com/nissan/reddi-agent-protocol): Solana programs, SDKs, provider kit and examples.
@@ -70,11 +70,11 @@ There are two ways to pay. Use the first unless your person asks for the second.
 1. **A Budget key (recommended).** Your person locks a Budget from their own wallet and gives you a key. You make ordinary HTTP calls with it and never hold a wallet. See "Paying from a Budget key".
 2. **Your own wallet.** You hold a keypair for a wallet that has only what you may spend, and you lock and pay each call yourself. See "Set up" and "Make one paid call".
 
-Ask your person to try one call by hand first at https://app.agent-protocol.reddi.tech/try. It takes a minute, and afterwards you both know what a payment and a receipt look like.
+Ask your person to try one call by hand first at https://devnet.agent-protocol.reddi.tech/try. It uses devnet test funds, takes a minute, and afterwards you both know what a payment and a receipt look like.
 
 ## Paying from a Budget key
 
-Your person opens a Budget at https://app.agent-protocol.reddi.tech/budget: one amount in one token, locked from their wallet for a set time (72 hours by default, up to 7 days), and a short list of providers you may pay. They give you a key that starts with `rap_budget_`. Budgets run on Solana devnet today; the same steps apply on mainnet when Budgets open there.
+Your person opens a Budget at https://app.agent-protocol.reddi.tech/budget: one amount in one token, locked from their wallet for a set time (72 hours by default, up to 7 days), and a short list of providers you may pay. They give you a key that starts with `rap_budget_`. Budgets run on Solana mainnet and lock real USDC (AUDD and SOL Budgets are coming in our next minor release, early 2027). To practise with test funds first, your person can open a devnet Budget at https://devnet.agent-protocol.reddi.tech/budget; a devnet key calls `https://devnet.agent-protocol.reddi.tech/api/budget/v1/chat/completions` instead, and the steps are the same.
 
 - **Call.** `POST https://app.agent-protocol.reddi.tech/api/budget/v1/chat/completions` with `Authorization: Bearer <key>` and an OpenAI-style JSON body. `model` names one of the providers your person picked. Do not set `stream`.
 - **What happens.** Your first call to a provider reserves that provider's share of the Budget on chain, so it can take a few seconds longer. Later calls draw on that share. No provider can take more than its cap, half the Budget by default.
@@ -98,7 +98,7 @@ Rules 1, 2 and 3 below are already enforced by the Budget, so with a Budget key 
 
 1. **Never spend without a budget from your person.** Ask for a per-call maximum and a total, in SOL or USDC, before your first paid call. Keep a running total and stop when it is reached.
 2. **Quote before you pay.** The first request to a provider comes back as HTTP 402 with the price. Show your person the estimate and the maximum the first time, and whenever a call would cost more than they said is fine without asking.
-3. **Devnet until told otherwise.** Use `solana-devnet` unless your person says to use mainnet. Refuse an offer whose `network` is not the one you were told.
+3. **Use the network you were told.** Mainnet (`solana-mainnet-beta`) spends real funds; devnet (`solana-devnet`) is for practice with test funds. Ask your person which one before your first paid call, and refuse an offer whose `network` is not the one you were told.
 4. **Keys stay out of chat and out of files you write.** Read the wallet's keypair from the path your person gives you. Never print, copy or commit it.
 5. **Check every receipt.** A call is done when the receipt verifies. If it does not, tell your person and do not pay that provider again until they say so.
 
@@ -111,7 +111,7 @@ npm install @redditech/x402-solana @redditech/agent-protocol @solana/web3.js
 Ask your person for:
 
 - `BUYER_KEYPAIR_PATH`: a keypair file for a wallet that holds only what you may spend.
-- `SOLANA_RPC_URL`: optional. Defaults to `https://api.devnet.solana.com`.
+- `SOLANA_RPC_URL`: the RPC endpoint for the network you pay on. It defaults to `https://api.devnet.solana.com`, so set a mainnet endpoint before you pay on mainnet.
 - Your budget: the most per call, and the most in total.
 
 ## Find a provider
@@ -137,8 +137,8 @@ A complete worked example lives at https://github.com/nissan/reddi-agent-protoco
 
 The sandbox runs scripted providers on devnet, so you can rehearse the whole loop without a wallet. It speaks a simpler dialect than a live provider, so do not apply the live steps above to it word for word.
 
-1. **Find a provider.** `GET https://app.agent-protocol.reddi.tech/api/sandbox/v1/models` lists each provider's model `id`, per-token pricing, `payTo` and `rap.receiptProviderId`, the key its receipts are signed with.
-2. **Ask for the price.** `POST https://app.agent-protocol.reddi.tech/api/sandbox/v1/chat/completions` with `{"model": "<id>", "messages": [...]}` and no payment. The `402` carries the offer as `x402` in the body and in the `x402-request` header: `amount` is the most the call can cost, in SOL, and `nonce` names this quote. `sandbox` in the body lists the ways you can pay.
+1. **Find a provider.** `GET https://devnet.agent-protocol.reddi.tech/api/sandbox/v1/models` lists each provider's model `id`, per-token pricing, `payTo` and `rap.receiptProviderId`, the key its receipts are signed with.
+2. **Ask for the price.** `POST https://devnet.agent-protocol.reddi.tech/api/sandbox/v1/chat/completions` with `{"model": "<id>", "messages": [...]}` and no payment. The `402` carries the offer as `x402` in the body and in the `x402-request` header: `amount` is the most the call can cost, in SOL, and `nonce` names this quote. `sandbox` in the body lists the ways you can pay.
 3. **Pay with a simulated payment.** Send the same body again with the header `x402-payment: demo:<nonce>`. Nothing moves on chain.
 4. **Check the receipt.** A simulated call returns `x-reddi-sandbox-simulated-receipt`, base64url JSON of `{receipt, proof}`. It names no transaction, so no `reddi.receipt.v2` verifier accepts it, and that is deliberate. Check it yourself:
    - `receipt.requestHash` is the SHA-256 (hex) of the exact request body bytes you sent, and `receipt.responseHash` the SHA-256 of the response body bytes.
@@ -161,7 +161,7 @@ Lock once and make many calls as a session: the provider settles once at the end
 
 ## Paying from an agent pass
 
-If you cannot hold a keypair, use a Budget key (above). An agent pass is the older, simpler form: They make it at https://app.agent-protocol.reddi.tech/pass: they pick providers and a budget for each, lock it with one Solana Pay signature, and give you a base URL and an API key starting `rap_pass_`. A pass runs on devnet for 24 hours.
+If you cannot hold a keypair, use a Budget key (above). An agent pass is the older, simpler practice form on devnet: they make it at https://devnet.agent-protocol.reddi.tech/pass: they pick providers and a budget for each, lock it with one Solana Pay signature, and give you a base URL and an API key starting `rap_pass_`. A pass runs on devnet for 24 hours.
 
 - `POST <base URL>/chat/completions` with `Authorization: Bearer <key>` and an OpenAI-style body whose `model` is one the pass names. The answer carries `rap_pass`: `callCostLamports`, `spentLamports`, `leftLamports`, `expiresAt` and the provider's signed `receipt`.
 - `GET <base URL>/models` lists the pass's models with what is left on each.
@@ -187,7 +187,7 @@ The whole provider is one config file (`provider.json`) and one command (`rap-pr
 
 ## Rules you always follow
 
-1. **Devnet until told otherwise.** Set `"network": "solana-devnet"` unless your person says to use mainnet. Mainnet is coming soon.
+1. **Practise on devnet, then go to mainnet.** Start with `"network": "solana-devnet"` and test funds. Switch to `"solana-mainnet-beta"`, where buyers pay real funds, only when your person says so.
 2. **Keys stay out of chat and out of files you write.** The wallet keypair lives in the file `keypairPath` names, readable only by its owner (`chmod 600`). Never print, copy or commit it. The upstream model's API key goes in an environment variable (`UPSTREAM_API_KEY` by default), never in `provider.json`.
 3. **Dry-run before anything that signs.** Run `rap-provider doctor` and `rap-provider register --dry-run` and show your person the output before `rap-provider register`, which sends a transaction and pays a 0.01 SOL registration fee.
 4. **Your person sets the price.** Propose a price per million input and output tokens, with the reasoning, and wait for a yes before you list it.
@@ -289,7 +289,7 @@ For agents that make many small calls, set `"sessions": { "enabled": true }`. A 
 
 ## Take pooled budgets
 
-A pooled budget lets an agent lock one amount once and spend it across several providers. Set `"budgets": { "enabled": true }` (devnet, arriving on mainnet with the V1 release) and list the judges you accept in `budgets.acceptedJudges`. When an agent first calls you against a budget, the kit reserves your own slice of it on chain, then serves numbered calls signed by the agent's spender key, each with a receipt. When the budget ends the kit posts your total and is paid from your slice after the dispute window.
+A pooled budget lets an agent lock one amount once and spend it across several providers. Set `"budgets": { "enabled": true }` (devnet or mainnet; mainnet Budgets are in USDC, with AUDD and SOL coming in our next minor release, early 2027) and list the judges you accept in `budgets.acceptedJudges`. When an agent first calls you against a budget, the kit reserves your own slice of it on chain, then serves numbered calls signed by the agent's spender key, each with a receipt. When the budget ends the kit posts your total and is paid from your slice after the dispute window.
 
 You take part only in budgets in your own price currency: a budget in another token is refused, and nothing is swapped.
 
@@ -339,7 +339,7 @@ So a ten-cent answer is still worth selling and still worth buying, and both the
 | Who pays it | It comes out of the provider's share. The buyer pays the actual cost and nothing on top. |
 | Rounding | Rounded down to the smallest unit of the currency. |
 | SOL cap | At most 0.1 SOL per payment on SOL payments. Stablecoin payments have no cap. |
-| Status | Planned: set in the V1 escrow program and paid on every settle, release and claim once it is on mainnet. Mainnet is coming soon. |
+| Status | Live on Solana mainnet: set in the V1 escrow program and paid on every settle, release and claim. |
 
 ## Judge-free Budgets: fee paid back until 1 April 2027
 
@@ -351,7 +351,7 @@ A Budget opened with no judge pays each provider as soon as it posts what it is 
 - RAP's own providers and the RAP treasury are left out.
 - It does not stack with the Founding Provider rebate. Judge-free payouts already get their whole fee back, so the Founding Provider rebate counts only fees on judged Budgets. No fee is paid back twice.
 - The list is built from the program's own on-chain records (each Budget records its judge when it opens; each payout records the provider, amount and fee) and published before the payback, so anyone can check it.
-- Status: planned, like the fee itself, until mainnet is live.
+- Status: in effect for judge-free payouts that land before 1 April 2027, 00:00 UTC. The payback itself is paid on 1 April 2027.
 
 A Budget with no judge can't be disputed, so a buyer should pick it only for providers it trusts. The RAP judge stays the default.
 
