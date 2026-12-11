@@ -617,7 +617,8 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
   if (!Number.isSafeInteger(maxPayerAccountsPerDay) || maxPayerAccountsPerDay < 0 || maxPayerAccountsPerDay > 1_000) errors.push("budgets.maxPayerAccountsPerDay: must be a whole number from 0 to 1000");
   const minReservationText = budgetsRaw?.minReservation === undefined ? "0.10" : text(budgetsRaw.minReservation);
   if (!/^\d{1,9}(\.\d{1,9})?$/.test(minReservationText) || Number(minReservationText) <= 0) errors.push("budgets.minReservation: must be a positive decimal amount in the price currency");
-  const reserveCalls = budgetsRaw?.reserveCalls === undefined ? 10 : Number(budgetsRaw.reserveCalls);
+  // A media job's calls each allow the whole job's worst case, so ten of them would ask a buyer for a large slice: two cover a job.
+  const reserveCalls = budgetsRaw?.reserveCalls === undefined ? (file.media !== undefined ? 2 : 10) : Number(budgetsRaw.reserveCalls);
   if (!Number.isSafeInteger(reserveCalls) || reserveCalls < 1 || reserveCalls > 1_000) errors.push("budgets.reserveCalls: must be a whole number from 1 to 1000");
   const minOpenMinutes = budgetsRaw?.minOpenMinutes === undefined ? 60 : Number(budgetsRaw.minOpenMinutes);
   if (!Number.isSafeInteger(minOpenMinutes) || minOpenMinutes < 10 || minOpenMinutes > 10_080) errors.push("budgets.minOpenMinutes: must be a whole number from 10 to 10080");

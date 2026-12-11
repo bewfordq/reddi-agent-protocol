@@ -704,3 +704,9 @@ test("a page listed in cors.allowOrigins may fetch a result file in parts and re
   const other = await handler(new Request("http://localhost:8787/v1/media/t_x/out-1.wav?exp=1&sig=x", { headers: { origin: "https://elsewhere.example" } }));
   assert.equal(other.headers.get("access-control-allow-origin"), null);
 });
+
+test("a media provider asks a Budget for a slice of two worst-case calls unless it sets another number", () => {
+  assert.equal(config(mediaFile("speech")).budgets.reserveCalls, 2);
+  assert.equal(config({ ...(mediaFile("speech") as Record<string, unknown>), budgets: { enabled: true, reserveCalls: 5 } } as never).budgets.reserveCalls, 5);
+  assert.equal(config({}).budgets.reserveCalls, 10);
+});
