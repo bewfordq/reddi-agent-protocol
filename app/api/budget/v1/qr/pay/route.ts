@@ -1,4 +1,5 @@
 import { budgetQrEnabled, buildBudgetQrTransaction } from "@/lib/budget/qr";
+import { ensureListedProviders } from "@/lib/budget/listed-runtime";
 import { openBudgetRoom } from "@/lib/budget/open-limits";
 import { BUDGET_NETWORK, BUDGET_PROGRAM_ID, budgetChain, budgetCounter, budgetCustodyDeps, budgetGate, chainUnavailableMessage } from "@/lib/budget/runtime";
 import { rateLimited, readJsonBody, secretOrResponse, SOLANA_PAY_CORS, tryError, tryJson } from "@/lib/try/http";
@@ -37,6 +38,7 @@ export async function POST(request: Request) {
     if (gated) return gated;
     const full = await openBudgetRoom({ store: deps.store, network: BUDGET_NETWORK, payer: body.account });
     if (full) return tryError(full.status, full.code, full.message, SOLANA_PAY_CORS);
+    await ensureListedProviders();
     const built = await buildBudgetQrTransaction(
       { token: new URL(request.url).searchParams.get("t"), account: body.account, programId: BUDGET_PROGRAM_ID, secret: secret.secret, blockhash: () => chain.latestBlockhash(), counter: budgetCounter() },
       deps,

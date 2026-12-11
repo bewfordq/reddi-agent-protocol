@@ -1,4 +1,5 @@
 import { budgetQrEnabled, prepareBudgetQr } from "@/lib/budget/qr";
+import { ensureListedProviders } from "@/lib/budget/listed-runtime";
 import { openBudgetRoom } from "@/lib/budget/open-limits";
 import { BUDGET_NETWORK, BUDGET_PROGRAM_ID, budgetChain, budgetCustodyDeps, budgetGate, budgetJudgeNotReady, budgetStore } from "@/lib/budget/runtime";
 import { rateLimited, readJsonBody, secretOrResponse, tryError, tryJson } from "@/lib/try/http";
@@ -26,6 +27,7 @@ export async function POST(request: Request) {
   if (full) return tryError(full.status, full.code, full.message);
   const secret = secretOrResponse();
   if (!secret.ok) return secret.response;
+  await ensureListedProviders();
   const prepared = prepareBudgetQr({ body, programId: BUDGET_PROGRAM_ID, secret: secret.secret, origin: new URL(request.url).origin });
   if (!prepared.ok) return tryError(prepared.status, prepared.code, prepared.message);
   const judged = body.judged !== false;

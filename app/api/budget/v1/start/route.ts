@@ -1,4 +1,5 @@
 import { budgetAgentKey, startBudget } from "@/lib/budget/page";
+import { ensureListedProviders } from "@/lib/budget/listed-runtime";
 import { openBudgetRoom } from "@/lib/budget/open-limits";
 import { BUDGET_NETWORK, BUDGET_PROGRAM_ID, budgetChain, budgetCustodyDeps, budgetGate, budgetJudgeNotReady, chainUnavailableMessage } from "@/lib/budget/runtime";
 import { rateLimited, readJsonBody, tryError, tryJson } from "@/lib/try/http";
@@ -31,6 +32,7 @@ export async function POST(request: Request) {
     const judged = !(body.terms && typeof body.terms === "object" && (body.terms as { judged?: unknown }).judged === false);
     const judgeNotReady = judged ? await budgetJudgeNotReady(chain, deps) : undefined;
     if (judgeNotReady) return judgeNotReady;
+    await ensureListedProviders();
     const started = await startBudget({ terms: body.terms, signature: body.signature, programId: BUDGET_PROGRAM_ID, blockhash: () => chain.latestBlockhash() }, deps);
     if (!started.ok) return tryError(started.status, started.code, started.message);
     return tryJson({ id: started.id, budget: started.budget, key: budgetAgentKey(started.id, started.agentSecret), transaction: started.transaction });

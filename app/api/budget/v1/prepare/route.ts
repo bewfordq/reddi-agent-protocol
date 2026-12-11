@@ -1,4 +1,5 @@
 import { emailConfirmRequired } from "@/lib/budget/email-confirm";
+import { ensureListedProviders } from "@/lib/budget/listed-runtime";
 import { budgetQrEnabled } from "@/lib/budget/qr";
 import { BUDGET_DEFAULT_OPEN_HOURS, BUDGET_OPEN_HOUR_CHOICES, budgetProviders, budgetProviderView, budgetTokens, defaultBudgetJudge, prepareBudget } from "@/lib/budget/page";
 import { BUDGET_NETWORK_LABEL } from "@/lib/budget/network";
@@ -18,6 +19,7 @@ export async function GET(request: Request) {
   if (limited) return limited;
   // Read per request: on mainnet each token is switched on by BUDGET_MAINNET_TOKENS.
   const tokens = budgetTokens(BUDGET_NETWORK);
+  await ensureListedProviders();
   return tryJson({
     network: BUDGET_NETWORK,
     networkLabel: BUDGET_NETWORK_LABEL[BUDGET_NETWORK],
@@ -58,6 +60,7 @@ export async function POST(request: Request) {
     const full = await openBudgetRoom({ store, network: BUDGET_NETWORK, payer });
     if (full) return tryError(full.status, full.code, full.message);
   }
+  await ensureListedProviders();
   const prepared = prepareBudget(body, BUDGET_PROGRAM_ID);
   if (!prepared.ok) return tryError(prepared.status, prepared.code, prepared.message);
   // Before the payer signs anything: a judge with no registry record makes every open fail on chain (#1210).
