@@ -210,3 +210,20 @@ export function parseUnits(text: string, decimals: number): bigint | undefined {
   if (!match || (match[2] ?? "").length > decimals) return undefined;
   return BigInt(match[1]) * 10n ** BigInt(decimals) + BigInt((match[2] ?? "").padEnd(decimals, "0") || "0");
 }
+
+/** The most output tokens the page asks for in one call, for the price probe and for every prompt alike. */
+export const PAGE_MAX_TOKENS = 800;
+
+/**
+ * What to show for an answer: its text, and the model's thinking when the
+ * provider passes it along (Ollama and others put it in `reasoning` or
+ * `reasoning_content`). A thinking model can spend every output token
+ * thinking and leave the answer empty; the page says so instead of showing nothing.
+ */
+export function readAnswer(answer: unknown): { text: string; thinking: string; finish: string } {
+  const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
+  const choice = record((record(answer).choices as unknown[] | undefined)?.[0]);
+  const message = record(choice.message);
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  return { text: text(message.content), thinking: text(message.reasoning) || text(message.reasoning_content), finish: text(choice.finish_reason) };
+}

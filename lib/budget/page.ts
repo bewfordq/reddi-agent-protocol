@@ -205,7 +205,7 @@ export type BudgetTerms = {
   openHours?: number;
 };
 
-type CheckedTerms = {
+export type CheckedTerms = {
   network: BudgetNetwork;
   payer: PublicKey;
   token: BudgetTokenName;
@@ -230,7 +230,7 @@ type CheckedTerms = {
   releaseOnCompletion: boolean;
 };
 
-function checkTerms(input: Partial<Record<keyof BudgetTerms, unknown>>, programId: PublicKey, env: Record<string, string | undefined> = process.env): CheckedTerms | BudgetFailure {
+export function checkTerms(input: Partial<Record<keyof BudgetTerms, unknown>>, programId: PublicKey, env: Record<string, string | undefined> = process.env): CheckedTerms | BudgetFailure {
   const network = budgetNetwork(env);
   if (typeof input.payer !== "string" || !BASE58.test(input.payer)) return fail(400, "invalid_payer", "Connect a wallet first.");
   let payer: PublicKey;
@@ -265,6 +265,9 @@ function checkTerms(input: Partial<Record<keyof BudgetTerms, unknown>>, programI
   const offered = budgetProviders(env);
   const providers = ids.map((id) => offered.find((p) => p.id === id));
   if (providers.some((p) => !p)) return fail(400, "unknown_provider", "One of those providers does not take Budgets.");
+  // Independent providers are paid from judged Budgets only (#1373): without a judge a post is released as it lands.
+  const independent = providers.find((p) => p!.source === "listing");
+  if (independent && !judged) return fail(400, "judge_required", `${independent.name} is an independent provider, and those are paid only from a Budget with the RAP judge. Pick the RAP judge, or leave this provider out.`);
   const other = providers.find((p) => p!.token !== input.token);
   if (other) return fail(400, "provider_token_mismatch", `${other.name} is paid in ${other.token}, not ${input.token}. A Budget holds one token.`);
   const email = typeof input.email === "string" ? input.email.trim() : "";
@@ -292,7 +295,7 @@ export function formatBase(units: bigint, decimals: number): string {
   return frac ? `${whole}.${frac}` : whole.toString();
 }
 
-function authorizationOf(t: CheckedTerms, issuedAt: number, programId: PublicKey, env: Record<string, string | undefined>, agentKeySha256: string) {
+export function authorizationOf(t: CheckedTerms, issuedAt: number, programId: PublicKey, env: Record<string, string | undefined>, agentKeySha256: string) {
   return {
     agentKeySha256,
     network: t.network,
@@ -351,7 +354,7 @@ export function prepareBudget(
   };
 }
 
-function withPriority(feePayer: PublicKey, blockhash: string, instructions: TransactionInstruction[]): string {
+export function withPriority(feePayer: PublicKey, blockhash: string, instructions: TransactionInstruction[]): string {
   const tx = new Transaction({ feePayer, recentBlockhash: blockhash });
   tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: BUDGET_OPEN_COMPUTE_UNITS }));
   tx.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: BUDGET_MICRO_LAMPORTS_PER_UNIT }));

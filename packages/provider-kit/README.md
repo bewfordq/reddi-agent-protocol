@@ -174,6 +174,7 @@ On mainnet, `register` and `update` also need `--mainnet`, so a real spend is ne
 | `upstream.baseUrl` | An OpenAI-compatible base URL. Not used with `anthropic`. |
 | `upstream.effort` | Claude only: `low`, `medium`, `high`, `xhigh` or `max`. Lower effort means fewer thinking tokens, so a lower bill for the buyer. |
 | `upstream.thinking` | Claude only: `off` turns thinking off where the model allows it. Claude Opus 5.5 always thinks; lower `effort` instead. |
+| `upstream.webSearch` | Claude only, off unless set: `{ "maxUses": 3, "outputTokensPerSearch": 1000, "inputTokensPerSearch": 8000 }` lets the model search the web up to `maxUses` times a call and lists the pages it cites after the answer. Each search is billed as `outputTokensPerSearch` output tokens, held back from the call's output limit so a bill never passes the buyer's maximum (set it to cover what Anthropic charges you for a search at your output price: $10 per 1,000 searches is 1,000 tokens at 10 per million). The quote and the least lock count `inputTokensPerSearch` input tokens (default 8000) for each search's results. `price.maxOutputTokens` must leave at least 256 tokens after `maxUses` searches. |
 | `upstream.model` | The name to send upstream, when it differs from `model`. |
 | `upstream.apiKeyEnv` | Name of the environment variable holding the API key. Default `UPSTREAM_API_KEY`. The key itself never goes in the file. |
 | `upstream.mock` | `true` answers with canned text. Refused on mainnet. |

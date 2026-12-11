@@ -6,8 +6,9 @@
 //
 //   op read "op://<vault>/<item>/<file>" | node scripts/budget-open-devnet.mjs --provider humaniser --total 1 --email hello@reddi.tech
 //
-// Options: --app (default https://devnet.agent-protocol.reddi.tech), --provider <id or name part>,
-// --total <USDC, default 1>, --email <alert email>, --judged (default: no judge, release on completion),
+// Options: --app (default https://devnet.agent-protocol.reddi.tech), --provider <id or name part, comma-separated
+// for up to 4>, --total <USDC, default 1>, --email <alert email>, --judged (default: no judge, release on completion),
+// --open-hours <24|72|168, default the server's>, --key-file <name in the config folder, default buyer.env>,
 // --rpc (default https://api.devnet.solana.com), --dry-run (prepare only, signs and sends nothing).
 // Needs @solana/web3.js v1 resolvable from the current folder.
 import { createPrivateKey, sign as edSign } from "node:crypto";
@@ -20,7 +21,10 @@ const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : dflt; };
 const flag = (name) => args.includes(`--${name}`);
 const APP = opt("app", "https://devnet.agent-protocol.reddi.tech").replace(/\/+$/, "");
-const PROVIDER = (opt("provider", "humaniser") || "").toLowerCase();
+const PROVIDERS = (opt("provider", "humaniser") || "").toLowerCase().split(",").map((x) => x.trim()).filter(Boolean);
+const OPEN_HOURS = opt("open-hours", undefined);
+const KEY_FILE = opt("key-file", "buyer.env");
+if (!/^[A-Za-z0-9._-]+$/.test(KEY_FILE)) { console.error("STOP: --key-file is a file name in the config folder, not a path."); process.exit(2); }
 const TOTAL = opt("total", "1");
 const EMAIL = opt("email", "");
 const RPC = opt("rpc", "https://api.devnet.solana.com");
@@ -50,19 +54,33 @@ const offer = await api("/api/budget/v1/prepare");
 if (!/devnet/i.test(String(offer.network))) die(`this server is ${offer.network}, not devnet. Nothing was signed.`);
 if (!offer.open) die("Budgets are not open on this server right now.");
 if (offer.emailConfirm) die("this server wants the alert email confirmed by link first; open one Budget on the page instead.");
-const provider = offer.providers.find((p) => p.id.toLowerCase() === PROVIDER) ?? offer.providers.find((p) => `${p.id} ${p.name}`.toLowerCase().includes(PROVIDER));
-if (!provider) die(`no provider matches "${PROVIDER}". Offered: ${offer.providers.map((p) => `${p.id} (${p.name})`).join(", ")}`);
+if (PROVIDERS.length === 0 || PROVIDERS.length > 4) die("name 1 to 4 providers with --provider.");
+const picked = PROVIDERS.map((want) => {
+  const p = offer.providers.find((x) => x.id.toLowerCase() === want) ?? offer.providers.find((x) => `${x.id} ${x.name}`.toLowerCase().includes(want));
+  if (!p) die(`no provider matches "${want}". Offered: ${offer.providers.map((x) => `${x.id} (${x.name})`).join(", ")}`);
+  return p;
+});
+const provider = picked[0];
+if (picked.some((p) => p.token !== provider.token)) die("a Budget holds one token: pick providers paid in the same token.");
+let openHours;
+if (OPEN_HOURS !== undefined) {
+  openHours = Number(OPEN_HOURS);
+  if (!offer.openHours) die("this server has no open-period choice yet; leave out --open-hours.");
+  if (!offer.openHours.choices.includes(openHours)) die(`--open-hours must be one of ${offer.openHours.choices.join(", ")}.`);
+}
+const names = picked.map((p) => `${p.name} [${p.id}]`).join(", ");
 const token = offer.tokens[provider.token];
 if (!token) die(`${provider.token} is not offered here.`);
 const [whole, frac = ""] = TOTAL.split(".");
 const total = (BigInt(whole) * 10n ** BigInt(token.decimals) + BigInt((frac + "0".repeat(token.decimals)).slice(0, token.decimals) || "0")).toString();
 console.log(`Server: ${APP} (${offer.network})`);
 console.log(`Payer: ${payer.publicKey.toBase58()}`);
-console.log(`Provider: ${provider.name} [${provider.id}], paid in ${provider.token}`);
+console.log(`Providers: ${names}, paid in ${provider.token}`);
+console.log(`Open for: ${openHours ?? offer.openHours?.default ?? 72} hours`);
 console.log(`Total: ${TOTAL} ${provider.token} (${total} base units), judge: ${flag("judged") ? "RAP judge" : "none (release on completion)"}`);
 
 // 2. Prepare: the terms and the text the wallet signs.
-const prepared = await api("/api/budget/v1/prepare", { payer: payer.publicKey.toBase58(), token: provider.token, total, providerIds: [provider.id], email: EMAIL, judged: flag("judged") });
+const prepared = await api("/api/budget/v1/prepare", { payer: payer.publicKey.toBase58(), token: provider.token, total, providerIds: picked.map((p) => p.id), email: EMAIL, judged: flag("judged"), ...(openHours !== undefined ? { openHours } : {}) });
 console.log(`Budget address: ${prepared.budget}`);
 if (DRY) { console.log("Dry run: nothing signed or sent."); process.exit(0); }
 
@@ -76,7 +94,7 @@ const key = started.key;
 if (typeof key !== "string" || !/^rap_budget_[A-Za-z0-9_-]{20,100}\.[0-9a-f]{32}$/.test(key)) die("the server did not return a Budget key.");
 // Save the key first, so it is never lost even if a later step fails.
 mkdirSync(configDir, { recursive: true, mode: 0o700 });
-const file = join(configDir, "buyer.env");
+const file = join(configDir, KEY_FILE);
 const kept = existsSync(file) ? readFileSync(file, "utf8").split(/\r?\n/).filter((l) => l && !/^RAP_BUDGET_(KEY|NETWORK)=/.test(l)) : [];
 writeFileSync(`${file}.tmp`, [...kept, "RAP_BUDGET_NETWORK=devnet", `RAP_BUDGET_KEY=${key}`, ""].join("\n"), { mode: 0o600 });
 renameSync(`${file}.tmp`, file);
@@ -97,7 +115,7 @@ console.log("open_budget finalized.");
 // 6. Activate: the relay checks the Budget on chain and switches the key on.
 for (let i = 0; i < 40; i++) {
   const a = await api("/api/budget/v1/activate", { id: started.id });
-  if (a.status === "open") { console.log(`Budget OPEN: ${a.budget ?? prepared.budget}. The buyer skill can pay ${provider.name} now.`); process.exit(0); }
+  if (a.status === "open") { console.log(`Budget OPEN: ${a.budget ?? prepared.budget}. The buyer skill can pay ${names} now.`); process.exit(0); }
   await new Promise((r) => setTimeout(r, 5000));
 }
 die("the Budget did not activate within ~3 minutes. Run activate again later; the key is saved.");

@@ -641,3 +641,19 @@ test("a delegation proved by a memo in the lock transaction is taken only when t
 
 // Fee terms built from the current time stay at the launch rate after 1 April 2027.
 pinLaunchRateClock();
+
+test("a web-searching provider's quote and least lock count its searches' results as input", async () => {
+  const file = { upstream: { provider: "anthropic", model: "claude-sonnet-5-5", webSearch: { maxUses: 2, outputTokensPerSearch: 100, inputTokensPerSearch: 1000 } } } as Partial<ProviderConfigFile>;
+  const { call } = setup({ file });
+  const offer = ((await (await call()).json()) as { metered: Record<string, unknown> }).metered;
+  // 100 input tokens + 2 searches x 1,000: 2,100 at $3/M, 500 output at $15/M = 13,800.
+  assert.deepEqual(offer.estimate, { inputTokens: 2100, outputTokens: 500 });
+  assert.equal(offer.estimatedCost, "0.0138");
+  assert.equal(offer.suggestedMaxChargeBaseUnits, "27600");
+  // The floor: 408 + 2,000 input at $3/M (7,224) plus 7,500 output.
+  assert.equal(offer.minimumLockBaseUnits, "14724");
+  assert.deepEqual(offer.webSearch, { maxSearches: 2, inputTokensPerSearch: 1000, outputTokensPerSearch: 100 });
+  // The same request to a provider without search has the plain floor.
+  const plain = ((await (await setup().call()).json()) as { metered: { minimumLockBaseUnits: string } }).metered;
+  assert.equal(plain.minimumLockBaseUnits, "8724");
+});

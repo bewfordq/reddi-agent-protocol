@@ -22,6 +22,10 @@ export async function POST(request: Request) {
     return Response.json({ error: "invalid_client_metadata", error_description: "Send the client metadata as a JSON object." }, { status: 400, headers: OAUTH_JSON_HEADERS });
   }
   const result = registerClient(metadata as Record<string, unknown>, { serverSecret: rt.deps.serverSecret, env: process.env, nowSeconds: Math.floor(Date.now() / 1000) });
-  if (!result.ok) return Response.json({ error: result.error, error_description: result.description }, { status: 400, headers: OAUTH_JSON_HEADERS });
+  if (!result.ok) {
+    // Logged so an unknown chat app's callback can be added (MCP_EXTRA_REDIRECT_URIS); scheme, host and path only.
+    if (result.refusedRedirect) console.warn(`[mcp-connector] refused redirect ${result.refusedRedirect}`);
+    return Response.json({ error: result.error, error_description: result.description }, { status: 400, headers: OAUTH_JSON_HEADERS });
+  }
   return Response.json(result.response, { status: 201, headers: OAUTH_JSON_HEADERS });
 }

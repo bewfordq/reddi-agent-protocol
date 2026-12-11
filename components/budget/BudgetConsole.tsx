@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { Connection, Transaction } from "@solana/web3.js";
+import QRCode from "qrcode";
 import { shortAddress } from "@/lib/sandbox/client";
 import { toExplorerAddressUrl as explorerAddressUrl, toExplorerTxUrl as explorerTxUrl } from "@/lib/config/explorer";
 import { getNetworkProfile } from "@/lib/config/network";
@@ -24,6 +25,8 @@ const CHAIN = MAINNET ? "mainnet" : "devnet";
 const rpc = () => new Connection(getNetworkProfile().solana.rpcHttp, "confirmed");
 const POLL_MS = 5000;
 const ACTIVATE_POLL_MS = 3000;
+/** How often the page asks whether the phone wallet's open has landed (#1375). */
+const QR_POLL_MS = 3000;
 /** Evidence beside posted shares (calls signed, latest receipt) is read on the first load and then about once a minute, not on every poll. */
 const EVIDENCE_EVERY_POLLS = 12;
 const SLOT_MS = 400;
@@ -40,7 +43,7 @@ const budgetInUrl = () => new URLSearchParams(window.location.search).get("b");
 type TokenName = "SOL" | "USDC" | "AUDD";
 /** The order the token picker lists them in: on mainnet the stablecoins first, so USDC is the default. */
 const TOKEN_ORDER: TokenName[] = MAINNET ? ["USDC", "AUDD", "SOL"] : ["SOL", "USDC", "AUDD"];
-type Provider = { id: string; name: string; model: string; tagline: string; payTo: string; token: TokenName; pricing: { inputPerMillionUsd: string; outputPerMillionUsd: string } | { inputPerMillionAudd: string; outputPerMillionAudd: string } | { inputPerMillionSol: string; outputPerMillionSol: string } };
+type Provider = { id: string; name: string; model: string; tagline: string; payTo: string; token: TokenName; pricing: { inputPerMillionUsd: string; outputPerMillionUsd: string } | { inputPerMillionAudd: string; outputPerMillionAudd: string } | { inputPerMillionSol: string; outputPerMillionSol: string } ; independent?: boolean; judgedOnly?: boolean };
 /** "1 day", "3 days", "7 days"; hours otherwise. */
 function openPeriod(hours: number): string {
   if (hours % 24 !== 0) return `${hours} hours`;
@@ -48,7 +51,7 @@ function openPeriod(hours: number): string {
   return days === 1 ? "1 day" : `${days} days`;
 }
 
-type Offer = { providers: Provider[]; tokens: Partial<Record<TokenName, { decimals: number; min?: string; max: string; defaultTotal: string; mint: string | null }>>; judge: string | null; open?: boolean; signerOrigin?: string | null; emailConfirm?: boolean; openHours?: { choices: number[]; default: number } };
+type Offer = { providers: Provider[]; tokens: Partial<Record<TokenName, { decimals: number; min?: string; max: string; defaultTotal: string; mint: string | null }>>; judge: string | null; open?: boolean; signerOrigin?: string | null; emailConfirm?: boolean; openHours?: { choices: number[]; default: number }; qr?: boolean; connector?: boolean };
 type SliceAction = "approve" | "dispute" | "payout";
 type Slice = {
   payee: string;
@@ -262,6 +265,9 @@ export default function BudgetConsole() {
   const [gone, setGone] = useState(false);
   const [copied, setCopied] = useState(false);
   const [lastSignature, setLastSignature] = useState<string | null>(null);
+  /** "Pay with your phone" (#1375): the QR on show, and whether it has ended. */
+  const [phone, setPhone] = useState<{ ticket: string; image: string; url: string; expiresAt: number; ended: boolean } | null>(null);
+  const phoneRun = useRef(0);
   const watching = useRef<string | null>(null);
 
   useEffect(() => {
@@ -492,6 +498,82 @@ export default function BudgetConsole() {
     }
   }
 
+  /**
+   * "Pay with your phone" (#1375): shows a Solana Pay QR for these terms. The
+   * phone wallet that scans it signs the open alone; this page keeps the
+   * agent's key, finds the open by the QR's reference, and switches the key on.
+   */
+  async function payWithPhone() {
+    if (!offer) return;
+    setMessage(null);
+    const t = offer.tokens[token];
+    if (!t) return;
+    const units = unitsOf(total, t.decimals);
+    if (units === undefined || units <= BigInt(0)) {
+      setMessage(`Give the Budget an amount in ${token}.`);
+      return;
+    }
+    if (picked.length === 0) {
+      setMessage("Pick at least one provider your agent may pay.");
+      return;
+    }
+    const run = ++phoneRun.current;
+    setBusy("phone");
+    try {
+      const response = await fetch("/api/budget/v1/qr/prepare", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token, total: units.toString(), providerIds: picked, email, judged: judged && offer.judge !== null, ...(offer.openHours ? { openHours } : {}) }),
+      });
+      const body = (await response.json()) as { ticket?: string; agentSecret?: string; solanaPayUrl?: string; expiresAt?: number };
+      if (!response.ok || !body.ticket || !body.agentSecret || !body.solanaPayUrl || !body.expiresAt) {
+        setMessage(errorText(body, "The QR could not be made. Nothing was signed."));
+        return;
+      }
+      const image = await QRCode.toDataURL(body.solanaPayUrl, { margin: 1, width: 300, errorCorrectionLevel: "M" });
+      setPhone({ ticket: body.ticket, image, url: body.solanaPayUrl, expiresAt: body.expiresAt, ended: false });
+      void watchPhone(run, body.ticket, body.agentSecret, body.expiresAt);
+    } catch {
+      setMessage("The QR could not be made. Nothing was signed; try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function watchPhone(run: number, ticket: string, agentSecret: string, expiresAt: number) {
+    // Polls a little past the QR's end: a wallet can sign just before it and land just after.
+    while (phoneRun.current === run && Date.now() < (expiresAt + 120) * 1000) {
+      try {
+        const response = await fetch("/api/budget/v1/qr/status", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ticket }), cache: "no-store" });
+        const body = (await response.json()) as { state?: string; id?: string; budget?: string };
+        if (phoneRun.current !== run) return;
+        if (response.ok && body.state === "found" && body.id && body.budget) {
+          const key = `${agentSecret}.${body.id}`;
+          setPhone(null);
+          setKey(key);
+          setKeyModel(offer?.providers.find((p) => p.id === picked[0])?.model ?? null);
+          writePending({ id: body.id, budget: body.budget, key });
+          setWaiting({ id: body.id, budget: body.budget });
+          void activate(body.id, body.budget);
+          return;
+        }
+        if (!response.ok && response.status !== 503 && response.status !== 429) {
+          setPhone((current) => (current ? { ...current, ended: true } : current));
+          return;
+        }
+      } catch {
+        // Retried.
+      }
+      await new Promise((resolve) => setTimeout(resolve, QR_POLL_MS));
+    }
+    if (phoneRun.current === run) setPhone((current) => (current ? { ...current, ended: true } : current));
+  }
+
+  function cancelPhone() {
+    phoneRun.current++;
+    setPhone(null);
+  }
+
   async function activate(id: string, budget: string) {
     for (let i = 0; i < 60; i++) {
       try {
@@ -615,6 +697,7 @@ export default function BudgetConsole() {
   -H "authorization: Bearer <your key>" \\
   -H "content-type: application/json" \\
   -d '{"model":"${keyModel ?? "<provider model>"}","messages":[{"role":"user","content":"Hello"}]}'`}</pre>
+          {offer?.connector ? <ChatAppPanel /> : null}
           <p className="mt-3 text-sm text-gray-400">
             Setting up the agent itself? <Link className="underline hover:text-white" href="/agent-setup">Agent setup</Link> has the steps for each kind of agent.
           </p>
@@ -695,12 +778,15 @@ export default function BudgetConsole() {
                   ) : null}
                   {offer.providers.filter((p) => p.token === token).map((p) => {
                     const on = picked.includes(p.id);
+                    // Listed providers are paid from judged Budgets only (#1373).
+                    const needsJudge = p.judgedOnly === true && !(judged && offer.judge !== null);
                     return (
                       <label key={p.id} className={`flex items-start gap-3 rounded-2xl border p-4 ${on ? "border-brand-green bg-brand-green/10" : "border-white/10 bg-black/20"}`} data-testid={`budget-provider-${p.id}`}>
-                        <input type="checkbox" className="mt-1" checked={on} disabled={!on && picked.length >= MAX_PROVIDERS} onChange={(e) => toggle(p.id, e.target.checked)} />
+                        <input type="checkbox" className="mt-1" checked={on} disabled={!on && (picked.length >= MAX_PROVIDERS || needsJudge)} onChange={(e) => toggle(p.id, e.target.checked)} />
                         <span>
                           <span className="font-semibold text-white">{p.name}</span>
-                          <span className="block text-sm text-gray-300">{p.tagline}</span>
+                          {p.independent ? <span className="ml-2 rounded-full border border-white/20 px-2 py-0.5 text-xs text-gray-300" data-testid={`budget-provider-independent-${p.id}`}>Independent provider</span> : null}
+                          <span className="block text-sm text-gray-300">{p.independent ? `Runs ${p.model} on its own hardware. Not run by Reddi Agent Protocol. Paid only from a Budget with the RAP judge.` : p.judgedOnly ? `Runs ${p.model}. Paid only from a Budget with the RAP judge.` : p.tagline}</span>
                           <span className="mt-1 block text-xs text-gray-400">{"inputPerMillionAudd" in p.pricing ? `${p.pricing.inputPerMillionAudd} AUDD per million tokens in, ${p.pricing.outputPerMillionAudd} AUDD out` : "inputPerMillionSol" in p.pricing ? `${p.pricing.inputPerMillionSol} SOL per million tokens in, ${p.pricing.outputPerMillionSol} SOL out` : `$${p.pricing.inputPerMillionUsd} per million tokens in, $${p.pricing.outputPerMillionUsd} out`}</span>
                         </span>
                       </label>
@@ -727,7 +813,7 @@ export default function BudgetConsole() {
                       </span>
                     </label>
                     <label className={`flex items-start gap-3 rounded-2xl border p-4 ${!judged ? "border-brand-green bg-brand-green/10" : "border-white/10 bg-black/20"}`} data-testid="budget-judge-none">
-                      <input type="radio" name="budget-judge" className="mt-1" checked={!judged} onChange={() => setJudged(false)} />
+                      <input type="radio" name="budget-judge" className="mt-1" checked={!judged} onChange={() => { setJudged(false); setPicked((ids) => ids.filter((id) => !offer.providers.find((p) => p.id === id)?.judgedOnly)); }} />
                       <span>
                         <span className="font-semibold text-white">No judge</span>
                         <span className="block text-sm text-gray-300">Each provider is paid as soon as it posts what it is owed, never more than its share. Nobody can dispute a post, so pick it only for providers you trust. Until 1 April 2027, RAP pays the protocol fee on these payouts back to the provider.</span>
@@ -774,6 +860,38 @@ export default function BudgetConsole() {
                 </button>
                 <span className="text-sm text-gray-400">With your wallet set to {NETWORK_LABEL}, it signs twice: a message that lets the RAP relay spend for your agent, then the lock.</span>
               </div>
+              {offer.qr ? (
+                <div className="space-y-3" data-testid="budget-phone">
+                  {!phone ? (
+                    <div className="flex flex-wrap items-center gap-4">
+                      <button type="button" onClick={payWithPhone} disabled={busy !== null} className={quiet} data-testid="budget-phone-start">
+                        {busy === "phone" ? "Making the QR…" : "Pay with your phone instead"}
+                      </button>
+                      <span className="text-sm text-gray-400">No wallet in this browser? Scan a QR with your phone wallet, set to {NETWORK_LABEL}. It signs once, and the agent&apos;s key shows here.</span>
+                    </div>
+                  ) : (
+                    <div className={`${card} flex flex-wrap items-start gap-6`} aria-live="polite">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={phone.image} alt="Solana Pay QR code that opens this Budget from a phone wallet" width={300} height={300} className={`rounded-xl bg-white p-2 ${phone.ended ? "opacity-30" : ""}`} data-testid="budget-phone-qr" />
+                      <div className="max-w-md space-y-3 text-sm leading-6 text-gray-200">
+                        {phone.ended ? (
+                          <p data-testid="budget-phone-ended">This QR has ended, or another wallet already used it. Nothing was opened from this page.</p>
+                        ) : (
+                          <>
+                            <p>Scan with a Solana Pay wallet such as Phantom or Solflare, set to {NETWORK_LABEL}. Check the amount, then approve. This page shows your agent&apos;s key once the Budget is open.</p>
+                            <p className="text-gray-400">Only scan a QR on a page you opened yourself: the agent&apos;s key goes to the page that shows the QR. This one ends after 8 minutes.</p>
+                            <a href={phone.url} className="inline-block text-brand-green underline md:hidden" data-testid="budget-phone-link">Open in my wallet app</a>
+                          </>
+                        )}
+                        <div className="flex flex-wrap gap-3">
+                          {phone.ended ? <button type="button" onClick={payWithPhone} disabled={busy !== null} className={primary}>Make a fresh QR</button> : null}
+                          <button type="button" onClick={cancelPhone} className={quiet}>Cancel</button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : null}
             </div>
           ) : null}
           <p className="mt-6 text-sm text-gray-400">
@@ -926,5 +1044,22 @@ function BudgetDashboard(props: {
         <p className="text-sm text-gray-400">Done. <a className="underline" href={explorerTxUrl(props.lastSignature)} target="_blank" rel="noreferrer">See the transaction</a>.</p>
       ) : null}
     </section>
+  );
+}
+
+/** Shown with the key when this server runs the chat-app connector (#1378): the address to add and where the key goes. */
+function ChatAppPanel() {
+  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  return (
+    <div className="mt-5 rounded-2xl border border-white/10 bg-black/30 p-4" data-testid="budget-chat-app">
+      <p className="text-sm font-semibold text-white">Using Claude, ChatGPT or another chat app?</p>
+      <p className="mt-1 max-w-3xl text-sm leading-6 text-gray-300">
+        Add this address as a custom connector in the app. When it asks you to sign in, paste the key on our connect page, not in the chat: the app only ever gets a sign-in that can spend up to the limit you set, and you can disconnect it any time.
+      </p>
+      <code className="mt-3 block max-w-full overflow-x-auto rounded-xl border border-white/10 bg-black/40 px-4 py-3 font-mono text-sm text-gray-100" data-testid="budget-chat-app-address">{`${origin}/api/mcp`}</code>
+      <p className="mt-3 text-sm text-gray-400">
+        Steps for each app are on the <Link className="underline hover:text-white" href="/connect">connect page</Link>.
+      </p>
+    </div>
   );
 }

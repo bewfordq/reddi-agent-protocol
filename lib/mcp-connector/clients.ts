@@ -10,13 +10,13 @@
  */
 
 import { safeEqual, sign } from "./crypto";
-import { redirectAllowed } from "./config";
+import { redirectAllowed, redirectForLog } from "./config";
 
 export type RegisteredClient = { name: string; redirectUris: string[]; issuedAt: number };
 
 export type RegistrationResult =
   | { ok: true; clientId: string; response: Record<string, unknown> }
-  | { ok: false; error: "invalid_redirect_uri" | "invalid_client_metadata"; description: string };
+  | { ok: false; error: "invalid_redirect_uri" | "invalid_client_metadata"; description: string; refusedRedirect?: string };
 
 const MAX_NAME = 80;
 const MAX_URIS = 5;
@@ -35,7 +35,7 @@ export function registerClient(metadata: Record<string, unknown>, input: { serve
     return { ok: false, error: "invalid_redirect_uri", description: `Send 1 to ${MAX_URIS} redirect_uris.` };
   }
   const refused = (uris as string[]).find((u) => !redirectAllowed(u, input.env));
-  if (refused) return { ok: false, error: "invalid_redirect_uri", description: "This connector sends people back only to a known chat app's callback or to a loopback address." };
+  if (refused) return { ok: false, error: "invalid_redirect_uri", description: "This connector sends people back only to a known chat app's callback or to a loopback address.", refusedRedirect: redirectForLog(refused) };
   const method = metadata.token_endpoint_auth_method;
   if (method !== undefined && method !== "none") return { ok: false, error: "invalid_client_metadata", description: "Only public clients (token_endpoint_auth_method none) with PKCE are accepted." };
   const grants = metadata.grant_types;

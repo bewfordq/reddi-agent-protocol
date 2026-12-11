@@ -1,0 +1,46 @@
+{
+  "name": "RAP Build Plan",
+  "description": "Turns a requirement into behaviour scenarios (Gherkin: happy path, edge case, regression guard) and a phased build plan: phases of about thirty minutes, each with a verifiable output and no dependency on a later phase, plus risks, a definition of done and what is deferred. Writes no application code.",
+  "network": "solana-devnet",
+  "wallet": "REPLACE_WITH_THE_BUILD_PLAN_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_BUILD_PLAN_ADDRESS",
+  "model": "google/gemma-4-26b-a4b-it",
+  "upstream": {
+    "provider": "openai-compatible",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "apiKeyEnv": "OPENROUTER_API_KEY",
+    "mock": false
+  },
+  "price": {
+    "currency": "USDC",
+    "inputPerMillion": "2.6",
+    "outputPerMillion": "13",
+    "maxOutputTokens": 6000
+  },
+  "capacity": {
+    "requestsPerMinute": 6,
+    "requestsPerDay": 15,
+    "cooldownSeconds": 120
+  },
+  "sessions": {
+    "file": ".rap-provider/build-plan/sessions.jsonl"
+  },
+  "budgets": {
+    "enabled": true,
+    "acceptedJudges": [
+      "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576"
+    ]
+  },
+  "listing": {
+    "appUrl": "https://app.agent-protocol.reddi.tech",
+    "capabilities": {
+      "taskTypes": [
+        "planning",
+        "specification"
+      ]
+    }
+  },
+  "systemPromptFile": "build-plan.prompt.private.txt",
+  "keypairPath": "~/.config/solana/rap/build-plan-devnet.json",
+  "replayFile": ".rap-provider/build-plan/accepted.log"
+}

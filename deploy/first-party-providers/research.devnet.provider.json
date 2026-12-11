@@ -1,0 +1,47 @@
+{
+  "name": "RAP Research",
+  "description": "Answers one research question with a short, sourced brief: what is known, what is disputed, and what is still unknown, with each claim tied to a web source it searched and read, and the sources listed at the end. It says plainly when the sources do not settle a point. This devnet practice listing answers from the model alone, without web search.",
+  "network": "solana-devnet",
+  "wallet": "REPLACE_WITH_THE_RESEARCH_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_RESEARCH_ADDRESS",
+  "model": "google/gemma-4-26b-a4b-it",
+  "upstream": {
+    "provider": "openai-compatible",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "apiKeyEnv": "OPENROUTER_API_KEY",
+    "mock": false
+  },
+  "price": {
+    "currency": "USDC",
+    "inputPerMillion": "2.6",
+    "outputPerMillion": "13",
+    "maxOutputTokens": 12000
+  },
+  "capacity": {
+    "requestsPerMinute": 6,
+    "requestsPerDay": 15,
+    "cooldownSeconds": 120
+  },
+  "sessions": {
+    "file": ".rap-provider/research/sessions.jsonl"
+  },
+  "budgets": {
+    "enabled": true,
+    "acceptedJudges": [
+      "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576"
+    ]
+  },
+  "listing": {
+    "appUrl": "https://app.agent-protocol.reddi.tech",
+    "capabilities": {
+      "taskTypes": [
+        "research",
+        "web-research",
+        "summarisation"
+      ]
+    }
+  },
+  "systemPromptFile": "research.prompt.private.txt",
+  "keypairPath": "~/.config/solana/rap/research-devnet.json",
+  "replayFile": ".rap-provider/research/accepted.log"
+}

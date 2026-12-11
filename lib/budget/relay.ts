@@ -71,6 +71,8 @@ export const RESERVE_COMPUTE_UNITS = 60_000;
 export const RELAY_MAX_BODY_BYTES = 32_768;
 /** Per-call provider timeout: model calls can be slow. */
 export const PROVIDER_TIMEOUT_MS = 120_000;
+/** Per-call timeout for an independent (listed) provider, which RAP does not run (#1373). */
+export const LISTED_PROVIDER_TIMEOUT_MS = 60_000;
 /** The whole relayed call, every provider round included, ends within this (the route allows 300 s). */
 export const RELAY_DEADLINE_MS = 260_000;
 /** The most of a provider's answer the relay reads and passes on. */
@@ -194,7 +196,9 @@ function errorCode(answer: ProviderAnswer): { code?: string; body?: Record<strin
 /** The provider for a call: by model or id, among those the payer named, in the Budget's token. */
 export function pickProvider(record: SpenderRecord, model: string, env?: Record<string, string | undefined>): BudgetProvider | { code: string; message: string } {
   const token = budgetTokenForMint(record.network, record.mint ?? null);
-  const named = token ? budgetProviderDirectory(env).filter((p) => record.expectedPayees.includes(p.payee) && p.token === token) : [];
+  // An independent provider is called only for a Budget whose signed terms name a judge (#1373).
+  const judged = typeof record.terms?.judge === "string" && record.terms.judge.length > 0;
+  const named = token ? budgetProviderDirectory(env).filter((p) => record.expectedPayees.includes(p.payee) && p.token === token && (p.source !== "listing" || judged)) : [];
   const provider = named.find((p) => p.model === model || p.id === model);
   if (provider) return provider;
   const list = named.map((p) => `${p.model} (${p.name})`).join(", ");
@@ -276,12 +280,16 @@ export async function relayBudgetCall(input: { key: string | null; bodyText: str
     const left = deadline - now();
     if (left < 5_000) return refuse(504, "relay_timeout", `${provider.name} took too long. Try again.`);
     try {
-      const answer = await deps.callProvider(provider, forwarded, headers, Math.min(PROVIDER_TIMEOUT_MS, left));
+      const answer = await deps.callProvider(provider, forwarded, headers, Math.min(provider.source === "listing" ? LISTED_PROVIDER_TIMEOUT_MS : PROVIDER_TIMEOUT_MS, left));
       if (Buffer.byteLength(answer.bodyText, "utf8") > PROVIDER_MAX_ANSWER_BYTES) {
         return refuse(502, "provider_answer_too_large", `${provider.name} sent back more than the relay passes on. It may have charged for the call: check your Budget before you retry.`, {}, "unknown");
       }
       return answer;
-    } catch {
+    } catch (error) {
+      // Refused before any connection was made (a private or unresolvable address): the provider never saw the call.
+      if (error instanceof Error && error.name === "OutboundRefusedError") {
+        return refuse(502, "provider_address_refused", `${provider.name}'s address is not one the relay will call. Nothing was sent to it and nothing was charged.`);
+      }
       // The call may have reached the provider and been served before the answer was lost.
       return refuse(502, "provider_unreachable", `${provider.name} could not be reached, or took too long. It may have charged for the call: check your Budget before you retry.`, {}, "unknown");
     }
@@ -310,7 +318,9 @@ export async function relayBudgetCall(input: { key: string | null; bodyText: str
   const receipt = answer.status === 200 ? receiptOf(answer.headers) : undefined;
   if (receipt && deps.saveReceipt) await deps.saveReceipt({ budget: expect.budget, createdSlot: record.createdSlot, payee: provider.payee, receipt }).catch(() => false);
   const charged = chargeOf(answer, receipt, { record, provider, programId: deps.programId, bodyHash });
-  return { status: answer.status, headers: { ...passHeaders(answer.headers), "x-rap-budget-provider": provider.id, ...charged }, bodyText: answer.bodyText };
+  // An independent provider's answer is passed on as JSON whatever it called it, and never sniffed (#1373).
+  const fixed: Record<string, string> = provider.source === "listing" ? { "content-type": "application/json; charset=utf-8", "x-content-type-options": "nosniff" } : {};
+  return { status: answer.status, headers: { ...passHeaders(answer.headers), ...fixed, "x-rap-budget-provider": provider.id, ...charged }, bodyText: answer.bodyText };
 }
 
 /** Provider refusals of a handed reserve that are about its own limits, not a reserve left unused (provider kit 0.4.1). */
