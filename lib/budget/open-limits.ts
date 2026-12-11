@@ -47,7 +47,11 @@ export async function openBudgetRoom(
   if (records.length >= limits.total) {
     return { ok: false, status: 503, code: "budgets_full", message: "RAP has as many Budgets open as it takes for now. Try again later, or close a Budget you no longer use." };
   }
-  if (records.filter((r) => r.payer === input.payer).length >= limits.perPayer) {
+  // A pending QR record (#1375) names a payer who has signed nothing yet: anyone can make one by
+  // posting that wallet's address to the Solana Pay link, so it holds a slot in the total but not
+  // in the payer's own count, or a stranger could fill a wallet's slots. Once open, it counts.
+  const payerCounts = (r: (typeof records)[number]) => r.payer === input.payer && !(r.status === "pending" && r.authorization?.kind === "commitment");
+  if (records.filter(payerCounts).length >= limits.perPayer) {
     return { ok: false, status: 429, code: "payer_budgets_full", message: `This wallet already has ${limits.perPayer} Budgets open or opening. Close one you no longer use, then open another.` };
   }
   return undefined;

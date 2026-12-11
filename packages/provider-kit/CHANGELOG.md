@@ -4,6 +4,12 @@ All notable changes to this package are documented here. Dates are AEST.
 
 ## Unreleased
 
+### Fixed
+
+- Test page: a question now shows at once with "Waiting for your provider's answer…" until the answer arrives, and the "reserving its slice" note clears once the call is paid. When a thinking model (qwen3 and the like) spends every output token thinking and returns no answer text, the page says so, says what to change, and can show the model's thinking, where it used to show a paid call with a blank answer. The page now asks for up to 800 output tokens (was 400); your `price.maxOutputTokens` still caps it.
+
+## 0.7.0 — 2026-12-11
+
 ### Added
 
 - Set up a provider wallet without the Solana CLI (#1369). `rap-provider wallet new [--out <file>]` writes a new keypair file (the same 64-number JSON array `solana-keygen` writes) at `~/.config/rap/provider-wallet.json` by default, readable by its owner only, prints the address and a backup warning, and never prints the secret; it refuses, and overwrites nothing, when a file is already there. `rap-provider init --new-wallet` does that and writes the address and key path into `provider.json`. `rap-provider wallet address` prints the configured key file's address. `rap-provider wallet protect` makes a key file private (mode 600, or on Windows an access list naming only the current user).

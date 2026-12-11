@@ -18,6 +18,7 @@
 // after the wait shown; 4 charged "unknown", do not retry without asking; 1 usage error.
 // Needs Node 18 or newer. No packages to install.
 
+import { createHash } from "node:crypto";
 import { readFileSync, appendFileSync, mkdirSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -65,23 +66,65 @@ function ledgerPath(network) {
   return join(configDir, `receipts-${network}.jsonl`);
 }
 
-function readLedger(network) {
-  const p = ledgerPath(network);
-  if (!existsSync(p)) return [];
-  return readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+/** A short label for the Budget a key belongs to: a hash of the key, so receipts of two Budgets never mix and the key is not stored. */
+function budgetTag(key) {
+  return createHash("sha256").update(`rap-buyer-ledger:${key}`).digest("hex").slice(0, 12);
 }
 
-/** Running total: each provider's latest slice cost (what its share owes so far), summed. */
+/** This Budget's receipts only. Receipts saved before entries carried a Budget label are left out. */
+function readLedger(network, key) {
+  const p = ledgerPath(network);
+  if (!existsSync(p)) return [];
+  const tag = budgetTag(key);
+  return readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((e) => e && e.budget === tag);
+}
+
+/** The provider's shares (slices) seen so far, oldest first: a new one starts when its call count or cost goes back. */
+function slices(entries, provider) {
+  const out = [];
+  let last = null;
+  for (const e of entries) {
+    if (e.provider !== provider || e.sliceCost == null) continue;
+    const cost = BigInt(e.sliceCost);
+    const calls = e.sliceCalls == null ? null : Number(e.sliceCalls);
+    const fresh = !last || cost < last.cost || (calls != null && last.calls != null && calls <= last.calls);
+    if (fresh) { last = { cost, calls }; out.push(last); } else { last.cost = cost; last.calls = calls; }
+  }
+  return out;
+}
+
+/**
+ * What one call cost: the rise in the provider's share since this script's last call on it.
+ * Known only when no call was missed in between (the share's call count went up by exactly one).
+ */
+function callCost(before, provider, sliceCost, sliceCalls) {
+  if (sliceCost == null || sliceCalls == null) return null;
+  const cost = BigInt(sliceCost);
+  const calls = Number(sliceCalls);
+  if (calls === 1) return cost.toString();
+  const prev = slices(before, provider).at(-1);
+  if (prev && prev.calls === calls - 1 && cost >= prev.cost) return (cost - prev.cost).toString();
+  return null;
+}
+
+/** Running total: every share each provider has had, summed. */
 function totals(entries) {
-  const latest = new Map();
-  for (const e of entries) if (e.provider && e.sliceCost != null) latest.set(e.provider, e);
   let total = 0n;
   const perProvider = [];
-  for (const [provider, e] of latest) {
-    total += BigInt(e.sliceCost);
-    perProvider.push({ provider, owedBaseUnits: e.sliceCost, calls: e.sliceCalls });
+  for (const provider of new Set(entries.filter((e) => e.provider && e.sliceCost != null).map((e) => e.provider))) {
+    const owed = slices(entries, provider).reduce((sum, s) => sum + s.cost, 0n);
+    total += owed;
+    perProvider.push({ provider, owedBaseUnits: owed.toString(), calls: entries.filter((e) => e.provider === provider && e.charged === "true").length });
   }
   return { totalBaseUnits: total.toString(), perProvider, paidCalls: entries.filter((e) => e.charged === "true").length };
+}
+
+/** Base units with the USDC reading beside them (6 decimals), e.g. "122 (0.000122 if this Budget is in USDC)". */
+function amount(units) {
+  if (units == null || !/^\d+$/.test(String(units))) return null;
+  const padded = String(units).padStart(7, "0");
+  const usdc = `${padded.slice(0, -6)}.${padded.slice(-6)}`.replace(/0+$/, "").replace(/\.$/, "");
+  return `${units} (${usdc} if this Budget is in USDC)`;
 }
 
 function stop(code, lines) {
@@ -149,20 +192,20 @@ async function call(model, rest, key, network) {
     let data;
     try { data = JSON.parse(text); } catch { data = null; }
     const answer = data?.choices?.[0]?.message?.content ?? text;
-    const entry = {
-      at: new Date().toISOString(), network, model, provider, charged,
-      sliceCost: h("x-rap-budget-slice-cost"), sliceCalls: h("x-rap-budget-slice-calls"),
-      usage: data?.usage ?? null, receipt,
-    };
+    const sliceCost = h("x-rap-budget-slice-cost");
+    const sliceCalls = h("x-rap-budget-slice-calls");
+    const thisCall = callCost(readLedger(network, key), provider, sliceCost, sliceCalls);
+    const entry = { at: new Date().toISOString(), network, budget: budgetTag(key), model, provider, charged, callCost: thisCall, sliceCost, sliceCalls, usage: data?.usage ?? null, receipt };
     mkdirSync(configDir, { recursive: true, mode: 0o700 });
     appendFileSync(ledgerPath(network), JSON.stringify(entry) + "\n", { mode: 0o600 });
-    const t = totals(readLedger(network));
+    const t = totals(readLedger(network, key));
     stop(0, [
       "STATUS: answered",
       `PROVIDER: ${provider ?? "unknown"}`,
       `CHARGED: ${charged}`,
-      `PROVIDER SHARE OWED SO FAR (base units): ${entry.sliceCost ?? "not reported"}`,
-      `RUNNING TOTAL ON ${network.toUpperCase()} (base units, all providers): ${t.totalBaseUnits}`,
+      `THIS CALL COST (base units): ${amount(thisCall) ?? "not known (report the running total instead)"}`,
+      `THIS PROVIDER'S SHARE SO FAR (base units): ${amount(entry.sliceCost) ?? "not reported"}`,
+      `RUNNING TOTAL FOR THIS BUDGET (base units, all providers): ${amount(t.totalBaseUnits)}`,
       `RECEIPT: ${receipt ? `${receipt.header} saved to ${ledgerPath(network)}` : "none returned"}`,
       "ANSWER:",
       scrub(answer, key),
@@ -181,8 +224,8 @@ async function call(model, rest, key, network) {
     const wait = h("retry-after") || "30";
     stop(3, [...head, `Nothing was charged. Wait ${wait} seconds, then retry once. If it fails again, tell your person.`]);
   }
-  if (code === "provider_not_in_budget") stop(2, [...head, "Use one of the models the message lists. If none fits the task, tell your person."]);
-  if (code === "budget_share_used" || code === "budget_share_too_small" || code === "provider_not_reserving") stop(2, [...head, "This provider can take no more. Use another model on this Budget, or tell your person."]);
+  if (code === "provider_not_in_budget") stop(2, [...head, "Do not run this call again. Nothing was charged. If one of the models the message lists fits the task, ask your person before using it; otherwise tell your person."]);
+  if (code === "budget_share_used" || code === "budget_share_too_small" || code === "provider_not_reserving") stop(2, [...head, "Do not run this call again. This provider can take no more. Tell your person; they may pick another model on this Budget."]);
   if (code === "budget_key_required" || code === "budget_key_invalid") stop(2, [...head, `The key is missing or not valid on ${network}. Tell your person to run the installer again (it asks for the key and the network). Never ask them to paste the key into chat.`]);
   stop(2, [...head, "Stop and tell your person. Do not retry in a loop."]);
 }
@@ -198,8 +241,8 @@ async function main() {
     stop(0, ["STATUS: ready", `NETWORK: ${network}`, `RELAY: ${relayUrl(network)}`]);
   }
   if (cmd === "total") {
-    const entries = readLedger(network);
-    const t = totals(entries);
+    if (!key) stop(2, ["STATUS: no key", "No Budget key is set, so there is no Budget to total. Ask your person to run the installer."]);
+    const t = totals(readLedger(network, key));
     console.log(JSON.stringify({ network, ...t, receiptsFile: ledgerPath(network) }, null, 2));
     process.exit(0);
   }
