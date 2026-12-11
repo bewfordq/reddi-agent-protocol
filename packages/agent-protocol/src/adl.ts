@@ -393,8 +393,12 @@ export function adlProblems(report: AdlConformanceReport): string[] {
 
 export type AdlNetwork = "solana-devnet" | "solana-mainnet-beta";
 
-/** Units a provider can sell besides model tokens: the units a reddi.receipt.v2 receipt can state. */
-export const ADL_V03_OUTPUT_UNITS = ["second", "image", "character", "page"] as const;
+/**
+ * Units a provider can sell besides model tokens: the units a reddi.receipt.v2
+ * receipt can state. `decision` is one answer from a fixed set (yes or no, a
+ * label, a score), priced the same whatever the input's length.
+ */
+export const ADL_V03_OUTPUT_UNITS = ["second", "image", "character", "page", "decision"] as const;
 export type AdlOutputUnitName = (typeof ADL_V03_OUTPUT_UNITS)[number];
 
 /**
@@ -416,6 +420,17 @@ export type AdlPrice =
  * asset.
  */
 export type AdlBudgetTerms = { acceptedJudges: string[]; minReservation?: string };
+
+/**
+ * What a decision provider (`outputUnit.unit: "decision"`) promises about its
+ * answers: the JSON Schema every paid answer meets, and optionally how fast it
+ * answers (`model.cost.latencyBudget`, for example "300ms"). It states a
+ * shape, never that an answer is correct.
+ */
+export type AdlDecisionTerms = { answerSchema: Record<string, unknown>; latencyBudget?: string };
+
+/** The id of the output check a decision provider's ADL carries. */
+export const ADL_DECISION_GATE_ID = "decision-answer-shape";
 
 /**
  * The price of one output unit, as a decimal string in the asset
@@ -455,6 +470,8 @@ export interface ProviderAdlInput {
   endpointUrl?: string;
   /** Pooled Budget terms, for a per-token provider that takes Budgets. Left out: the provider takes none. */
   budget?: AdlBudgetTerms;
+  /** For a provider priced per decision: the shape of its answers. Needs `price.outputUnit.unit: "decision"`. */
+  decision?: AdlDecisionTerms;
 }
 
 const INTENT_ID = "charge-inference";
@@ -504,7 +521,8 @@ export function buildProviderAdl(input: ProviderAdlInput): AdlDocument {
     model: {
       capability: "chat",
       providers: { preferred: adlProviderFamily(input.model) },
-      requirements: { streaming: false },
+      requirements: { streaming: false, ...(input.decision ? { structuredOutput: true } : {}) },
+      ...(input.decision?.latencyBudget ? { cost: { latencyBudget: input.decision.latencyBudget } } : {}),
     },
     conformance: { requestedLevel: 3, evidenceRefs: [RECEIPT_EVIDENCE] },
     harness: {
@@ -539,6 +557,22 @@ export function buildProviderAdl(input: ProviderAdlInput): AdlDocument {
           retryable: false,
           onFailure: { completion: "block", defaultStatus: "fail", visibility: "trace-and-receipt" },
         },
+        // A decision provider: every paid answer meets this schema, or the call fails and is not charged.
+        ...(input.decision
+          ? [
+              {
+                id: ADL_DECISION_GATE_ID,
+                type: "output-check",
+                rule: "Every paid answer meets the declared answer schema. An answer that does not is not charged.",
+                required: true,
+                severity: "error",
+                appliesTo: { scope: "output" },
+                evidence: { ref: "trace:eval.checked", schema: input.decision.answerSchema },
+                retryable: true,
+                onFailure: { completion: "block", defaultStatus: "fail", visibility: "trace" },
+              },
+            ]
+          : []),
       ],
       runtime: { target: "local-python", network: { access: "none", allowlist: [], denyByDefault: true }, storage: { mode: "ephemeral" }, scheduler: { trigger: "manual" }, activation: { mode: "blocked" } },
       observability: {
@@ -617,6 +651,19 @@ export interface ProviderAdlTerms {
   price: AdlPrice;
   /** `extensions.x402.intents[].budget`, when the provider takes pooled Budgets. */
   budget?: AdlBudgetTerms;
+  /** For a provider priced per decision that states its answers: the schema every paid answer meets. */
+  decision?: AdlDecisionTerms;
+}
+
+/** The answer schema and latency a decision provider's document states, when its price is per decision. */
+function decisionTermsOf(doc: AdlDocument, price: AdlPrice): AdlDecisionTerms | undefined {
+  if (price.per !== "token" || price.outputUnit?.unit !== "decision") return undefined;
+  const gates = obj(doc.harness).evalGates;
+  const gate = (Array.isArray(gates) ? gates : []).find((g) => isObj(g) && g.type === "output-check" && g.required === true && g.id === ADL_DECISION_GATE_ID);
+  const schema = isObj(gate) && isObj(gate.evidence) ? gate.evidence.schema : undefined;
+  if (!isObj(schema)) return undefined;
+  const latency = obj(obj(doc.model).cost).latencyBudget;
+  return { answerSchema: schema as Record<string, unknown>, ...(typeof latency === "string" && latency ? { latencyBudget: latency } : {}) };
 }
 
 /**
@@ -642,6 +689,7 @@ export function providerTermsFromAdl(doc: AdlDocument): { ok: true; terms: Provi
   else return { ok: false, problems: ["the charge intent must be priced per token and settled by metered-escrow, or priced per call and settled by escrow"], report };
   const metadata = obj(doc.metadata);
   const identity = obj(obj(doc.extensions).identity);
+  const decision = decisionTermsOf(doc, listed);
   return {
     ok: true,
     report,
@@ -657,16 +705,17 @@ export function providerTermsFromAdl(doc: AdlDocument): { ok: true; terms: Provi
       payTo: String(intent.payTo),
       price: listed,
       ...(isObj(intent.budget) ? { budget: { acceptedJudges: (intent.budget.acceptedJudges as unknown[]).map(String), ...(typeof intent.budget.minReservation === "string" ? { minReservation: intent.budget.minReservation } : {}) } } : {}),
+      ...(decision ? { decision } : {}),
     },
   };
 }
 
 // BEGIN GENERATED ADL v0.3 SCHEMA
 // Generated by scripts/sync-adl-v03.mjs from nissan/reddiagent-lab
-// specs/ADL-v0.3.schema.json (sha256 da31f1972b7d048316aba51b7e0a72dc9c48254b51a7b603423384a17bdd8a10). Do not edit by hand.
+// specs/ADL-v0.3.schema.json (sha256 246d6995969d569447f34abccd5ac5d48f3076957be94367a9807428b1277491). Do not edit by hand.
 
 /** SHA-256 of the lab's ADL v0.3 JSON Schema this copy was made from. */
-export const ADL_V03_SCHEMA_SHA256 = "da31f1972b7d048316aba51b7e0a72dc9c48254b51a7b603423384a17bdd8a10";
+export const ADL_V03_SCHEMA_SHA256 = "246d6995969d569447f34abccd5ac5d48f3076957be94367a9807428b1277491";
 
 /** The ADL v0.3 JSON Schema (draft 2020-12). */
 export const ADL_V03_SCHEMA: Record<string, unknown> = {
@@ -3332,7 +3381,8 @@ export const ADL_V03_SCHEMA: Record<string, unknown> = {
                         "second",
                         "image",
                         "character",
-                        "page"
+                        "page",
+                        "decision"
                       ]
                     },
                     "tokensPerUnit": {

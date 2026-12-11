@@ -1,6 +1,6 @@
 {
-  "labCommit": "f67d796",
-  "schemaSha256": "da31f1972b7d048316aba51b7e0a72dc9c48254b51a7b603423384a17bdd8a10",
+  "labCommit": "89fd99f",
+  "schemaSha256": "246d6995969d569447f34abccd5ac5d48f3076957be94367a9807428b1277491",
   "reports": {
     "invalid/adl-v0.3-budget-judge-not-an-address.yaml": {
       "status": "fail",
@@ -424,6 +424,30 @@
       }
     },
     "valid/delegation-review-agent.yaml": {
+      "status": "pass",
+      "requestedLevel": 3,
+      "achievedLevel": 3,
+      "schemaValid": true,
+      "missingFieldsByLevel": {
+        "0": [],
+        "1": [],
+        "2": [],
+        "3": []
+      },
+      "forbiddenCapabilitiesByLevel": {
+        "0": [
+          "payment/reputation extension requires Level 3 or higher"
+        ],
+        "1": [
+          "payment/reputation extension requires Level 3 or higher"
+        ],
+        "2": [
+          "payment/reputation extension requires Level 3 or higher"
+        ],
+        "3": []
+      }
+    },
+    "valid/live-solana-decision-provider-agent.yaml": {
       "status": "pass",
       "requestedLevel": 3,
       "achievedLevel": 3,

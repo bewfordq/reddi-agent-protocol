@@ -17,6 +17,7 @@ import {
   PAGE_MAX_TOKENS,
   parseUnits,
   readAnswer,
+  readDecisionAnswer,
   readQuote,
   spenderSignedReserve,
   tokenAccountOf,
@@ -200,6 +201,7 @@ async function checkProvider() {
         <dt>Paid in</dt><dd>devnet ${escapeHtml(read.quote.currency)}</dd>
         <dt>Slice it asks for</dt><dd>${slice} ${escapeHtml(read.quote.currency)} (it reserves this from your Budget on the first call)</dd>
       </dl>`;
+    renderDecision();
     $<HTMLInputElement>("amount").value = formatUnits(BigInt(offer.reservation) * 3n, state.decimals);
     $("amount-currency").textContent = read.quote.currency;
     say("provider-note", "Your provider is reachable from this page and takes devnet Budgets.", "ok");
@@ -267,6 +269,37 @@ function remember() {
 
 // ---- step 4: chat -----------------------------------------------------------
 
+/** A decision provider gets a decision form: the answers it gives, the price of one, and an input box held to its limit. */
+function renderDecision() {
+  const d = state.quote?.decision;
+  $("chat-title").textContent = d ? "Ask your provider for a decision" : "Ask your provider something";
+  const info = $("decision-info");
+  info.hidden = !d;
+  const prompt = $<HTMLTextAreaElement>("prompt");
+  const count = $("input-count");
+  count.hidden = !d;
+  $<HTMLButtonElement>("send").dataset.label = "";
+  $("send").textContent = d ? "Decide" : "Send";
+  if (!d) {
+    prompt.placeholder = "Say hello in one sentence.";
+    prompt.removeAttribute("maxlength");
+    return;
+  }
+  const speed = [d.typicalLatencyMs ? `usually ${d.typicalLatencyMs} ms` : "", d.decisionsPerMinute ? `up to ${d.decisionsPerMinute} a minute` : ""].filter(Boolean).join(", ");
+  info.innerHTML = `
+    <dl>
+      <dt>Answers it gives</dt><dd>${d.labels.length > 0 ? d.labels.map((label) => `<span class="badge">${escapeHtml(label)}</span>`).join(" ") : escapeHtml(d.answers)}</dd>
+      <dt>Price</dt><dd>${escapeHtml(d.pricePerDecision)} ${escapeHtml(d.currency)} a decision, whatever the input's length. An answer that does not fit is not charged.</dd>
+      ${speed ? `<dt>Speed</dt><dd>${escapeHtml(speed)}, as the provider states it</dd>` : ""}
+    </dl>
+    <p class="muted">The provider promises the shape of an answer, not that it is right.</p>`;
+  prompt.placeholder = "Paste the text to decide on.";
+  prompt.maxLength = d.maxInputChars;
+  const update = () => (count.textContent = `${prompt.value.length} of ${d.maxInputChars} characters`);
+  prompt.oninput = update;
+  update();
+}
+
 async function sendPrompt() {
   const button = $<HTMLButtonElement>("send");
   const { open, spender, quote, providerUrl } = state;
@@ -279,8 +312,9 @@ async function sendPrompt() {
   turn.className = "turn";
   turn.innerHTML = `<p class="you"><strong>You:</strong> ${escapeHtml(prompt)}</p><p class="answer pending">Waiting for your provider's answer… a home GPU can take a minute.</p>`;
   $("log").prepend(turn);
+  const started = performance.now();
   try {
-    const body = JSON.stringify({ messages: [{ role: "user", content: prompt }], max_tokens: PAGE_MAX_TOKENS });
+    const body = quote.decision ? JSON.stringify({ input: prompt }) : JSON.stringify({ messages: [{ role: "user", content: prompt }], max_tokens: PAGE_MAX_TOKENS });
     const endpoint = `${providerUrl}/v1/chat/completions`;
     const post = (headers: Record<string, string>) => fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
     state.sequence += 1;
@@ -309,6 +343,21 @@ async function sendPrompt() {
     const answer = JSON.parse(text);
     const m = answer.reddi?.metered;
     const check = await checkReceipt(response.headers.get(RECEIPT_HEADER), { provider: open.payee.toBase58(), requestBody: body, responseText: text, budget: open.budget.toBase58() });
+    const decided = quote.decision ? readDecisionAnswer(answer) : undefined;
+    if (quote.decision) {
+      // A decision: the answer, how long it took from this page, and the one price it cost.
+      const elapsed = Math.round(performance.now() - started);
+      turn.innerHTML = `
+        <p class="you"><strong>You:</strong> ${escapeHtml(prompt)}</p>
+        <p class="answer">${decided ? `<span class="badge ok decision">${escapeHtml(decided.answer)}</span>` : "Your provider was paid but sent no decision. Check it runs a provider kit version with decision mode."}</p>
+        <p class="meta">${elapsed} ms from this page${decided?.latencyMs !== undefined ? ` (${decided.latencyMs} ms at the model${decided.attempts > 1 ? `, asked ${decided.attempts} times` : ""})` : ""}
+        ${m ? ` · this decision ${m.budget.cost} ${escapeHtml(m.currency)} · used ${m.budget.cumulativeCost} of the ${m.budget.reserved} slice` : ""}
+        ${check.ok ? `<span class="badge ok">Receipt verified</span>` : `<span class="badge error">Receipt not verified: ${escapeHtml(check.reason)}</span>`}</p>`;
+      say("chat-note", "");
+      $<HTMLTextAreaElement>("prompt").value = "";
+      $<HTMLTextAreaElement>("prompt").dispatchEvent(new Event("input"));
+      return;
+    }
     const shown = readAnswer(answer);
     const thinking = shown.thinking ? `<details class="thinking"><summary>Show the model's thinking</summary><p>${escapeHtml(shown.thinking)}</p></details>` : "";
     const answerHtml = shown.text

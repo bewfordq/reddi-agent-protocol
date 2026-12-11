@@ -339,7 +339,7 @@ price:
   outputPerMillion: '100'
   maxPerCall: '0.6'
   outputUnit:
-    unit: second          # second, image, character, or page
+    unit: second          # second, image, character, page, or decision
     tokensPerUnit: '1000' # output tokens the provider counts for one unit
 ```
 
@@ -348,6 +348,19 @@ The price of one unit is `outputPerMillion * tokensPerUnit / 1000000`: here
 receipt can state (`payment.metered.unit`), so a buyer can check the units on
 a receipt against the tokens it was charged for. `inputPerMillion` may be `'0'`.
 Without `outputUnit`, output tokens are model tokens.
+
+A provider that runs a small, fast model answering from a fixed set (a yes or
+no, a label, a score) uses `unit: decision`: one valid answer is one decision,
+counted as `tokensPerUnit` output tokens whatever the input's length, so
+`inputPerMillion` is `'0'` and `maxPerCall` is the price of one decision. Such
+a provider states the answers it can give with the fields ADL already has:
+`model.requirements.structuredOutput: true`, and a required `output-check`
+eval gate whose `evidence.schema` is the JSON Schema every paid answer meets
+(for example `{ type: object, required: [answer], properties: { answer: {
+enum: [spam, not_spam] } } }`). `model.cost.latencyBudget` may state how fast
+it answers. A buyer's agent can then read the unit, the price of a decision
+and the allowed answers from the document alone. The document states a shape,
+not that an answer is correct.
 
 #### Pooled Budgets: `budget`
 

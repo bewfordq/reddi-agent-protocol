@@ -2661,7 +2661,8 @@
                         "second",
                         "image",
                         "character",
-                        "page"
+                        "page",
+                        "decision"
                       ]
                     },
                     "tokensPerUnit": {
