@@ -58,7 +58,7 @@ export const STATUS: { exists: StatusRow[]; building: StatusRow[]; planned: Stat
   planned: [
     { item: "Guarded beta on Solana mainnet", note: "A small first release with SOL, USDC, AUDD, PYUSD and USDG and low per-job limits. Planned; no date is promised.", where: "Issue 736", href: `${GITHUB_URL}/issues/736` },
     { item: "Public provider track records", note: "A page per provider built from receipts and attestor spot checks.", where: "Planned", href: GITHUB_URL },
-    { item: "Bug bounty", note: "Planned for after the guarded beta opens.", where: "Planned", href: GITHUB_URL },
+    { item: "Bug bounty", note: "Planned for after the guarded beta opens. Scope, rules, the A$500 reward and contact are drafted and linked here, pending owner funding.", where: "SECURITY.md", href: `${GITHUB_URL}/blob/main/SECURITY.md#bug-bounty` },
   ],
 };
 

@@ -124,7 +124,7 @@ What it does not do:
 - **Program custody is SOL plus classic SPL Token, in source only:** the legacy Anchor source carries a classic SPL Token escrow rail beside the SOL escrow (see the escrow PDA lifecycle in `docs/PAYMENT-FLOW-ARCHITECTURE.md`); Quasar escrow custody remains lamports/SOL only. The token rail is covered by LiteSVM tests and a loopback local-validator exercise against a clearly labelled local test mint only; no deployment carries it, Token-2022 and transfer hooks are refused, and USDC and AUDD remain proof/payment-plan metadata unless a separately approved devnet or live rail lands.
 - **Protocol treasury fee is devnet only:** the planned fee is 5% (500 bps) of the actual cost, 2.5% (250 bps) for payouts before 2027-04-01 00:00 UTC by the cluster clock, capped at 0.1 SOL on SOL payments, paid by the metered escrow to the fixed `PROTOCOL_TREASURY` address. Only the devnet program carries it; no mainnet release collects it. The provider reports the tokens used and settles up to the buyer's approved maximum with no on-chain usage proof, so the maximum is the buyer's worst case. The `packages/x402-solana` fee helpers act only when an operator configures a treasury address, and the treasury is never taken from a buyer or a provider.
 - **Upgrade authority / custody:** the draft policy is [docs/security/CUSTODY-POLICY.md](docs/security/CUSTODY-POLICY.md) (Squads vault as upgrade authority and treasury, 2 of 3, lost-key procedure). Its owner decisions (key types, time lock, immutability) are not yet recorded.
-- **Operational gates:** the draft incident runbook is [docs/security/INCIDENT-RUNBOOK.md](docs/security/INCIDENT-RUNBOOK.md), with stop switches for new payments in the app and on providers. A fallback RPC, on-chain monitoring alerts, safe-harbour/bounty terms, and the historical Jupiter key rotation are still owed before production readiness.
+- **Operational gates:** the draft incident runbook is [docs/security/INCIDENT-RUNBOOK.md](docs/security/INCIDENT-RUNBOOK.md), with stop switches for new payments in the app and on providers. A fallback RPC, on-chain monitoring alerts, and the historical Jupiter key rotation are still owed before production readiness. Draft [bug bounty](#bug-bounty) scope, rules and payout terms are recorded, but the safe-harbor pledge, the funding, and the third-party audit booking it names are still owed.
 
 ### Token escrow limitations
 
@@ -150,6 +150,16 @@ If you identify a security issue:
 Maintainers intend to acknowledge valid reports, prioritize fixes by severity, and coordinate transparent postmortems once patched; this is not an SLA or managed security-service commitment.
 
 Do not open a public GitHub issue with details for exploitable vulnerabilities, private-key exposure, credential leakage, bypassable payment gates, escrow-release flaws, attestation manipulation, replay attacks, or unauthenticated access to private data.
+
+## Bug bounty
+
+Status: planned, not open. Nothing below is funded, and no report is currently eligible for a reward. This section records the terms the owner intends to run once a bounty opens, tracked on [issue #1161](https://github.com/nissan/reddi-agent-protocol/issues/1161); opening it, booking a third-party audit, and choosing the auditor all need an owner decision this document does not make.
+
+- **Reward:** a flat A$500 per confirmed, in-scope report, until a severity-tiered schedule is recorded here instead.
+- **Scope:** the surfaces named in the [audit kit](docs/security/audit-kit/README.md) (on-chain program, developer app/sandbox/API, marketing site, provider kit/SDK and its supply chain, Supabase/auth, infrastructure/keys/custody/CI-CD, and end-to-end payment flows). A report of something already named in [Known Limitations](#known-limitations-current-phase), or in a linked historical audit document, is out of scope because it is already known.
+- **Rules:** report through the channel below before doing anything else; do not publish exploit details or exploit a finding against a live deployment before coordinated remediation; the first valid private report of a given root cause is the one that is paid. A safe-harbor pledge for good-faith research that stays within these rules is an owner decision not yet made, and is owed before this bounty opens.
+- **Payout process:** the owner confirms the finding and its severity with the reporter and pays after a fix merges, or immediately for a report that needs no code change. Payment currency, address, and timing are agreed with the reporter case by case until a standing process is recorded here.
+- **Contact:** the same channel as [Responsible Disclosure](#responsible-disclosure) above: GitHub's private vulnerability reporting flow for this repository, or the `Security contact request` public issue if that is unavailable.
 
 ## Secret Handling
 
