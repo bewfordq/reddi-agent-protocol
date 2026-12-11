@@ -4,6 +4,7 @@
  * Claude through the Anthropic API.
  */
 import Anthropic from "@anthropic-ai/sdk";
+import { mockDecision } from "./decision.js";
 
 export interface UpstreamMessage {
   role: string;
@@ -31,6 +32,8 @@ export interface UpstreamRequest {
   max_tokens: number;
   /** Set by the handler on every paid call. A chat model ignores it; media jobs are kept per caller. */
   caller?: UpstreamCaller;
+  /** Constrained output for a decision call (`{ type: "json_schema", ... }`). Sent to OpenAI-compatible servers; Claude is checked by the kit instead. */
+  response_format?: Record<string, unknown>;
 }
 
 export interface Upstream {
@@ -120,7 +123,9 @@ export function createMockUpstream(): Upstream {
   return {
     async createChatCompletion(request) {
       const last = [...request.messages].reverse().find((m) => m.role === "user")?.content ?? "";
-      const content = `Mock answer from ${request.model}. You said: ${last.slice(0, 200)}`;
+      // A decision call gets a valid answer (the first label, false, the range's low end), so the whole flow can be tried.
+      const schema = (request.response_format?.json_schema as { schema?: unknown } | undefined)?.schema;
+      const content = schema !== undefined ? JSON.stringify(mockDecision(schema)) : `Mock answer from ${request.model}. You said: ${last.slice(0, 200)}`;
       const promptTokens = request.messages.reduce((total, m) => total + Math.ceil(m.content.length / 4), 0);
       return {
         id: "chatcmpl-mock",

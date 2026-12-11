@@ -208,6 +208,7 @@ Every provider describes itself in [Agent Definition Language](https://agent-pro
 Two things go into it only when you set them:
 
 - **Pooled Budgets.** With `budgets.enabled`, the charge states `budget: { acceptedJudges, minReservation }`: a buyer's agent reads from the document that you take Budgets and which judges you accept. No judges listed means you take only Budgets with no judge.
+- **Decisions.** With `decision`, the ADL states `outputUnit: { unit: "decision", ... }` and the answers you give, as a required output check. See "Decision models".
 - **What you make.** If you sell seconds of video or audio, images, characters or pages, set `price.outputUnit`, for example `{ "unit": "second", "tokensPerUnit": 1000 }` when you count a millisecond as one output token. The ADL then states the unit, and a buyer reads your price per second (`outputPerMillion × tokensPerUnit ÷ 1,000,000`). It describes how you already count; it does not change metering or settlement.
 
 The provider serves it at `/.well-known/adl.yaml`, `/.well-known/reddi-agent.json` links to it, and `register` sends it with the listing. The app checks it and refuses a listing whose ADL fails Level 3 or says something different from the listing. Because both come from the same config, they cannot drift. `rap-provider adl` prints it, `--json` prints the Level 3 report, and `rap-provider doctor` checks it.
@@ -277,6 +278,8 @@ On mainnet, `register` and `update` also need `--mainnet`, so a real spend is ne
 | `price.outputUnit` | Optional. `{ "unit": "second" \| "image" \| "character" \| "page", "tokensPerUnit": <whole number> }`: what one output unit is when you sell what you make rather than model tokens. Stated in your ADL and public metadata. |
 | `price.perSecond`, `price.perImage` | For a media provider, in place of the two token prices: what a second of speech or video, or one image, costs. See "Sell speech, images or video". |
 | `media` | Off unless set. Sells speech, images or video as jobs: `kind`, `adapter`, `limits`, `results` (`dir`, default `.rap-provider/media`; `keepHours`; `linkHours`; `maxStorageMb`) and `refuse`. Keep `results.dir` on a disk that survives restarts. See "Sell speech, images or video". |
+| `decision` | Off unless set. Decision mode: `{ "answers": <labels \| "boolean" \| { "min", "max" } \| { "schema" }>, "maxInputChars": 2000, "maxModelTokens": 64, "typicalLatencyMs": <optional>, "constrained": true }`. Needs `price.perDecision` and `budgets.enabled`. See "Decision models". |
+| `price.perDecision` | With `decision` only: the price of one valid answer, as a decimal in `currency`, for example `"0.0002"`. Replaces the per-token prices, `maxOutputTokens` and `outputUnit`. |
 | `budgets.enabled` | `false` by default. Set `true` to take calls paid from pooled budgets, on devnet or mainnet. See "Pooled budgets". |
 | `budgets.minReservation` | The smallest slice you will reserve, in your price currency. Default `0.10`. The program also refuses a slice below 1% of the budget. |
 | `budgets.reserveCalls` | How many worst-case calls a slice is sized for. 1 to 1000, default 10. |
@@ -288,6 +291,28 @@ On mainnet, `register` and `update` also need `--mainnet`, so a real spend is ne
 | `budgets.maxPayerAccountsPerDay` | How many payers' token accounts you create in a day when a payer closed its own before your payout (about 0.002 SOL each, not returned). 0 to 1000, default 3. Past it the payout is sent without one and an alert is logged (`budget_payer_account_missing`). |
 | `budgets.file` | Where your slices are remembered. Default `.rap-provider/budgets.jsonl`. Keep it on a disk that survives restarts. |
 | `cors.allowOrigins` | Off unless set. Browser pages allowed to call you, as exact origins: `["https://my-page.example"]`, or on devnet `["http://localhost:5173"]` for the starter test page. Up to 16; no wildcards or paths; plain http only for localhost, and only on devnet. A listed page may send the payment headers and read the price, the answer and the receipt headers; any other page is blocked by its browser. Agents and servers do not need it. See "Calling your provider from a web page". |
+
+## Decision models: one price an answer
+
+Some models are not for writing. A small, fast model can answer from a fixed set: spam or not, which of five queues a ticket belongs in, which tool an agent should use, a score from 0 to 1. An agent may ask thousands of these an hour, each answer is a few tokens, and a lock for each call would cost more than the answer. Decision mode sells them the way they are used: one price for each answer, paid from a Budget.
+
+```json
+"model": "granite4.1:3b",
+"upstream": { "baseUrl": "http://localhost:11434/v1" },
+"systemPrompt": "You are a spam filter for a small business inbox.",
+"decision": { "answers": ["spam", "not_spam"], "maxInputChars": 2000, "typicalLatencyMs": 300 },
+"price": { "currency": "USDC", "perDecision": "0.0002" },
+"budgets": { "enabled": true }
+```
+
+- **Say which answers you give.** `decision.answers` is a list of 2 to 32 labels, `"boolean"` for true or false, a number range such as `{ "min": 0, "max": 1 }`, or `{ "schema": { ... } }` for a small JSON object of your own (a plain subset of JSON Schema: `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items` and the `min`/`max` bounds).
+- **The kit holds the model to it.** It tells the model the rule, asks your model server for constrained output (`response_format` with the schema, which Ollama, LM Studio, vLLM and OpenAI take; set `"constrained": false` for a server that refuses it), and checks every reply. A bare label, `yes`/`no` or a number is taken as the answer too, since small models often drop the wrapper. A reply that does not fit is asked for once more. If the second does not fit either, the call fails with `502 decision_invalid` and **nothing is charged**.
+- **One price, whatever the input.** A valid answer costs `price.perDecision`. Input is free, so it is bounded: anything longer than `decision.maxInputChars` (default 2000 characters, counting every message the buyer sends) is refused with `413 input_too_long` before the model is asked or anything is charged. Do not set `inputPerMillion`, `outputPerMillion`, `maxOutputTokens` or `outputUnit`; the kit counts a decision as 1000 output tokens with input free, so calls are metered, receipted and paid out exactly like any other Budget call, and a receipt for one decision reads `outputTokens: 1000`.
+- **Budgets only.** A decision provider takes no per-call lock and no session. `budgets.enabled` must be on; a request with a lock is refused with `402 budget_required` and nothing is read or locked. `budgets.minReservation` (default 0.10) is then a slice of 500 decisions at 0.0002.
+- **What a buyer sends and gets.** `POST /v1/chat/completions` with `{ "input": "<text>" }` (or the usual `messages`). The answer's `choices[0].message.content` is always JSON text in your declared shape, `{"answer":"spam"}`, and `reddi.decision` holds `{ answer, unit: "decision", decisions: 1, attempts, latencyMs }`.
+- **What buyers can read before they pay.** Your ADL states `outputUnit: { unit: "decision", tokensPerUnit: "1000" }`, so the price of a decision is in the document, and it states the allowed answers as a required output check (`decision-answer-shape`) whose schema is your answer's JSON Schema. `/.well-known/reddi-agent.json` and the unpaid `402` carry the same under `decision`, with `typicalLatencyMs` as you state it and `decisionsPerMinute` from `capacity.requestsPerMinute`. The test page shows a decision form for such a provider.
+
+The kit promises the shape of an answer. It does not, and cannot, promise the answer is right: say what your model is good at in `description`, and let ratings speak for the rest. `decision.maxModelTokens` (default 64) is the output limit sent to your model; raise it for a model that thinks before it answers, or better, use one that does not. `upstream.mock` answers with the first label, so you can try the whole flow without a model.
 
 ## Paid in SOL
 

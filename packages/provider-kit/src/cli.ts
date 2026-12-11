@@ -22,7 +22,7 @@ import { listingBody, publishListing, readListings, type ListingFetch } from "./
 import { AGENT_REGISTRATION_FEE_LAMPORTS, agentAddress, buildRegisterAgentInstruction, readAgentRecord } from "./registry.js";
 import { checkProviderCluster, checkTokenAccount, treasuryTokenAccount } from "@redditech/x402-solana";
 import { createAssociatedTokenAccountIdempotent } from "./budgets.js";
-import { DEFAULT_CONFIG_FILE, exampleConfig, exampleMediaConfig, isSolTerms, parseProviderConfig, SOLANA_CLI_DEFAULT_KEY, type ProviderConfig } from "./config.js";
+import { DEFAULT_CONFIG_FILE, exampleConfig, exampleMediaConfig, isSolTerms, parseProviderConfig, priceSummary, SOLANA_CLI_DEFAULT_KEY, type ProviderConfig } from "./config.js";
 import { formatDoctor, runDoctor } from "./doctor.js";
 import { ADL_PATH, agentRegistrationUrl, providerAdl, providerAdlText, providerAgentRegistration } from "./adl.js";
 import { AGENT_REGISTRY_MIN_LAMPORTS, createAgentRegistryClient, type AgentRegistryClient } from "./agent-registry.js";
@@ -220,7 +220,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
     const { terms } = config;
     io.out(config.media
       ? `${config.name} is listening on :${config.port} (${config.network}). Selling ${config.media.kind}, ${terms.price.outputPerMillion} ${terms.price.currency} per million ${config.media.kind === "image" ? "images" : "milliseconds"}; results kept in ${config.media.results.dir}.${config.media.adapter.type === "mock" ? " The mock adapter is ON." : ""}`
-      : `${config.name} is listening on :${config.port} (${config.network}). ${terms.price.inputPerMillion} in / ${terms.price.outputPerMillion} out ${terms.price.currency} per million tokens.${config.upstream.mock ? " Mock answers are ON." : ""}`);
+      : `${config.name} is listening on :${config.port} (${config.network}). ${priceSummary(config)}.${config.upstream.mock ? " Mock answers are ON." : ""}`);
     const stop = () => void started.close().then(() => process.exit(0));
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
@@ -357,7 +357,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       io.err(`${published.message}\nThe on-chain registration stands. Run register again to retry the listing.`);
       return 1;
     }
-    io.out(`Listed in ${config.appUrl} as "${body.body.displayName}" (${body.body.status}): ${config.terms.price.inputPerMillion} in / ${config.terms.price.outputPerMillion} out ${config.terms.price.currency} per million tokens.`);
+    io.out(`Listed in ${config.appUrl} as "${body.body.displayName}" (${body.body.status}): ${priceSummary(config)}.`);
     return 0;
   }
 
