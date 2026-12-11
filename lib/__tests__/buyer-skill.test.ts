@@ -3,6 +3,7 @@
  * rap-call is run as a child process against a local mock relay, as an agent would run it.
  */
 import { execFile } from "child_process";
+import { createHash } from "crypto";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, statSync } from "fs";
 import { createServer, type Server } from "http";
 import type { AddressInfo } from "net";
@@ -14,6 +15,8 @@ const DIR = join(__dirname, "..", "..", "public", "skills", "reddi-agent-protoco
 const SCRIPT = join(DIR, "rap-call.mjs");
 // The shape the Budget page shows (lib/budget/page.ts budgetAgentKey): secret, dot, record id.
 const KEY = "rap_budget_" + "Ab1_-".repeat(8) + "xyz" + "." + "0123456789abcdef".repeat(2);
+
+const TAG = createHash("sha256").update(`rap-buyer-ledger:${KEY}`).digest("hex").slice(0, 12);
 
 let server: Server;
 let relay = "";
@@ -100,19 +103,19 @@ describe("rap-call", () => {
     expect(a.out).toMatch(/THIS CALL COST \(base units\): 1500/);
     expect(b.out).toMatch(/THIS CALL COST \(base units\): 1500/);
     expect(b.out).toMatch(/THIS PROVIDER'S SHARE SO FAR \(base units\): 3000/);
-    expect(b.out).toMatch(/RUNNING TOTAL ON DEVNET \(base units, all providers\): 3000/);
+    expect(b.out).toMatch(/RUNNING TOTAL FOR THIS BUDGET \(base units, all providers\): 3000/);
     const t = await run(["total"], { RAP_CONFIG_DIR: dir });
     expect(JSON.parse(t.out)).toMatchObject({ network: "devnet", totalBaseUnits: "3000", paidCalls: 2 });
     expect(statSync(join(dir, "receipts-devnet.jsonl")).mode & 0o077).toBe(0);
   });
 
-  it("adds up a provider's earlier shares, and admits when one call's cost is not known", async () => {
+  it("adds up a provider's earlier shares for this Budget only, and admits when one call's cost is not known", async () => {
     const dir = configDir();
     // An earlier share of 113 (one call), then a call this script never saw on the next share.
-    writeFileSync(join(dir, "receipts-devnet.jsonl"), JSON.stringify({ provider: "rap-humaniser", charged: "true", sliceCost: "113", sliceCalls: "1" }) + "\n" + JSON.stringify({ provider: "rap-humaniser", charged: "true", sliceCost: "50", sliceCalls: "1" }) + "\n");
+    writeFileSync(join(dir, "receipts-devnet.jsonl"), JSON.stringify({ budget: TAG, provider: "rap-humaniser", charged: "true", sliceCost: "113", sliceCalls: "1" }) + "\n" + JSON.stringify({ budget: TAG, provider: "rap-humaniser", charged: "true", sliceCost: "50", sliceCalls: "1" }) + "\n" + JSON.stringify({ budget: "anotherbudget", provider: "rap-humaniser", charged: "true", sliceCost: "999", sliceCalls: "1" }) + "\n" + JSON.stringify({ provider: "rap-humaniser", charged: "true", sliceCost: "777", sliceCalls: "1" }) + "\n");
     const t = await run(["total"], { RAP_CONFIG_DIR: dir });
     expect(JSON.parse(t.out)).toMatchObject({ totalBaseUnits: "163", paidCalls: 2 });
-    writeFileSync(join(dir, "receipts-devnet.jsonl"), JSON.stringify({ provider: "rap-humaniser", charged: "true", sliceCost: "10", sliceCalls: "7" }) + "\n");
+    writeFileSync(join(dir, "receipts-devnet.jsonl"), JSON.stringify({ budget: TAG, provider: "rap-humaniser", charged: "true", sliceCost: "10", sliceCalls: "7" }) + "\n");
     const r = await run(["call", "rap-humaniser", "x"], { RAP_CONFIG_DIR: dir });
     expect(r.out).toMatch(/THIS CALL COST \(base units\): not known/);
   });

@@ -18,6 +18,7 @@
 // after the wait shown; 4 charged "unknown", do not retry without asking; 1 usage error.
 // Needs Node 18 or newer. No packages to install.
 
+import { createHash } from "node:crypto";
 import { readFileSync, appendFileSync, mkdirSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -65,10 +66,17 @@ function ledgerPath(network) {
   return join(configDir, `receipts-${network}.jsonl`);
 }
 
-function readLedger(network) {
+/** A short label for the Budget a key belongs to: a hash of the key, so receipts of two Budgets never mix and the key is not stored. */
+function budgetTag(key) {
+  return createHash("sha256").update(`rap-buyer-ledger:${key}`).digest("hex").slice(0, 12);
+}
+
+/** This Budget's receipts only. Receipts saved before entries carried a Budget label are left out. */
+function readLedger(network, key) {
   const p = ledgerPath(network);
   if (!existsSync(p)) return [];
-  return readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  const tag = budgetTag(key);
+  return readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((e) => e && e.budget === tag);
 }
 
 /** The provider's shares (slices) seen so far, oldest first: a new one starts when its call count or cost goes back. */
@@ -178,18 +186,18 @@ async function call(model, rest, key, network) {
     const answer = data?.choices?.[0]?.message?.content ?? text;
     const sliceCost = h("x-rap-budget-slice-cost");
     const sliceCalls = h("x-rap-budget-slice-calls");
-    const thisCall = callCost(readLedger(network), provider, sliceCost, sliceCalls);
-    const entry = { at: new Date().toISOString(), network, model, provider, charged, callCost: thisCall, sliceCost, sliceCalls, usage: data?.usage ?? null, receipt };
+    const thisCall = callCost(readLedger(network, key), provider, sliceCost, sliceCalls);
+    const entry = { at: new Date().toISOString(), network, budget: budgetTag(key), model, provider, charged, callCost: thisCall, sliceCost, sliceCalls, usage: data?.usage ?? null, receipt };
     mkdirSync(configDir, { recursive: true, mode: 0o700 });
     appendFileSync(ledgerPath(network), JSON.stringify(entry) + "\n", { mode: 0o600 });
-    const t = totals(readLedger(network));
+    const t = totals(readLedger(network, key));
     stop(0, [
       "STATUS: answered",
       `PROVIDER: ${provider ?? "unknown"}`,
       `CHARGED: ${charged}`,
       `THIS CALL COST (base units): ${thisCall ?? "not known (report the running total instead)"}`,
       `THIS PROVIDER'S SHARE SO FAR (base units): ${entry.sliceCost ?? "not reported"}`,
-      `RUNNING TOTAL ON ${network.toUpperCase()} (base units, all providers): ${t.totalBaseUnits}`,
+      `RUNNING TOTAL FOR THIS BUDGET (base units, all providers): ${t.totalBaseUnits}`,
       `RECEIPT: ${receipt ? `${receipt.header} saved to ${ledgerPath(network)}` : "none returned"}`,
       "ANSWER:",
       scrub(answer, key),
@@ -225,8 +233,8 @@ async function main() {
     stop(0, ["STATUS: ready", `NETWORK: ${network}`, `RELAY: ${relayUrl(network)}`]);
   }
   if (cmd === "total") {
-    const entries = readLedger(network);
-    const t = totals(entries);
+    if (!key) stop(2, ["STATUS: no key", "No Budget key is set, so there is no Budget to total. Ask your person to run the installer."]);
+    const t = totals(readLedger(network, key));
     console.log(JSON.stringify({ network, ...t, receiptsFile: ledgerPath(network) }, null, 2));
     process.exit(0);
   }
