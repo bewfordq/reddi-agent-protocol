@@ -68,6 +68,7 @@ function baseProviderAdl(config: ProviderConfig): AdlDocument {
     price: { per: "token", inputPerMillion: terms.price.inputPerMillion, outputPerMillion: terms.price.outputPerMillion, maxPerCall: maxPerCall(config), ...(config.outputUnit ? { outputUnit: config.outputUnit } : {}) },
     endpointUrl: config.publicUrl,
     ...(budget ? { budget } : {}),
+    ...(config.decision ? { decision: { answerSchema: config.decision.answerSchema, ...(config.decision.typicalLatencyMs !== undefined ? { latencyBudget: `${config.decision.typicalLatencyMs}ms` } : {}) } } : {}),
   });
 }
 

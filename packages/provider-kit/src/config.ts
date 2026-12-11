@@ -8,10 +8,11 @@
  */
 import { ADL_V03_OUTPUT_UNITS, type AdlOutputUnit } from "@redditech/agent-protocol/adl";
 import { PublicKey } from "@solana/web3.js";
-import { DEFAULT_MAX_OUTPUT_TOKENS, directPaymentCurrency, ESCROW_DEVNET_MINTS, ESCROW_MAINNET_MINTS, providerMeteredTerms, tokenCostBaseUnits, type MeteredTerms } from "@redditech/x402-solana";
+import { baseUnitsToDecimal, DEFAULT_MAX_OUTPUT_TOKENS, directPaymentCurrency, ESCROW_DEVNET_MINTS, ESCROW_MAINNET_MINTS, providerMeteredTerms, tokenCostBaseUnits, type MeteredTerms } from "@redditech/x402-solana";
 import { MIN_ANSWER_TOKENS, type ClaudeEffort, type ClaudeThinking, type WebSearchConfig } from "./upstream.js";
 import type { CapacityLimits } from "./capacity.js";
 import { DEFAULT_BUSY_CACHE_MS, DEFAULT_BUSY_TIMEOUT_MS, type BusyCheckConfig } from "./busy.js";
+import { DECISION_TOKENS_PER_UNIT, parseDecisionConfig, perDecisionToOutputPerMillion, type DecisionConfig } from "./decision.js";
 
 /** Input tokens a web search's results are counted as, for the quote, unless the config says otherwise. */
 const DEFAULT_INPUT_TOKENS_PER_SEARCH = 8_000;
@@ -39,6 +40,14 @@ export function isSolTerms(terms: ProviderTerms): terms is SolBudgetTerms {
 export function tokenTerms(terms: ProviderTerms): MeteredTerms {
   if (isSolTerms(terms)) throw new Error("a SOL provider has no per-call terms: it is paid from Budgets only");
   return terms;
+}
+
+/** The provider's price in words, for the CLI: per decision for a decision provider, per million tokens otherwise. */
+export function priceSummary(config: Pick<ProviderConfig, "terms" | "decision">): string {
+  const { price } = config.terms;
+  if (!config.decision) return `${price.inputPerMillion} in / ${price.outputPerMillion} out ${price.currency} per million tokens`;
+  const one = tokenCostBaseUnits(price, { inputTokens: 0, outputTokens: DECISION_TOKENS_PER_UNIT });
+  return `${baseUnitsToDecimal(one, directPaymentCurrency(price.currency)!.decimals)} ${price.currency} a decision, from Budgets only`;
 }
 
 /** The V1 escrow and registry program. The same id on devnet and mainnet. */
@@ -102,10 +111,18 @@ export interface ProviderConfigFile {
   };
   price: {
     currency: string;
-    /** Decimal price per million input and output tokens, in `currency`. */
-    inputPerMillion: string;
-    outputPerMillion: string;
+    /** Decimal price per million input and output tokens, in `currency`. Left out for a decision provider. */
+    inputPerMillion?: string;
+    outputPerMillion?: string;
     maxOutputTokens?: number;
+    /**
+     * With `decision`: the price of one valid answer, as a decimal in
+     * `currency` (for example "0.0002"), whatever the input's length. It
+     * replaces `inputPerMillion`, `outputPerMillion`, `maxOutputTokens` and
+     * `outputUnit`: the kit counts a decision as 1000 output tokens with
+     * input free, so calls are metered and receipted as usual.
+     */
+    perDecision?: string;
     /**
      * For a provider that sells what it makes rather than model tokens: the
      * unit (`second`, `image`, `character` or `page`) and how many output
@@ -116,6 +133,21 @@ export interface ProviderConfigFile {
      */
     outputUnit?: { unit: string; tokensPerUnit: number };
   };
+  /**
+   * Decision mode, off unless set: the model answers from a fixed set and each
+   * valid answer is sold at `price.perDecision`. `answers` is a list of labels
+   * (`["spam", "not_spam"]`), `"boolean"`, a number range (`{ "min": 0,
+   * "max": 1 }`) or `{ "schema": <JSON Schema of an object> }`. The kit asks
+   * the model for exactly that shape (`constrained`, on by default, uses the
+   * model server's `response_format`), checks every answer, asks once more
+   * when one does not fit, and charges nothing for a call that still does
+   * not. Input longer than `maxInputChars` (default 2000) is refused before
+   * anything is charged. A decision provider is paid from Budgets only, so
+   * `budgets.enabled` must be on. `maxModelTokens` (default 64) is the output
+   * limit sent to the model; `typicalLatencyMs` is what you tell buyers a
+   * decision usually takes.
+   */
+  decision?: { answers?: unknown; maxInputChars?: number; maxModelTokens?: number; typicalLatencyMs?: number; constrained?: boolean };
   /** A system prompt placed before every request. Optional. */
   systemPrompt?: string;
   /**
@@ -241,6 +273,8 @@ export interface ProviderConfig {
   terms: ProviderTerms;
   /** What one output unit is, when the provider counts output in units of what it makes. */
   outputUnit?: AdlOutputUnit;
+  /** Decision mode: the answers this provider can give, each sold at one price. Paid from Budgets only. */
+  decision?: DecisionConfig;
   /** True while the price currency is in the paused list: no new locks are taken. */
   paused: boolean;
   pausedCurrencies: string[];
@@ -523,8 +557,24 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
   const port = portRaw ? Number(portRaw) : DEFAULT_PORT;
   if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) errors.push("port: must be between 1 and 65535");
 
-  let outputUnit: AdlOutputUnit | undefined;
-  if (priceRaw.outputUnit !== undefined) {
+  // Decision mode: one price an answer, counted as a fixed number of output tokens with input free.
+  let decision: DecisionConfig | undefined;
+  let price = { inputPerMillion: text(priceRaw.inputPerMillion), outputPerMillion: text(priceRaw.outputPerMillion), maxOutputTokens: priceRaw.maxOutputTokens };
+  if (file.decision !== undefined) {
+    decision = parseDecisionConfig(file.decision, errors);
+    const perDecision = text(priceRaw.perDecision);
+    const decimals = directPaymentCurrency(currency)?.decimals ?? 6;
+    const perMillion = perDecisionToOutputPerMillion(perDecision);
+    if (!perMillion || (perDecision.split(".")[1] ?? "").length > decimals || !/[1-9]/.test(perDecision)) errors.push(`price.perDecision: a decision provider needs the price of one answer, a positive decimal with at most ${decimals} decimal places (for example "0.0002")`);
+    else price = { inputPerMillion: "0", outputPerMillion: perMillion, maxOutputTokens: DECISION_TOKENS_PER_UNIT };
+    for (const key of ["inputPerMillion", "outputPerMillion", "maxOutputTokens", "outputUnit"]) if (priceRaw[key] !== undefined) errors.push(`price.${key}: a decision provider is priced by price.perDecision alone`);
+    if (!isRecord(file.budgets) || file.budgets.enabled !== true) errors.push("budgets.enabled: a decision provider is paid from Budgets only; turn budgets on");
+    if (sessionsEnabled) errors.push("sessions.enabled: a decision provider is paid from Budgets only; leave sessions off");
+    if (webSearch) errors.push("upstream.webSearch: a decision provider does not search the web");
+  } else if (priceRaw.perDecision !== undefined) errors.push("price.perDecision: needs a decision block saying which answers the provider gives");
+
+  let outputUnit: AdlOutputUnit | undefined = decision ? { unit: "decision", tokensPerUnit: String(DECISION_TOKENS_PER_UNIT) } : undefined;
+  if (priceRaw.outputUnit !== undefined && file.decision === undefined) {
     const unitRaw = isRecord(priceRaw.outputUnit) ? priceRaw.outputUnit : {};
     const tokensPerUnit = Number(unitRaw.tokensPerUnit);
     if (!(ADL_V03_OUTPUT_UNITS as readonly unknown[]).includes(unitRaw.unit)) errors.push(`price.outputUnit.unit: must be one of ${ADL_V03_OUTPUT_UNITS.join(", ")}`);
@@ -534,12 +584,12 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
 
   let terms: ProviderTerms | undefined;
   if (errors.length === 0 && sol) {
-    const price = { currency, inputPerMillion: text(priceRaw.inputPerMillion), outputPerMillion: text(priceRaw.outputPerMillion) };
-    const maxOutputTokens = priceRaw.maxOutputTokens === undefined ? DEFAULT_MAX_OUTPUT_TOKENS : Number(priceRaw.maxOutputTokens);
+    const solPrice = { currency, inputPerMillion: price.inputPerMillion, outputPerMillion: price.outputPerMillion };
+    const maxOutputTokens = price.maxOutputTokens === undefined ? DEFAULT_MAX_OUTPUT_TOKENS : Number(price.maxOutputTokens);
     try {
-      if (tokenCostBaseUnits(price, { inputTokens: 1_000_000, outputTokens: 1_000_000 }) <= 0n) throw new Error("a metered price must be above zero");
+      if (tokenCostBaseUnits(solPrice, { inputTokens: 1_000_000, outputTokens: 1_000_000 }) <= 0n) throw new Error("a metered price must be above zero");
       if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens <= 0) throw new Error("maxOutputTokens must be a positive whole number");
-      terms = { price, programId: new PublicKey(programId), mint: null, tokenProgram: null, payee: new PublicKey(wallet), maxOutputTokens };
+      terms = { price: solPrice, programId: new PublicKey(programId), mint: null, tokenProgram: null, payee: new PublicKey(wallet), maxOutputTokens };
     } catch (error) {
       errors.push(`price: ${error instanceof Error ? error.message : "could not be read"}`);
     }
@@ -547,9 +597,9 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
     try {
       terms = providerMeteredTerms({
         currency,
-        inputPerMillion: text(priceRaw.inputPerMillion),
-        outputPerMillion: text(priceRaw.outputPerMillion),
-        ...(priceRaw.maxOutputTokens === undefined ? {} : { maxOutputTokens: Number(priceRaw.maxOutputTokens) }),
+        inputPerMillion: price.inputPerMillion,
+        outputPerMillion: price.outputPerMillion,
+        ...(price.maxOutputTokens === undefined ? {} : { maxOutputTokens: Number(price.maxOutputTokens) }),
         programId,
         mint,
         payee: wallet,
@@ -631,6 +681,7 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
       },
       terms,
       ...(outputUnit ? { outputUnit } : {}),
+      ...(decision ? { decision } : {}),
       paused: pausedCurrencies.includes(currency),
       pausedCurrencies,
       refundAccountsPerDay,

@@ -45,6 +45,56 @@ export interface ProviderQuote {
   currency: string;
   /** The most one call may cost, in base units, when the provider says. */
   maxCall?: string;
+  /** Present for a provider that sells decisions: one price for each answer from a fixed set. */
+  decision?: DecisionTerms;
+}
+
+/** What a decision provider says about its answers in its unpaid `402` (and its public metadata). */
+export interface DecisionTerms {
+  pricePerDecision: string;
+  currency: string;
+  /** The allowed answers, in words. */
+  answers: string;
+  /** The labels, when the answers are labels. */
+  labels: string[];
+  maxInputChars: number;
+  typicalLatencyMs?: number;
+  decisionsPerMinute?: number;
+}
+
+/** Reads the `decision` block of a provider's offer. Undefined when there is none or it is malformed. */
+export function readDecisionTerms(value: unknown): DecisionTerms | undefined {
+  const record = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+  const d = record(value);
+  const a = record(d?.answers);
+  if (!d || !a || d.unit !== "decision" || typeof d.pricePerDecision !== "string" || !/^\d{1,12}(\.\d{1,12})?$/.test(d.pricePerDecision) || typeof d.currency !== "string" || !/^[A-Z]{2,8}$/.test(d.currency)) return undefined;
+  const maxInputChars = typeof d.maxInputChars === "number" && Number.isSafeInteger(d.maxInputChars) && d.maxInputChars > 0 ? d.maxInputChars : undefined;
+  if (maxInputChars === undefined) return undefined;
+  const labels = a.type === "labels" && Array.isArray(a.labels) ? a.labels.filter((l): l is string => typeof l === "string").slice(0, 32).map((l) => l.slice(0, 64)) : [];
+  const answers =
+    a.type === "labels" && labels.length > 0 ? labels.join(", ")
+    : a.type === "boolean" ? "true or false"
+    : a.type === "number" && typeof a.min === "number" && typeof a.max === "number" ? `a number from ${a.min} to ${a.max}`
+    : a.type === "schema" ? "a fixed JSON shape"
+    : undefined;
+  if (!answers) return undefined;
+  const whole = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined);
+  const typicalLatencyMs = whole(d.typicalLatencyMs);
+  const decisionsPerMinute = whole(d.decisionsPerMinute);
+  return { pricePerDecision: d.pricePerDecision, currency: d.currency, answers, labels, maxInputChars, ...(typicalLatencyMs ? { typicalLatencyMs } : {}), ...(decisionsPerMinute ? { decisionsPerMinute } : {}) };
+}
+
+/** The decision in a paid answer: the checked answer as text, and how many times the model was asked. */
+export function readDecisionAnswer(answer: unknown): { answer: string; attempts: number; latencyMs?: number } | undefined {
+  const record = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+  const d = record(record(answer).reddi).decision;
+  if (!d || typeof d !== "object" || !("answer" in d)) return undefined;
+  const value = (d as Record<string, unknown>).answer;
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  if (typeof text !== "string") return undefined;
+  const attempts = record(d).attempts;
+  const latencyMs = record(d).latencyMs;
+  return { answer: text.slice(0, 2_000), attempts: typeof attempts === "number" ? attempts : 1, ...(typeof latencyMs === "number" && latencyMs >= 0 ? { latencyMs: Math.round(latencyMs) } : {}) };
 }
 
 /** Reads a provider's unpaid `402` and says, in plain words, why it cannot be used here. */
@@ -67,9 +117,11 @@ export function readQuote(status: number, body: unknown): { ok: true; quote: Pro
     if (!/^\d{1,20}$/.test(offer[field] as string)) return { ok: false, reason: `The provider's Budget offer has a ${field} that is not a whole number.` };
   }
   const metered = record(quote?.metered);
-  const currency = typeof metered?.currency === "string" ? metered.currency : "tokens";
+  // A decision provider offers no lock, so its currency is in its decision terms.
+  const decision = readDecisionTerms(offer.decision ?? quote?.decision);
+  const currency = typeof metered?.currency === "string" ? metered.currency : decision ? decision.currency : "tokens";
   const maxCall = typeof metered?.maxAmount === "string" ? metered.maxAmount : undefined;
-  return { ok: true, quote: { offer: offer as unknown as BudgetOffer, currency, ...(maxCall ? { maxCall } : {}) } };
+  return { ok: true, quote: { offer: offer as unknown as BudgetOffer, currency, ...(maxCall ? { maxCall } : {}), ...(decision ? { decision } : {}) } };
 }
 
 function isAddress(value: string): boolean {

@@ -10,7 +10,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { PublicKey } from "@solana/web3.js";
 import { checkProviderCluster, checkTokenAccount, checkTreasuryReadiness, ESCROW_PROTOCOL_TREASURY, token2022MintPosture, treasuryTokenAccount } from "@redditech/x402-solana";
 import type { ProviderChain } from "./chain.js";
-import { isSolTerms, SOLANA_CLI_DEFAULT_KEY, type ProviderConfig } from "./config.js";
+import { isSolTerms, priceSummary, SOLANA_CLI_DEFAULT_KEY, type ProviderConfig } from "./config.js";
 import type { ProviderKeyResult } from "./keys.js";
 import { agentAddress, readAgentRecord } from "./registry.js";
 import { ADL_PATH, maxPerCall, providerAdlText } from "./adl.js";
@@ -97,7 +97,7 @@ export async function runDoctor(input: DoctorInput): Promise<{ ok: boolean; chec
   const add = (check: DoctorCheck) => checks.push(check);
   const done = () => ({ ok: checks.every((c) => c.status !== "fail"), checks });
 
-  add({ name: "Configuration", status: "pass", detail: `${config.name}: ${config.model}, ${terms.price.inputPerMillion} in / ${terms.price.outputPerMillion} out ${terms.price.currency} per million tokens, at most ${terms.maxOutputTokens} output tokens a call` });
+  add({ name: "Configuration", status: "pass", detail: `${config.name}: ${config.model}, ${priceSummary(config)}${config.decision ? `, input up to ${config.decision.maxInputChars} characters` : `, at most ${terms.maxOutputTokens} output tokens a call`}` });
 
   const adl = providerAdlText(config).report;
   add(
