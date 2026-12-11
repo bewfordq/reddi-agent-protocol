@@ -50,7 +50,7 @@ a made-up character, the buyer, or a person who agreed in writing, with who agre
 only earlier tasks of the same Budget, a frame from the Image or Video desk and speech from the Voice desk,
 so no uploaded photo or recording is ever animated. The gateway keeps the consent record with the task and
 for 90 days after it (it never reaches the GPU). The listing forbids impersonation, public figures, fraud,
-and political or sexual content.
+and political or sexual content, and gives hello@reddi.tech as the address to report misuse.
 
 ## Settings
 
