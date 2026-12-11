@@ -728,4 +728,9 @@ test("while the GPU is busy a new job is turned away, but status and collect of 
   assert.equal((await answerOf(collected)).content!.billed.units, 3_733);
   // Not a JSON instruction: treated as work, so the busy check applies.
   assert.equal(desk.upstream.light!([{ role: "user", content: "status please" }]), false);
+
+test("a media provider asks a Budget for a slice of two worst-case calls unless it sets another number", () => {
+  assert.equal(config(mediaFile("speech")).budgets.reserveCalls, 2);
+  assert.equal(config({ ...(mediaFile("speech") as Record<string, unknown>), budgets: { enabled: true, reserveCalls: 5 } } as never).budgets.reserveCalls, 5);
+  assert.equal(config({}).budgets.reserveCalls, 10);
 });

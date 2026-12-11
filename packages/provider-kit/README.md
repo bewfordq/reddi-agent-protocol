@@ -173,7 +173,7 @@ A buyer sends the same paid call as for chat, to `POST /v1/chat/completions`, wi
 
 A job is `{"prompt": "..."}` plus `voice` for speech, `count` and `size` for images, or `seconds` for video. It takes text only: a job that names a file, a link or reference media is refused.
 
-- **Start, status and collect are paid from a pooled Budget**, because one lock pays for one call and a job is three or more. A buyer paying with a single lock sends `run`. Set `budgets.enabled` to offer the full flow; `doctor` warns when it is off.
+- **Start, status and collect are paid from a pooled Budget**, because one lock pays for one call and a job is three or more. A buyer paying with a single lock sends `run`. Set `budgets.enabled` to offer the full flow; `doctor` warns when it is off. A media provider asks a Budget for a slice of 2 worst-case calls (`budgets.reserveCalls`, 10 for chat), since a job's calls each allow the whole job's cost.
 - **The buyer's maximum is the `max_tokens` of the call that starts the job**, in output units (milliseconds or images). It must cover the job's worst case, which the refusal states (`max_too_low`), and the bill never passes it.
 - **The bill is what the kit measured**: the length read from the WAV, FLAC or MP4 file, or the number of images that are real PNG, JPEG or WebP files. A file of another type, an empty one, one over `limits.maxFileMb` or one that runs past your limit fails the job, and a failed job is never charged.
 - **Collect is charged once.** Collecting again returns fresh links and charges nothing. A collect whose `max_tokens` is below what the result costs is refused, not discounted.
