@@ -58,6 +58,16 @@ export function listedProvidersOn(env: Env = process.env): boolean {
   return budgetNetwork(env) === "solana-devnet";
 }
 
+/**
+ * Listed wallets RAP runs itself (`BUDGET_RAP_LISTED_WALLETS`, comma or space separated): its own desks that
+ * are listed in the app but not named in `BUDGET_USDC_PROVIDERS`. They are offered and called exactly like any
+ * other listing (same checks, same judged-only rule); the page just does not call them independent. Wallets,
+ * not addresses: anyone can type RAP's address into a listing, but only RAP can list from RAP's wallet.
+ */
+export function rapListedWallets(env: Env = process.env): Set<string> {
+  return new Set((env.BUDGET_RAP_LISTED_WALLETS ?? "").split(/[\s,]+/).filter((w) => BASE58.test(w)).slice(0, 64));
+}
+
 /** The directory id of a listing: stable, and never one a RAP provider or sandbox desk uses (`l-` prefix). */
 export function listedProviderId(wallet: string): string {
   return `l-${createHash("sha256").update(wallet).digest("hex").slice(0, 16)}`;

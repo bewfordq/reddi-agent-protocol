@@ -102,7 +102,13 @@ describe("which listings are offered (S1, S2)", () => {
     expect(p).toMatchObject({ id: listedProviderId(l.wallet), name: "Home GPU", model: "qwen3:8b", payee: l.wallet, token: "USDC", source: "listing" });
     expect(p.pricing).toEqual({ inputPerMillionUsd: "0.1", outputPerMillionUsd: "0.4" });
     expect(p.endpoint).toEqual({ kind: "url", url: "https://gpu.example.com/base/v1/chat/completions" });
-    expect(budgetProviderView(p)).toMatchObject({ independent: true });
+    expect(budgetProviderView(p, {})).toMatchObject({ independent: true, judgedOnly: true });
+    // A wallet RAP lists itself is still judged-only, but is not called independent.
+    const own = budgetProviderView(p, { BUDGET_RAP_LISTED_WALLETS: `junk, ${Keypair.generate().publicKey.toBase58()}\n${l.wallet}` });
+    expect(own).toMatchObject({ judgedOnly: true });
+    expect("independent" in own).toBe(false);
+    // RAP's own providers from the env list carry neither.
+    expect(budgetProviderView({ ...p, source: undefined }, {})).not.toHaveProperty("judgedOnly");
     expect(/^[a-z0-9][a-z0-9-]{0,39}$/.test(p.id)).toBe(true);
   });
 

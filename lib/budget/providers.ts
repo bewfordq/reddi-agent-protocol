@@ -25,7 +25,7 @@ import { PublicKey } from "@solana/web3.js";
 import { SANDBOX_PROVIDERS } from "@/lib/sandbox/catalog";
 import { isMainnetEnv } from "@/lib/config/mainnet-provider-guard";
 
-import { cachedListedProviders } from "./listed-providers";
+import { cachedListedProviders, rapListedWallets } from "./listed-providers";
 import type { BudgetTokenName } from "./network";
 
 export type { BudgetTokenName };
@@ -164,6 +164,8 @@ export function budgetProviderByPayee(payee: string, env: Record<string, string 
 }
 
 /** What the page shows of a provider: no endpoint. */
-export function budgetProviderView(p: BudgetProvider) {
-  return { id: p.id, name: p.name, model: p.model, tagline: p.tagline, payTo: p.payee, token: p.token, pricing: p.pricing, ...(p.source === "listing" ? { independent: true as const } : {}) };
+export function budgetProviderView(p: BudgetProvider, env: Record<string, string | undefined> = process.env) {
+  // A listed provider is paid from judged Budgets only; it is "independent" unless its wallet is one RAP lists itself.
+  const listed = p.source === "listing" ? { judgedOnly: true as const, ...(rapListedWallets(env).has(p.payee) ? {} : { independent: true as const }) } : {};
+  return { id: p.id, name: p.name, model: p.model, tagline: p.tagline, payTo: p.payee, token: p.token, pricing: p.pricing, ...listed };
 }

@@ -25,7 +25,7 @@ export async function GET(request: Request) {
     networkLabel: BUDGET_NETWORK_LABEL[BUDGET_NETWORK],
     open: budgetOpenProblem(BUDGET_NETWORK) === undefined,
     // Only providers paid in a token this network offers now: on mainnet, no sandbox (SOL) desks.
-    providers: budgetProviders().filter((p) => tokens[p.token].offered).map(budgetProviderView),
+    providers: budgetProviders().filter((p) => tokens[p.token].offered).map((p) => budgetProviderView(p)),
     tokens: Object.fromEntries(
       Object.entries(tokens)
         .filter(([, t]) => t.offered)
