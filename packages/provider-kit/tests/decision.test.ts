@@ -11,7 +11,7 @@ import { verifyReddiReceiptV2, type SignedReddiReceiptV2 } from "@redditech/agen
 import { createProviderHandler, PROVIDER_RECEIPT_HEADER, providerMetadata } from "../src/handler.js";
 import { providerAdl } from "../src/adl.js";
 import { MemoryBudgetSliceStore } from "../src/budgets.js";
-import { parseProviderConfig } from "../src/config.js";
+import { parseProviderConfig, priceSummary } from "../src/config.js";
 import { decisionSchemaProblems, meetsDecisionSchema, parseDecisionConfig, perDecisionToOutputPerMillion, readDecision, type DecisionConfig } from "../src/decision.js";
 import { createMockUpstream, type Upstream, type UpstreamRequest } from "../src/upstream.js";
 import { ata, config, configFile, CURRENT_SLOT, fakeChain, paymentHeader, PROGRAM, provider, USDC, type FakeChain } from "./helpers.js";
@@ -278,6 +278,8 @@ test("config: a decision provider needs a price per decision and Budgets, and no
   const plain = parseProviderConfig(configFile({ price: { currency: "USDC", inputPerMillion: "3", outputPerMillion: "15", perDecision: "0.1" } } as never), {});
   assert.ok(!plain.ok && plain.errors.some((e) => e.startsWith("price.perDecision: needs a decision block")));
   assert.equal(config().decision, undefined);
+  assert.equal(priceSummary(config(spamCheck as never)), "0.0002 USDC a decision, from Budgets only");
+  assert.equal(priceSummary(config()), "3 in / 15 out USDC per million tokens");
   // The smallest price is one base unit a decision; SOL decisions work the same.
   assert.equal(config({ ...spamCheck, price: { currency: "USDC", perDecision: "0.000001" } } as never).terms.price.outputPerMillion, "0.001");
   assert.equal(config({ ...spamCheck, price: { currency: "SOL", perDecision: "0.00001" }, budgets: { enabled: true, minReservation: "0.001" } } as never).terms.price.outputPerMillion, "0.01");
@@ -309,6 +311,8 @@ test("reading an answer: only the declared shape counts", () => {
   assert.equal(read(labels, "I think billing"), undefined);
   assert.equal(read(labels, ""), undefined);
   assert.equal(read(labels, "<think>billing</think>"), undefined);
+  assert.equal(read(of(["1", "2", "3"]), "2"), "2");
+  assert.equal(read(of(["1", "2", "3"]), "4"), undefined);
   const yesNo = of("boolean");
   assert.equal(read(yesNo, "No."), false);
   assert.equal(read(yesNo, '{"answer":true}'), true);

@@ -273,7 +273,7 @@ export function providerMetadata(config: ProviderConfig): Record<string, unknown
     // Pooled Budget terms, as the ADL states them. Absent: this provider takes no Budgets.
     ...(budget ? { budgets: budget } : {}),
     // Decision mode: the answers this provider gives and the price of one.
-    ...(config.decision ? { decision: decisionMetadata(config.decision, pricePerDecision(config), config.capacity.requestsPerMinute) } : {}),
+    ...(config.decision ? { decision: decisionMetadata(config.decision, pricePerDecision(config), config.terms.price.currency, config.capacity.requestsPerMinute) } : {}),
   };
 }
 
@@ -1260,7 +1260,7 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     if (budgetOnly && !budgetCall) {
       // A SOL provider and a decision provider are paid only from a Budget: they offer no lock and take none.
       if (!budgetDesk) return refuse(503, "budgets_off", `This provider ${budgetOnlyWhy}, and it is not taking Budgets now. Nothing was accepted.`, { charged: false });
-      const budgetOffer = { budget: budgetDesk.offer(lockMinimum(upstreamMessages, requestedMax)), ...(decision ? { decision: decisionMetadata(decision, pricePerDecision(config), config.capacity.requestsPerMinute) } : {}) };
+      const budgetOffer = { budget: budgetDesk.offer(lockMinimum(upstreamMessages, requestedMax)), ...(decision ? { decision: decisionMetadata(decision, pricePerDecision(config), config.terms.price.currency, config.capacity.requestsPerMinute) } : {}) };
       if (header !== undefined || request.headers.has("x402-payment") || request.headers.has("x-payment")) return refuse(402, "budget_required", `This provider ${budgetOnlyWhy} and takes no lock. Nothing was accepted or locked; pay the call from ${budgetOnlyHow}.`, { charged: false, ...budgetOffer });
       const free = await capacity.check(nowMs());
       if (!free.ok) return busy(free, `Nothing was asked of you; try again in ${free.retryAfterSeconds} seconds.`);

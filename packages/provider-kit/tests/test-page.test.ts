@@ -9,7 +9,7 @@ import { signReddiReceiptV2, type ReddiReceiptV2 } from "@redditech/agent-protoc
 import budgetProvider from "@redditech/x402-solana/budget-provider";
 import budgets from "@redditech/x402-solana/budget";
 import x402 from "@redditech/x402-solana";
-import { budgetCallHeaders, checkReceipt, closeForPayer, DEVNET_GENESIS, formatUnits, MAINNET_GENESIS, newSpender, openForProvider, parseUnits, readAnswer, readQuote, spenderSignedReserve, tokenAccountOf, type BudgetOffer } from "../test-page/src/protocol.js";
+import { budgetCallHeaders, checkReceipt, closeForPayer, DEVNET_GENESIS, formatUnits, MAINNET_GENESIS, newSpender, openForProvider, parseUnits, readAnswer, readQuote, readDecisionAnswer, readDecisionTerms, spenderSignedReserve, tokenAccountOf, type BudgetOffer } from "../test-page/src/protocol.js";
 import { serveTestPage, TEST_PAGE_CSP, testPageAdvice } from "../src/test-page.js";
 import { config, PROGRAM, provider, TOKEN_PROGRAM, USDC } from "./helpers.js";
 
@@ -157,4 +157,28 @@ test("an answer shows its text; an empty one from a thinking model is told apart
   assert.deepEqual(readAnswer({ choices: [{ message: { content: "", reasoning: "Let me think" }, finish_reason: "length" }] }), { text: "", thinking: "Let me think", finish: "length" });
   assert.deepEqual(readAnswer({ choices: [{ message: { content: null, reasoning_content: "hmm" } }] }), { text: "", thinking: "hmm", finish: "" });
   assert.deepEqual(readAnswer({}), { text: "", thinking: "", finish: "" });
+});
+
+test("a decision provider's offer is read as a decision form: answers, the price of one and its input limit", () => {
+  const decision = { unit: "decision", pricePerDecision: "0.0002", currency: "USDC", answers: { type: "labels", labels: ["spam", "not_spam"] }, maxInputChars: 2000, typicalLatencyMs: 300, decisionsPerMinute: 600 };
+  // A decision provider offers no lock, so its 402 has no metered block: the currency comes from the decision terms.
+  const read = readQuote(402, { budget: offer, decision });
+  assert.ok(read.ok);
+  assert.equal(read.quote.currency, "USDC");
+  assert.deepEqual(read.quote.decision, { pricePerDecision: "0.0002", currency: "USDC", answers: "spam, not_spam", labels: ["spam", "not_spam"], maxInputChars: 2000, typicalLatencyMs: 300, decisionsPerMinute: 600 });
+  assert.equal(readDecisionTerms({ ...decision, answers: { type: "boolean" } })?.answers, "true or false");
+  assert.equal(readDecisionTerms({ ...decision, answers: { type: "number", min: 0, max: 1 } })?.answers, "a number from 0 to 1");
+  assert.equal(readDecisionTerms({ ...decision, answers: { type: "schema" } })?.answers, "a fixed JSON shape");
+  // Malformed terms are not shown: the page falls back to the plain chat form.
+  for (const bad of [undefined, {}, { ...decision, unit: "second" }, { ...decision, pricePerDecision: "<b>1</b>" }, { ...decision, currency: "usdc<script>" }, { ...decision, maxInputChars: 0 }, { ...decision, answers: { type: "labels", labels: [] } }]) assert.equal(readDecisionTerms(bad), undefined);
+  const plain = readQuote(402, { budget: offer, metered: { currency: "USDC" } });
+  assert.ok(plain.ok && plain.quote.decision === undefined);
+});
+
+test("a paid decision is read from the answer's reddi block", () => {
+  assert.deepEqual(readDecisionAnswer({ reddi: { decision: { answer: "spam", attempts: 1, latencyMs: 41.6 } } }), { answer: "spam", attempts: 1, latencyMs: 42 });
+  assert.deepEqual(readDecisionAnswer({ reddi: { decision: { answer: false, attempts: 2 } } }), { answer: "false", attempts: 2 });
+  assert.equal(readDecisionAnswer({ reddi: { decision: { answer: { tool: "search" } } } })?.answer, '{"tool":"search"}');
+  assert.equal(readDecisionAnswer({ reddi: {} }), undefined);
+  assert.equal(readDecisionAnswer({}), undefined);
 });

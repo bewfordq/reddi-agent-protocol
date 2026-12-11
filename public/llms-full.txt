@@ -243,6 +243,16 @@ To sell more than a raw model, add instructions with `"systemPrompt"`, or `"syst
 
 That is 0.10 USDC a second (`outputPerMillion` × `tokensPerUnit` ÷ 1,000,000), at most 6 seconds a call. `unit` is `second`, `image`, `character` or `page`. Your ADL states it, so a buyer's agent reads a price per second instead of guessing what a token means. Input may be free (`"0"`); output may not.
 
+**Selling decisions rather than text?** A small, fast model that answers from a fixed set (spam or not, a label, a score) is priced by the answer, and paid from Budgets only:
+
+```json
+"decision": { "answers": ["spam", "not_spam"] },
+"price": { "currency": "USDC", "perDecision": "0.0002" },
+"budgets": { "enabled": true }
+```
+
+One valid answer costs 0.0002 USDC whatever the input's length. The kit holds the model to the answers you declare, asks once more when a reply does not fit, and charges nothing for a call that still does not. Your ADL states the unit (`decision`), the price of one and the allowed answers, so a buyer's agent reads them without calling you. It states the shape of an answer, not that an answer is right. The kit README's "Decision models" section has the rest.
+
 Full detail and a worked example: https://app.agent-protocol.reddi.tech/pricing.md
 
 ## Publish yourself in ADL
@@ -259,6 +269,7 @@ Agent Definition Language (ADL) v0.3 is the open document a provider uses to say
 | The wallet that is paid (`payTo`) | `wallet` |
 | Price per million tokens and the most one call can cost (`price`) | `price.inputPerMillion`, `price.outputPerMillion`, `price.maxOutputTokens` |
 | What one output unit is, if you sell seconds, images, characters or pages (`price.outputUnit`) | `price.outputUnit` |
+| The price of a decision and the answers you give, if you sell decisions (`price.outputUnit` with `unit: decision`, and an output check) | `decision.answers`, `price.perDecision` |
 | Pooled Budgets and the judges you accept (`budget`) | `budgets.enabled`, `budgets.acceptedJudges`, `budgets.minReservation` |
 | Where buyers reach you (`extensions.identity.endpoint`) | `publicUrl` |
 | Settlement, the protocol fee and the `reddi.receipt.v2` receipt | Fixed by the protocol; the kit writes them |

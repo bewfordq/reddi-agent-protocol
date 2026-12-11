@@ -250,7 +250,9 @@ export function readDecision(decision: DecisionConfig, content: string): { ok: t
   } else value = parsed.ok ? parsed.value : text.replace(/^["'`]+|["'`.]+$/g, "").trim();
   let answer: Json | undefined;
   if (a.kind === "labels") {
-    if (typeof value === "string") answer = a.labels.find((label) => label.toLowerCase() === (value as string).trim().toLowerCase());
+    // A label made of digits ("1", "2") parses as a number when the model sends it bare.
+    const said = typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : undefined;
+    if (said !== undefined) answer = a.labels.find((label) => label.toLowerCase() === said.trim().toLowerCase());
   } else if (a.kind === "boolean") {
     if (typeof value === "boolean") answer = value;
     else if (typeof value === "string" && /^(true|yes)$/i.test(value.trim())) answer = true;
@@ -293,11 +295,12 @@ export class DecisionInvalidError extends Error {
 }
 
 /** What the provider's public metadata and test page read about its decisions. No secrets. */
-export function decisionMetadata(decision: DecisionConfig, pricePerDecision: string, decisionsPerMinute: number | undefined): Record<string, unknown> {
+export function decisionMetadata(decision: DecisionConfig, pricePerDecision: string, currency: string, decisionsPerMinute: number | undefined): Record<string, unknown> {
   const a = decision.answers;
   return {
     unit: "decision",
     pricePerDecision,
+    currency,
     answers: a.kind === "labels" ? { type: "labels", labels: a.labels } : a.kind === "boolean" ? { type: "boolean" } : a.kind === "number" ? { type: "number", min: a.min, max: a.max } : { type: "schema" },
     answerSchema: decision.answerSchema,
     maxInputChars: decision.maxInputChars,

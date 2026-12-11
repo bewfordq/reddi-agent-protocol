@@ -8,7 +8,7 @@
  */
 import { ADL_V03_OUTPUT_UNITS, type AdlOutputUnit } from "@redditech/agent-protocol/adl";
 import { PublicKey } from "@solana/web3.js";
-import { DEFAULT_MAX_OUTPUT_TOKENS, directPaymentCurrency, ESCROW_DEVNET_MINTS, ESCROW_MAINNET_MINTS, providerMeteredTerms, tokenCostBaseUnits, type MeteredTerms } from "@redditech/x402-solana";
+import { baseUnitsToDecimal, DEFAULT_MAX_OUTPUT_TOKENS, directPaymentCurrency, ESCROW_DEVNET_MINTS, ESCROW_MAINNET_MINTS, providerMeteredTerms, tokenCostBaseUnits, type MeteredTerms } from "@redditech/x402-solana";
 import { MIN_ANSWER_TOKENS, type ClaudeEffort, type ClaudeThinking, type WebSearchConfig } from "./upstream.js";
 import type { CapacityLimits } from "./capacity.js";
 import { DEFAULT_BUSY_CACHE_MS, DEFAULT_BUSY_TIMEOUT_MS, type BusyCheckConfig } from "./busy.js";
@@ -40,6 +40,14 @@ export function isSolTerms(terms: ProviderTerms): terms is SolBudgetTerms {
 export function tokenTerms(terms: ProviderTerms): MeteredTerms {
   if (isSolTerms(terms)) throw new Error("a SOL provider has no per-call terms: it is paid from Budgets only");
   return terms;
+}
+
+/** The provider's price in words, for the CLI: per decision for a decision provider, per million tokens otherwise. */
+export function priceSummary(config: Pick<ProviderConfig, "terms" | "decision">): string {
+  const { price } = config.terms;
+  if (!config.decision) return `${price.inputPerMillion} in / ${price.outputPerMillion} out ${price.currency} per million tokens`;
+  const one = tokenCostBaseUnits(price, { inputTokens: 0, outputTokens: DECISION_TOKENS_PER_UNIT });
+  return `${baseUnitsToDecimal(one, directPaymentCurrency(price.currency)!.decimals)} ${price.currency} a decision, from Budgets only`;
 }
 
 /** The V1 escrow and registry program. The same id on devnet and mainnet. */
