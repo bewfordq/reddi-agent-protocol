@@ -8,6 +8,7 @@ import {
   DEVNET_RPC,
   TOKEN_PROGRAMS,
   budgetCallHeaders,
+  checkFile,
   checkReceipt,
   closeForPayer,
   createdSlotOf,
@@ -23,6 +24,16 @@ import {
   type OpenBudget,
   type ProviderQuote,
   type Spender,
+  describeUnits,
+  mediaCallBody,
+  mediaWorstUnits,
+  practiceUnits,
+  readMedia,
+  readMediaAnswer,
+  type MediaAnswer,
+  type MediaFile,
+  type MediaJob,
+  type MediaTerms,
 } from "./protocol";
 import { connect, onWalletsChanged, solanaWallets, type ConnectedWallet } from "./wallet";
 
@@ -52,6 +63,8 @@ const state: {
   open?: OpenBudget;
   spender?: Spender;
   sequence: number;
+  /** Set when the provider sells speech, images or video rather than chat. */
+  media?: MediaTerms;
 } = { decimals: 6, sequence: 0 };
 
 // ---- small helpers --------------------------------------------------------
@@ -157,6 +170,7 @@ async function checkProvider() {
   say("provider-note", "");
   $("provider-info").innerHTML = "";
   state.quote = undefined;
+  state.media = undefined;
   let url: URL;
   try {
     url = new URL(raw);
@@ -167,7 +181,10 @@ async function checkProvider() {
   }
   busy(button, true, "Checking…");
   try {
-    const probeBody = JSON.stringify({ messages: [{ role: "user", content: "hello" }], max_tokens: PAGE_MAX_TOKENS });
+    // A media provider says so in its metadata. Its slice is sized for the largest job this page offers.
+    const meta = await fetch(`${raw}/.well-known/reddi-agent.json`).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined);
+    const media = readMedia(meta);
+    const probeBody = JSON.stringify({ messages: [{ role: "user", content: "hello" }], max_tokens: media ? practiceUnits(media) : PAGE_MAX_TOKENS });
     let response: Response;
     try {
       response = await fetch(`${raw}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: probeBody });
@@ -190,13 +207,15 @@ async function checkProvider() {
     state.decimals = mintInfo.data[44] ?? 6;
     state.quote = read.quote;
     state.providerUrl = raw;
-    const meta = await fetch(`${raw}/.well-known/reddi-agent.json`).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined);
+    state.media = media;
+    showStepFour();
     const offer = read.quote.offer;
     const slice = formatUnits(offer.reservation, state.decimals);
     $("provider-info").innerHTML = `
       <dl>
         <dt>Provider</dt><dd>${escapeHtml(String(meta?.name ?? "Your provider"))} ${link("address", offer.payee)}</dd>
         ${meta?.model ? `<dt>Model</dt><dd>${escapeHtml(String(meta.model))}</dd>` : ""}
+        ${media ? `<dt>Sells</dt><dd>${SELLS[media.kind]}${media.unitPrice === undefined ? "" : `, ${trimPrice(media.unitPrice)} ${escapeHtml(read.quote.currency)} per ${media.kind === "image" ? "image" : "second"}`}</dd>` : ""}
         <dt>Paid in</dt><dd>devnet ${escapeHtml(read.quote.currency)}</dd>
         <dt>Slice it asks for</dt><dd>${slice} ${escapeHtml(read.quote.currency)} (it reserves this from your Budget on the first call)</dd>
       </dl>`;
@@ -265,6 +284,46 @@ function remember() {
   localStorage.setItem(STORE_KEY, JSON.stringify(stored));
 }
 
+/**
+ * One call paid from the open Budget: signs it with the tab's key, and on the
+ * provider's first ask reserves its slice and sends the same call again.
+ * Throws with the provider's own words when the call is not served.
+ */
+async function paidCall(body: string, noteId: string): Promise<{ response: Response; text: string }> {
+  const { open, spender, quote, providerUrl } = state;
+  if (!open || !spender || !quote || !providerUrl) throw new Error("Open a Budget first.");
+  const endpoint = `${providerUrl}/v1/chat/completions`;
+  const post = (headers: Record<string, string>) => fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
+  state.sequence += 1;
+  const headers = await budgetCallHeaders(open, state.sequence, body, spender);
+  let response = await post(headers);
+  if (response.status === 402) {
+    const refusal = await response.json().catch(() => undefined);
+    const code = refusal?.error?.code;
+    if (code !== "budget_reservation_required" && code !== "reservation_low") throw new Error(refusal?.error?.message ?? `The provider refused the call (${code ?? response.status}).`);
+    const { blockhash } = await connection.getLatestBlockhash("confirmed");
+    const reserve = spenderSignedReserve(refusal.budget, open, BigInt(refusal.budget.reservation), blockhash, spender);
+    say(noteId, `Your provider is reserving its slice of ${formatUnits(refusal.budget.reservation, state.decimals)} ${escapeHtml(quote.currency)} on chain…`);
+    // The same call again, same number (it was not served), now carrying the reserve.
+    response = await post({ ...headers, [BUDGET_RESERVE_HEADER]: reserve });
+    say(noteId, "");
+  }
+  const text = await response.text();
+  if (response.status !== 200) {
+    let message = text;
+    let code = "";
+    try {
+      const parsed = JSON.parse(text);
+      message = parsed.error?.message ?? text;
+      code = String(parsed.error?.code ?? "");
+    } catch {
+      /* plain text */
+    }
+    throw Object.assign(new Error(`The call failed (${response.status}): ${message}`), { status: response.status, code });
+  }
+  return { response, text };
+}
+
 // ---- step 4: chat -----------------------------------------------------------
 
 async function sendPrompt() {
@@ -281,31 +340,7 @@ async function sendPrompt() {
   $("log").prepend(turn);
   try {
     const body = JSON.stringify({ messages: [{ role: "user", content: prompt }], max_tokens: PAGE_MAX_TOKENS });
-    const endpoint = `${providerUrl}/v1/chat/completions`;
-    const post = (headers: Record<string, string>) => fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
-    state.sequence += 1;
-    const headers = await budgetCallHeaders(open, state.sequence, body, spender);
-    let response = await post(headers);
-    if (response.status === 402) {
-      const refusal = await response.json().catch(() => undefined);
-      const code = refusal?.error?.code;
-      if (code !== "budget_reservation_required" && code !== "reservation_low") throw new Error(refusal?.error?.message ?? `The provider refused the call (${code ?? response.status}).`);
-      const { blockhash } = await connection.getLatestBlockhash("confirmed");
-      const reserve = spenderSignedReserve(refusal.budget, open, BigInt(refusal.budget.reservation), blockhash, spender);
-      say("chat-note", `Your provider is reserving its slice of ${formatUnits(refusal.budget.reservation, state.decimals)} ${escapeHtml(quote.currency)} on chain…`);
-      // The same call again, same number (it was not served), now carrying the reserve.
-      response = await post({ ...headers, [BUDGET_RESERVE_HEADER]: reserve });
-    }
-    const text = await response.text();
-    if (response.status !== 200) {
-      let message = text;
-      try {
-        message = JSON.parse(text).error?.message ?? text;
-      } catch {
-        /* plain text */
-      }
-      throw new Error(`The call failed (${response.status}): ${message}`);
-    }
+    const { response, text } = await paidCall(body, "chat-note");
     const answer = JSON.parse(text);
     const m = answer.reddi?.metered;
     const check = await checkReceipt(response.headers.get(RECEIPT_HEADER), { provider: open.payee.toBase58(), requestBody: body, responseText: text, budget: open.budget.toBase58() });
@@ -324,6 +359,161 @@ async function sendPrompt() {
   } catch (error) {
     turn.remove();
     say("chat-note", friendlyChainError(error), "error");
+  } finally {
+    busy(button, false);
+  }
+}
+
+// ---- step 4, for a provider that sells speech, images or video ---------------
+
+const SELLS = { speech: "speech", image: "images", video: "video" } as const;
+const POLL_MS = 4_000;
+/** The page holds a result in memory to check and play it, so it stops at a size a tab can take. */
+const MAX_DOWNLOAD_BYTES = 210 * 1024 * 1024;
+
+function trimPrice(value: number): string {
+  return value.toFixed(6).replace(/\.?0+$/, "");
+}
+
+/** Shows the chat box or the media form, whichever the checked provider sells. */
+function showStepFour() {
+  const media = state.media;
+  $("chat-form").hidden = Boolean(media);
+  $("media-form").hidden = !media;
+  $("step-title").textContent = media ? { speech: "Have your provider say something", image: "Have your provider make an image", video: "Have your provider make a short video" }[media.kind] : "Ask your provider something";
+  if (!media) return;
+  const prompt = $<HTMLTextAreaElement>("media-prompt");
+  const cap = practiceUnits(media);
+  const maxChars = media.kind === "speech" ? Math.min(media.maxPromptChars, Math.floor((cap / 1000) * media.minCharsPerSecond)) : media.maxPromptChars;
+  const maxCount = Math.min(media.maxCount, cap);
+  prompt.maxLength = maxChars;
+  $("media-limit").textContent = media.kind === "speech" ? `Up to ${maxChars} characters on this practice page (about ${cap / 1000} seconds).` : media.kind === "image" ? `Up to ${maxCount} image${maxCount === 1 ? "" : "s"} a job on this practice page.` : `Up to ${media.maxSeconds} seconds, your provider's limit.`;
+  prompt.placeholder = { speech: "The sentence to speak.", image: "A lighthouse at dawn, watercolour.", video: "A paper boat drifting down a stream." }[media.kind];
+  const options = (values: string[]) => values.map((v) => `<option>${escapeHtml(v)}</option>`).join("");
+  $("media-options").innerHTML =
+    media.kind === "speech"
+      ? media.voices.length
+        ? `<label>Voice <select id="media-voice">${options(media.voices)}</select></label>`
+        : ""
+      : media.kind === "image"
+        ? `<label>How many <input id="media-count" type="number" min="1" max="${maxCount}" value="1" /></label>${media.sizes.length ? `<label>Size <select id="media-size">${options(media.sizes)}</select></label>` : ""}`
+        : `<label>Seconds <input id="media-seconds" type="number" min="1" max="${media.maxSeconds}" value="${Math.min(3, media.maxSeconds)}" /></label>`;
+}
+
+function readJobForm(media: MediaTerms): MediaJob | string {
+  const prompt = $<HTMLTextAreaElement>("media-prompt").value.trim();
+  if (!prompt) return "Write what you want made first.";
+  if (prompt.length > media.maxPromptChars) return `Keep it to ${media.maxPromptChars} characters; that is this provider's limit.`;
+  const cap = practiceUnits(media);
+  const fits = (job: MediaJob): MediaJob | string => (mediaWorstUnits(media, job) > cap || (media.kind === "speech" && Math.ceil(job.prompt.length / media.minCharsPerSecond) * 1000 > cap) ? "That job is larger than this practice page offers. Make it shorter." : job);
+  const field = (id: string) => document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+  if (media.kind === "speech") {
+    const voice = field("media-voice")?.value;
+    return fits({ prompt, ...(voice ? { voice } : {}) });
+  }
+  if (media.kind === "image") {
+    const count = Number(field("media-count")?.value ?? 1);
+    if (!Number.isSafeInteger(count) || count < 1 || count > media.maxCount) return `Ask for 1 to ${media.maxCount} images.`;
+    const size = field("media-size")?.value;
+    return fits({ prompt, count, ...(size ? { size } : {}) });
+  }
+  const seconds = Number(field("media-seconds")?.value ?? 1);
+  if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > media.maxSeconds) return `Ask for 1 to ${media.maxSeconds} seconds.`;
+  return fits({ prompt, seconds });
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Downloads one result, checks it is the file the signed answer named, and returns a player for it. */
+async function fetchAndCheck(file: MediaFile): Promise<{ ok: true; element: HTMLElement } | { ok: false; reason: string }> {
+  if (file.bytes > MAX_DOWNLOAD_BYTES) return { ok: false, reason: "it is too large to check in a browser tab" };
+  let bytes: Uint8Array;
+  try {
+    const response = await fetch(file.url);
+    if (!response.ok) return { ok: false, reason: `the download answered ${response.status}` };
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } catch {
+    return { ok: false, reason: "the download did not arrive. If your provider is older than this page, update the kit" };
+  }
+  const check = await checkFile(bytes, file);
+  if (!check.ok) return check;
+  // Played from memory, as the type the signed answer named: the bytes are the ones just checked.
+  const blob = URL.createObjectURL(new Blob([bytes as BlobPart], { type: file.type }));
+  const kind = file.type.split("/")[0];
+  const element = document.createElement(kind === "image" ? "img" : kind === "audio" ? "audio" : "video");
+  element.src = blob;
+  if (element instanceof HTMLImageElement) element.alt = "The image your provider made";
+  else element.controls = true;
+  element.className = "result";
+  return { ok: true, element };
+}
+
+async function runMediaJob() {
+  const button = $<HTMLButtonElement>("make");
+  const { open, quote, providerUrl, media } = state;
+  if (!open || !quote || !providerUrl || !media) return;
+  const job = readJobForm(media);
+  if (typeof job === "string") {
+    say("media-note", escapeHtml(job), "error");
+    return;
+  }
+  say("media-note", "");
+  busy(button, true, "Working…");
+  const turn = document.createElement("article");
+  turn.className = "turn";
+  turn.innerHTML = `<p class="you"><strong>You asked for:</strong> ${escapeHtml(job.prompt)}</p><p class="answer pending">Sending the job to your provider…</p>`;
+  $("log").prepend(turn);
+  const line = (text: string) => {
+    const el = turn.querySelector(".answer");
+    if (el) el.textContent = text;
+  };
+  const maximum = mediaWorstUnits(media, job);
+  let task = "";
+  try {
+    const read = (text: string): MediaAnswer => {
+      const answer = readMediaAnswer(JSON.parse(text), providerUrl);
+      if (!answer) throw new Error("Your provider answered, but not in the shape of a media job. Is its kit up to date?");
+      return answer;
+    };
+    const started = read((await paidCall(mediaCallBody({ action: "start", job }, maximum), "media-note")).text);
+    task = started.task;
+    let status = started.status;
+    let failure = started.error;
+    const deadline = Date.now() + (media.jobTimeoutSeconds + 60) * 1000;
+    // Starting and asking how it is going are free. The page asks every few seconds until the job is done.
+    while (status === "queued" || status === "running") {
+      line(`Job ${task} is ${status === "queued" ? "waiting its turn" : "being made"}. Nothing is charged until the result is collected.`);
+      if (Date.now() > deadline) throw new Error(`Job ${task} is taking longer than your provider's own time limit. Check the provider's log.`);
+      await sleep(POLL_MS);
+      const now = read((await paidCall(mediaCallBody({ action: "status", task }, 1), "media-note")).text);
+      status = now.status;
+      failure = now.error;
+    }
+    if (status !== "ready") {
+      turn.innerHTML = `<p class="you"><strong>You asked for:</strong> ${escapeHtml(job.prompt)}</p><p class="answer empty">Job ${escapeHtml(task)} failed, and a failed job is not charged.${failure ? ` Your provider said: ${escapeHtml(failure)}` : ""}</p>`;
+      return;
+    }
+    line(`Job ${task} is ready. Collecting it, which is the one call that is charged…`);
+    const body = mediaCallBody({ action: "collect", task }, maximum);
+    const { response, text } = await paidCall(body, "media-note");
+    const collected = read(text);
+    const m = JSON.parse(text).reddi?.metered;
+    const receipt = await checkReceipt(response.headers.get(RECEIPT_HEADER), { provider: open.payee.toBase58(), requestBody: body, responseText: text, budget: open.budget.toBase58() });
+    line("Downloading the result and checking it is the file your provider signed for…");
+    const results = await Promise.all(collected.files.map(fetchAndCheck));
+    const bad = results.flatMap((r, i) => (r.ok ? [] : [`${collected.files[i]?.name ?? "A file"}: ${r.reason}`]));
+    const none = collected.files.length === 0 ? "The answer named no file this page can play." : "";
+    turn.innerHTML = `<p class="you"><strong>You asked for:</strong> ${escapeHtml(job.prompt)}</p><div class="results"></div>
+      ${bad.length || none ? `<p class="answer empty">${escapeHtml([none, ...bad].filter(Boolean).join(" "))}${bad.length ? ". Do not trust this result: what arrived is not what the receipt covers." : ""}</p>` : ""}
+      <p class="meta">${escapeHtml(describeUnits(media.kind, collected.billedUnits))} billed${m ? ` · this job ${escapeHtml(String(m.budget.cost))} ${escapeHtml(String(m.currency))} · used ${escapeHtml(String(m.budget.cumulativeCost))} of the ${escapeHtml(String(m.budget.reserved))} slice` : ""}${collected.note ? ` · ${escapeHtml(collected.note)}` : ""}
+      ${!receipt.ok ? `<span class="badge error">Receipt not verified: ${escapeHtml(receipt.reason)}</span>` : bad.length || none ? `<span class="badge error">Not verified: the file does not match</span>` : `<span class="badge ok">Receipt verified</span> <span class="badge ok">File matches its SHA-256</span>`}</p>`;
+    const holder = turn.querySelector(".results");
+    for (const r of results) if (r.ok) holder?.append(r.element);
+    $<HTMLTextAreaElement>("media-prompt").value = "";
+  } catch (error) {
+    if (task) turn.innerHTML = `<p class="you"><strong>You asked for:</strong> ${escapeHtml(job.prompt)}</p><p class="answer empty">The page lost track of job ${escapeHtml(task)}. Nothing is charged for a job that is not collected.</p>`;
+    else turn.remove();
+    say("media-note", friendlyChainError(error), "error");
   } finally {
     busy(button, false);
   }
@@ -376,6 +566,7 @@ function updateSteps() {
   $<HTMLButtonElement>("check").disabled = false;
   $<HTMLButtonElement>("open").disabled = !(state.wallet && state.quote) || Boolean(state.open);
   $<HTMLButtonElement>("send").disabled = !state.open;
+  $<HTMLButtonElement>("make").disabled = !state.open;
   $<HTMLButtonElement>("close").disabled = !state.open;
   $("step-chat").classList.toggle("dim", !state.open);
 }
@@ -388,6 +579,7 @@ $("origin").textContent = location.origin;
 $("check").onclick = () => void checkProvider();
 $("open").onclick = () => void openBudget();
 $("send").onclick = () => void sendPrompt();
+$("make").onclick = () => void runMediaJob();
 $("close").onclick = () => state.open && void closeBudget(state.open, $<HTMLButtonElement>("close"), "close-note");
 onWalletsChanged(renderWallets);
 renderWallets();

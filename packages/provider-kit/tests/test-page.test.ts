@@ -9,7 +9,7 @@ import { signReddiReceiptV2, type ReddiReceiptV2 } from "@redditech/agent-protoc
 import budgetProvider from "@redditech/x402-solana/budget-provider";
 import budgets from "@redditech/x402-solana/budget";
 import x402 from "@redditech/x402-solana";
-import { budgetCallHeaders, checkReceipt, closeForPayer, DEVNET_GENESIS, formatUnits, MAINNET_GENESIS, newSpender, openForProvider, parseUnits, readAnswer, readQuote, spenderSignedReserve, tokenAccountOf, type BudgetOffer } from "../test-page/src/protocol.js";
+import { budgetCallHeaders, checkFile, checkReceipt, describeUnits, mediaCallBody, mediaWorstUnits, practiceUnits, readMedia, readMediaAnswer, closeForPayer, DEVNET_GENESIS, formatUnits, MAINNET_GENESIS, newSpender, openForProvider, parseUnits, readAnswer, readQuote, spenderSignedReserve, tokenAccountOf, type BudgetOffer } from "../test-page/src/protocol.js";
 import { serveTestPage, TEST_PAGE_CSP, testPageAdvice } from "../src/test-page.js";
 import { config, PROGRAM, provider, TOKEN_PROGRAM, USDC } from "./helpers.js";
 
@@ -157,4 +157,67 @@ test("an answer shows its text; an empty one from a thinking model is told apart
   assert.deepEqual(readAnswer({ choices: [{ message: { content: "", reasoning: "Let me think" }, finish_reason: "length" }] }), { text: "", thinking: "Let me think", finish: "length" });
   assert.deepEqual(readAnswer({ choices: [{ message: { content: null, reasoning_content: "hmm" } }] }), { text: "", thinking: "hmm", finish: "" });
   assert.deepEqual(readAnswer({}), { text: "", thinking: "", finish: "" });
+});
+
+// ---- media jobs (#1419) -------------------------------------------------------
+
+const speechMeta = {
+  pricing: { outputPerMillion: "20", outputUnit: { unit: "second", tokensPerUnit: 1000 } },
+  media: { kind: "speech", job: { voice: ["af_heart", "bm_george"] }, maximum: { maxUnits: 60_000, minCharsPerSecond: 8 }, limits: { maxSeconds: 60, maxPromptChars: 2000, jobTimeoutSeconds: 300 } },
+};
+
+test("the page reads what a media provider sells from its metadata, and a chat provider has none", () => {
+  const speech = readMedia(speechMeta);
+  assert.equal(speech?.kind, "speech");
+  assert.equal(speech?.maxUnits, 60_000);
+  assert.deepEqual(speech?.voices, ["af_heart", "bm_george"]);
+  assert.equal(speech?.unitPrice, 0.02);
+  assert.equal(readMedia({ model: "qwen3:4b" }), undefined);
+  assert.equal(readMedia({ media: { kind: "hologram", maximum: { maxUnits: 5 } } }), undefined);
+  assert.equal(readMedia({ media: { kind: "image" } }), undefined, "no stated maximum: the page cannot size a job");
+});
+
+test("a job's maximum is its worst case in output units, never above the provider's most", () => {
+  const speech = readMedia(speechMeta)!;
+  assert.equal(mediaWorstUnits(speech, { prompt: "x".repeat(20) }), 3000, "20 characters at 8 a second is 3 seconds");
+  assert.equal(mediaWorstUnits(speech, { prompt: "x".repeat(2000) }), 60_000, "capped at the provider's most");
+  const image = readMedia({ media: { kind: "image", maximum: { maxUnits: 4 }, limits: { maxCount: 4 } } })!;
+  assert.equal(mediaWorstUnits(image, { prompt: "a cat", count: 3 }), 3);
+  assert.equal(practiceUnits(speech), 20_000, "the practice page sizes the slice for 20 seconds of speech");
+  assert.equal(practiceUnits(image), 2);
+  const video = readMedia({ media: { kind: "video", maximum: { maxUnits: 5100, lengthTolerance: 1.02 }, limits: { maxSeconds: 5 } } })!;
+  assert.equal(mediaWorstUnits(video, { prompt: "a boat", seconds: 3 }), 3060);
+  assert.equal(practiceUnits(video), 5100);
+  assert.deepEqual(JSON.parse(mediaCallBody({ action: "status", task: "t_1" }, 1)), { messages: [{ role: "user", content: '{"action":"status","task":"t_1"}' }], max_tokens: 1 });
+});
+
+test("a media answer keeps only files on the provider's own media route that the page can play", () => {
+  const sha = "a".repeat(64);
+  const file = (over: Record<string, unknown>) => ({ name: "speech.wav", type: "audio/wav", bytes: 10, sha256: sha, seconds: 1.5, url: "https://p.example/v1/media/t_1/speech.wav?exp=1&sig=2", ...over });
+  const answer = (content: unknown) => ({ choices: [{ message: { content: JSON.stringify(content) } }] });
+  const read = readMediaAnswer(answer({ task: "t_1", status: "ready", billed: { unit: "millisecond", units: 1500 }, files: [file({}), file({ url: "https://evil.example/v1/media/t_1/x.wav" }), file({ url: "https://p.example/other/x.wav" }), file({ type: "text/html" }), file({ sha256: "nope" }), file({ url: "javascript:alert(1)" })] }), "https://p.example");
+  assert.equal(read?.files.length, 1);
+  assert.equal(read?.files[0]?.seconds, 1.5);
+  assert.equal(read?.billedUnits, 1500);
+  assert.equal(readMediaAnswer(answer({ task: "t_1", status: "failed", error: "model fell over" }), "https://p.example")?.error, "model fell over");
+  assert.equal(readMediaAnswer({ choices: [{ message: { content: "Hello there" } }] }, "https://p.example"), undefined, "a chat answer is not a media answer");
+  assert.equal(readMediaAnswer(answer({ task: "<img src=x>", status: "ready" }), "https://p.example"), undefined);
+});
+
+test("RAP-TUT-MEDIAPAGE-S3: a download whose bytes or SHA-256 differ from the signed answer is not accepted", async () => {
+  const bytes = new TextEncoder().encode("the real file");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  assert.deepEqual(await checkFile(bytes, { bytes: bytes.length, sha256 }), { ok: true });
+  const swapped = new TextEncoder().encode("the fake file");
+  assert.equal((await checkFile(swapped, { bytes: bytes.length, sha256 })).ok, false, "same size, other content");
+  assert.equal((await checkFile(bytes.slice(1), { bytes: bytes.length, sha256 })).ok, false, "cut short");
+  assert.equal(describeUnits("speech", 1500), "1.5 seconds");
+  assert.equal(describeUnits("image", 1), "1 image");
+  assert.equal(describeUnits("video", 3000), "3 seconds");
+});
+
+test("the test page may show and play results it holds in memory, and still loads nothing from elsewhere", () => {
+  assert.match(TEST_PAGE_CSP, /img-src 'self' data: blob:;/);
+  assert.match(TEST_PAGE_CSP, /media-src blob:;/);
+  assert.match(TEST_PAGE_CSP, /script-src 'self';/);
 });

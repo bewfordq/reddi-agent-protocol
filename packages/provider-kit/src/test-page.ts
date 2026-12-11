@@ -25,7 +25,7 @@ const TYPES: Record<string, string> = {
 };
 
 /** The page may call any https provider, a local one, and devnet RPC (with its websocket); it loads nothing from elsewhere. */
-export const TEST_PAGE_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+export const TEST_PAGE_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 /** What the operator should know before opening the page, from their config when there is one. */
 export function testPageAdvice(config: ProviderConfig | undefined, origin: string): { ok: boolean; lines: string[] } {

@@ -52,10 +52,20 @@
       </section>
 
       <section id="step-chat" class="card dim">
-        <h2><span class="num">4</span> Ask your provider something</h2>
-        <textarea id="prompt" rows="3" placeholder="Say hello in one sentence."></textarea>
-        <div class="row"><button id="send" disabled>Send</button></div>
-        <div id="chat-note" class="note" hidden></div>
+        <h2><span class="num">4</span> <span id="step-title">Ask your provider something</span></h2>
+        <div id="chat-form">
+          <textarea id="prompt" rows="3" placeholder="Say hello in one sentence."></textarea>
+          <div class="row"><button id="send" disabled>Send</button></div>
+          <div id="chat-note" class="note" hidden></div>
+        </div>
+        <div id="media-form" hidden>
+          <p>Starting a job and checking on it are free. You pay once, for what was actually made, when the page collects it.</p>
+          <textarea id="media-prompt" rows="3"></textarea>
+          <p id="media-limit" class="muted"></p>
+          <div id="media-options" class="row"></div>
+          <div class="row"><button id="make" disabled>Make it</button></div>
+          <div id="media-note" class="note" hidden></div>
+        </div>
         <div id="log"></div>
       </section>
 

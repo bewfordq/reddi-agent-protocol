@@ -227,3 +227,172 @@ export function readAnswer(answer: unknown): { text: string; thinking: string; f
   const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
   return { text: text(message.content), thinking: text(message.reasoning) || text(message.reasoning_content), finish: text(choice.finish_reason) };
 }
+
+// ---- media jobs (speech, image, video) --------------------------------------
+
+export type MediaKind = "speech" | "image" | "video";
+
+/** What a media provider says about itself in `/.well-known/reddi-agent.json`, as far as the page needs it. */
+export interface MediaTerms {
+  kind: MediaKind;
+  /** The most output units (milliseconds, or images) any job here can cost. */
+  maxUnits: number;
+  maxPromptChars: number;
+  voices: string[];
+  sizes: string[];
+  maxCount: number;
+  maxSeconds: number;
+  minCharsPerSecond: number;
+  lengthTolerance: number;
+  jobTimeoutSeconds: number;
+  /** Price of one second or one image, in the provider's currency, when the metadata states it. */
+  unitPrice?: number;
+}
+
+const whole = (value: unknown, fallback: number) => (typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : fallback);
+const words = (value: unknown) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.length > 0 && v.length <= 64).slice(0, 32) : []);
+const rec = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+
+/** Reads the `media` block of a provider's metadata. `undefined` for a chat provider or a block the page cannot use. */
+export function readMedia(meta: unknown): MediaTerms | undefined {
+  const media = rec(rec(meta).media);
+  const kind = media.kind;
+  if (kind !== "speech" && kind !== "image" && kind !== "video") return undefined;
+  const maximum = rec(media.maximum);
+  const limits = rec(media.limits);
+  const job = rec(media.job);
+  const maxUnits = whole(maximum.maxUnits, 0);
+  if (!maxUnits) return undefined;
+  const pricing = rec(rec(meta).pricing);
+  const perMillion = Number(pricing.outputPerMillion);
+  const tokensPerUnit = Number(rec(pricing.outputUnit).tokensPerUnit);
+  const unitPrice = Number.isFinite(perMillion) && Number.isFinite(tokensPerUnit) && perMillion >= 0 && tokensPerUnit > 0 ? (perMillion * tokensPerUnit) / 1_000_000 : undefined;
+  const tolerance = Number(maximum.lengthTolerance);
+  return {
+    kind,
+    maxUnits,
+    maxPromptChars: whole(limits.maxPromptChars, 2000),
+    voices: words(job.voice),
+    sizes: words(job.size),
+    maxCount: whole(limits.maxCount, 1),
+    maxSeconds: whole(limits.maxSeconds, kind === "video" ? 5 : 60),
+    minCharsPerSecond: whole(maximum.minCharsPerSecond, 8),
+    lengthTolerance: Number.isFinite(tolerance) && tolerance >= 1 && tolerance <= 2 ? tolerance : 1.02,
+    jobTimeoutSeconds: whole(limits.jobTimeoutSeconds, 300),
+    ...(unitPrice === undefined ? {} : { unitPrice }),
+  };
+}
+
+export interface MediaJob {
+  prompt: string;
+  voice?: string;
+  count?: number;
+  size?: string;
+  seconds?: number;
+}
+
+/** The most a job can cost, in output units: what `max_tokens` must cover when it starts. Never above the provider's own most. */
+export function mediaWorstUnits(terms: MediaTerms, job: MediaJob): number {
+  const worst =
+    terms.kind === "speech"
+      ? Math.ceil(job.prompt.length / terms.minCharsPerSecond) * 1000
+      : terms.kind === "image"
+        ? (job.count ?? 1)
+        : Math.ceil((job.seconds ?? 1) * terms.lengthTolerance * 1000);
+  return Math.min(Math.max(worst, 1), terms.maxUnits);
+}
+
+/**
+ * The largest job the practice page offers, in output units. The provider sizes
+ * its slice of the Budget from this, so the page keeps a practice Budget small:
+ * 20 seconds of speech, 2 images, or the provider's longest video.
+ */
+export function practiceUnits(terms: MediaTerms): number {
+  return Math.min(terms.maxUnits, terms.kind === "speech" ? 20_000 : terms.kind === "image" ? 2 : terms.maxUnits);
+}
+
+/** The request body of one media instruction: a chat call whose only message is the instruction as JSON. */
+export function mediaCallBody(instruction: { action: "start"; job: MediaJob } | { action: "status" | "collect"; task: string }, maxTokens: number): string {
+  return JSON.stringify({ messages: [{ role: "user", content: JSON.stringify(instruction) }], max_tokens: maxTokens });
+}
+
+export interface MediaFile {
+  name: string;
+  type: string;
+  bytes: number;
+  sha256: string;
+  seconds?: number;
+  url: string;
+}
+
+export interface MediaAnswer {
+  task: string;
+  status: "queued" | "running" | "ready" | "failed" | "";
+  error?: string;
+  queuePosition?: number;
+  files: MediaFile[];
+  billedUnit: string;
+  billedUnits: number;
+  note?: string;
+}
+
+const PLAYABLE = /^(audio\/(wav|x-wav|flac|mpeg)|image\/(png|jpeg|webp)|video\/mp4)$/;
+
+/**
+ * Reads the JSON a media provider puts in the assistant message. A file is kept
+ * only when the page can use it safely: a link on the provider's own address
+ * under `/v1/media/`, a type the page plays, a size and a SHA-256.
+ */
+export function readMediaAnswer(answer: unknown, providerUrl: string): MediaAnswer | undefined {
+  const content = rec((rec(answer).choices as unknown[] | undefined)?.[0]);
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = rec(JSON.parse(String(rec(content.message).content ?? "")));
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed.task !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(parsed.task)) return undefined;
+  const status = parsed.status;
+  const base = new URL(providerUrl);
+  const files: MediaFile[] = [];
+  for (const raw of Array.isArray(parsed.files) ? parsed.files.slice(0, 16) : []) {
+    const f = rec(raw);
+    let url: URL;
+    try {
+      url = new URL(String(f.url));
+    } catch {
+      continue;
+    }
+    if (url.origin !== base.origin || !url.pathname.startsWith("/v1/media/")) continue;
+    if (typeof f.type !== "string" || !PLAYABLE.test(f.type)) continue;
+    if (typeof f.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(f.sha256)) continue;
+    if (typeof f.bytes !== "number" || !Number.isSafeInteger(f.bytes) || f.bytes <= 0) continue;
+    files.push({ name: String(f.name ?? "file").slice(0, 120), type: f.type, bytes: f.bytes, sha256: f.sha256, ...(typeof f.seconds === "number" && Number.isFinite(f.seconds) ? { seconds: f.seconds } : {}), url: url.toString() });
+  }
+  const billed = rec(parsed.billed);
+  return {
+    task: parsed.task,
+    status: status === "queued" || status === "running" || status === "ready" || status === "failed" ? status : "",
+    ...(typeof parsed.error === "string" ? { error: parsed.error.slice(0, 400) } : {}),
+    ...(typeof parsed.queue_position === "number" ? { queuePosition: parsed.queue_position } : {}),
+    files,
+    billedUnit: typeof billed.unit === "string" ? billed.unit.slice(0, 24) : "",
+    billedUnits: typeof billed.units === "number" && Number.isFinite(billed.units) ? billed.units : 0,
+    ...(typeof billed.note === "string" ? { note: billed.note.slice(0, 200) } : {}),
+  };
+}
+
+/** Whether downloaded bytes are the file the provider's signed answer named: same size, same SHA-256. */
+export async function checkFile(bytes: Uint8Array, file: Pick<MediaFile, "bytes" | "sha256">): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (bytes.length !== file.bytes) return { ok: false, reason: `the download is ${bytes.length} bytes and the provider's answer says ${file.bytes}` };
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
+  const hex = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+  if (hex !== file.sha256) return { ok: false, reason: "its SHA-256 is not the one in the provider's signed answer" };
+  return { ok: true };
+}
+
+/** "3.2 seconds" or "2 images", from billed units. */
+export function describeUnits(kind: MediaKind, units: number): string {
+  if (kind === "image") return `${units} image${units === 1 ? "" : "s"}`;
+  return `${(units / 1000).toFixed(units % 1000 === 0 ? 0 : 1)} seconds`;
+}

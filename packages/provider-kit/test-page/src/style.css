@@ -68,3 +68,8 @@ footer { margin-top: 24px; }
 .turn .answer.empty { border-left: 4px solid var(--amber); background: var(--well); border-radius: 10px; padding: 10px 12px; white-space: normal; }
 .thinking { color: var(--ink-muted); font-size: 0.9rem; }
 .thinking p { white-space: pre-wrap; }
+.results { display: grid; gap: 10px; margin: 8px 0; }
+.results .result { max-width: 100%; border-radius: 10px; }
+.results img.result, .results video.result { max-height: 420px; }
+#media-options label { display: flex; align-items: center; gap: 6px; }
+#media-options input { width: 5rem; }
