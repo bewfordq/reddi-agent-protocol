@@ -25,6 +25,7 @@ import { PublicKey } from "@solana/web3.js";
 import { SANDBOX_PROVIDERS } from "@/lib/sandbox/catalog";
 import { isMainnetEnv } from "@/lib/config/mainnet-provider-guard";
 
+import { cachedListedProviders, rapListedWallets } from "./listed-providers";
 import type { BudgetTokenName } from "./network";
 
 export type { BudgetTokenName };
@@ -47,6 +48,12 @@ export type BudgetProvider = {
   pricing: BudgetProviderPricing;
   /** `sandbox`: the app's own gateway. `url`: a provider kit endpoint. */
   endpoint: { kind: "sandbox" } | { kind: "url"; url: string };
+  /**
+   * `listing`: an independent provider read from the app's listings
+   * (`./listed-providers`, devnet). RAP does not run it: the relay calls it
+   * through the outbound guard, and only a judged Budget may name it.
+   */
+  source?: "listing";
 };
 
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -138,10 +145,18 @@ export function parseUsdcProviders(raw: string | undefined, taken: Set<string> =
 /**
  * Every provider a Budget can name, SOL ones first. On a mainnet build only the kit providers in
  * `BUDGET_USDC_PROVIDERS`: the scripted sandbox providers are devnet only (#1203).
+ *
+ * On devnet with `BUDGET_LISTED_PROVIDERS=devnet`, the independent providers the routes last read
+ * from the listings come last (`./listed-providers`, #1373). A wallet or id RAP already names stays RAP's.
  */
 export function budgetProviderDirectory(env: Record<string, string | undefined> = process.env): BudgetProvider[] {
   const sol = isMainnetEnv(env) ? [] : sandboxProviders();
-  return [...sol, ...parseUsdcProviders(env.BUDGET_USDC_PROVIDERS, new Set(sol.map((p) => p.id)))];
+  const own = [...sol, ...parseUsdcProviders(env.BUDGET_USDC_PROVIDERS, new Set(sol.map((p) => p.id)))];
+  const listed = cachedListedProviders(env);
+  if (listed.length === 0) return own;
+  const payees = new Set(own.map((p) => p.payee));
+  const ids = new Set(own.map((p) => p.id));
+  return [...own, ...listed.filter((p) => !payees.has(p.payee) && !ids.has(p.id))];
 }
 
 export function budgetProviderByPayee(payee: string, env: Record<string, string | undefined> = process.env): BudgetProvider | undefined {
@@ -149,6 +164,8 @@ export function budgetProviderByPayee(payee: string, env: Record<string, string 
 }
 
 /** What the page shows of a provider: no endpoint. */
-export function budgetProviderView(p: BudgetProvider) {
-  return { id: p.id, name: p.name, model: p.model, tagline: p.tagline, payTo: p.payee, token: p.token, pricing: p.pricing };
+export function budgetProviderView(p: BudgetProvider, env: Record<string, string | undefined> = process.env) {
+  // A listed provider is paid from judged Budgets only; it is "independent" unless its wallet is one RAP lists itself.
+  const listed = p.source === "listing" ? { judgedOnly: true as const, ...(rapListedWallets(env).has(p.payee) ? {} : { independent: true as const }) } : {};
+  return { id: p.id, name: p.name, model: p.model, tagline: p.tagline, payTo: p.payee, token: p.token, pricing: p.pricing, ...listed };
 }

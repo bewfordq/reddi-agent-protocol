@@ -79,7 +79,7 @@ When it is not right, doctor says what to do:
 
 | doctor says | What it means | Fix |
 | --- | --- | --- |
-| `has no public DNS record, so only machines in your tailnet can reach it` | Funnel is not on for this machine (or not allowed yet). | Steps 1 and 2. |
+| `has no public DNS record, so only machines in your tailnet can reach it` | Funnel is not on for this machine (or not allowed yet), or you turned it on in the last half hour and the record has not appeared yet. | Steps 1 and 2. If `tailscale funnel status` already shows the provider's port, wait and run doctor again. |
 | `did not answer through Funnel's public address` | Funnel is on but nothing answered in time. | Start the provider; check `tailscale funnel status` points at its port. |
 | `answered with status 502` | Funnel is on but the provider is not running on that port. | `rap-provider start`, and check `port` matches the Funnel command. |
 | `answers as a different provider: wallet …` | The address is stale, or belongs to another machine. | Set `publicUrl` to this machine's address. |
@@ -93,6 +93,7 @@ Once doctor is green, `rap-provider register` will take the address.
 
 - **Limits.** Funnel only serves on ports 443, 8443 and 10000, and its bandwidth is limited. That is fine for text models. Large media outputs are slower than from a cloud server.
 - **The machine must be on.** If it sleeps or Tailscale stops, buyers get errors until it is back. On a Mac, keep it awake while you sell (for example `caffeinate -s`, or Energy settings). Funnel itself comes back on its own after a restart because of `--bg`.
+- **The first time takes a while.** After you turn Funnel on for the first time, the public DNS record for your `ts.net` name can take a while to appear: about 20 minutes on our own Windows GPU box. Until then doctor says `has no public DNS record`. Wait and run doctor again before changing anything.
 - **Certificates.** Tailscale issues and renews the certificate for your `ts.net` name. The first request after turning Funnel on can take a few seconds while it is issued.
 - **Address changes.** The address follows the machine's name in your tailnet. If you rename the machine or move tailnets, the address changes: update `publicUrl`, restart, and run `rap-provider register` again so your listing has the new one.
 - **Some networks block it.** Some ISPs and workplace networks block the traffic Funnel uses. If doctor keeps failing on a working setup, try another network or the Cloudflare option.

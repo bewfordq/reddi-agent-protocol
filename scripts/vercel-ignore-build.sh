@@ -68,6 +68,14 @@ elif git cat-file -e "HEAD^{commit}" 2>/dev/null && git rev-parse -q --verify HE
   base="HEAD^"
 fi
 
+# A redeploy of the commit already deployed (Vercel's Redeploy button or
+# `vercel redeploy`) is always deliberate, usually to pick up a changed
+# setting, so it builds.
+if [ -n "$prev" ] && [ "$(git rev-parse -q --verify "${prev}^{commit}" 2>/dev/null)" = "$(git rev-parse -q --verify HEAD)" ]; then
+  echo "build: redeploy of $prev"
+  exit 1
+fi
+
 if [ -z "$base" ]; then
   echo "build: no base commit to compare with"
   exit 1
