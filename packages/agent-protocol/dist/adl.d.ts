@@ -61,8 +61,12 @@ export declare function checkAdlConformance(doc: AdlDocument, options?: {
 /** Every problem in a report, one line each, schema problems first. */
 export declare function adlProblems(report: AdlConformanceReport): string[];
 export type AdlNetwork = "solana-devnet" | "solana-mainnet-beta";
-/** Units a provider can sell besides model tokens: the units a reddi.receipt.v2 receipt can state. */
-export declare const ADL_V03_OUTPUT_UNITS: readonly ["second", "image", "character", "page"];
+/**
+ * Units a provider can sell besides model tokens: the units a reddi.receipt.v2
+ * receipt can state. `decision` is one answer from a fixed set (yes or no, a
+ * label, a score), priced the same whatever the input's length.
+ */
+export declare const ADL_V03_OUTPUT_UNITS: readonly ["second", "image", "character", "page", "decision"];
 export type AdlOutputUnitName = (typeof ADL_V03_OUTPUT_UNITS)[number];
 /**
  * What a provider that sells seconds of video or audio, images, characters or
@@ -95,6 +99,18 @@ export type AdlBudgetTerms = {
     minReservation?: string;
 };
 /**
+ * What a decision provider (`outputUnit.unit: "decision"`) promises about its
+ * answers: the JSON Schema every paid answer meets, and optionally how fast it
+ * answers (`model.cost.latencyBudget`, for example "300ms"). It states a
+ * shape, never that an answer is correct.
+ */
+export type AdlDecisionTerms = {
+    answerSchema: Record<string, unknown>;
+    latencyBudget?: string;
+};
+/** The id of the output check a decision provider's ADL carries. */
+export declare const ADL_DECISION_GATE_ID = "decision-answer-shape";
+/**
  * The price of one output unit, as a decimal string in the asset
  * (`outputPerMillion * tokensPerUnit / 1,000,000`, exact), or undefined for a
  * price that is not counted in units.
@@ -121,6 +137,8 @@ export interface ProviderAdlInput {
     endpointUrl?: string;
     /** Pooled Budget terms, for a per-token provider that takes Budgets. Left out: the provider takes none. */
     budget?: AdlBudgetTerms;
+    /** For a provider priced per decision: the shape of its answers. Needs `price.outputUnit.unit: "decision"`. */
+    decision?: AdlDecisionTerms;
 }
 /**
  * The schema's provider family for a model id: providers speak the
@@ -155,6 +173,8 @@ export interface ProviderAdlTerms {
     price: AdlPrice;
     /** `extensions.x402.intents[].budget`, when the provider takes pooled Budgets. */
     budget?: AdlBudgetTerms;
+    /** For a provider priced per decision that states its answers: the schema every paid answer meets. */
+    decision?: AdlDecisionTerms;
 }
 /**
  * A provider's listing terms from its ADL: the document must pass Level 3 and
@@ -171,6 +191,6 @@ export declare function providerTermsFromAdl(doc: AdlDocument): {
     report: AdlConformanceReport;
 };
 /** SHA-256 of the lab's ADL v0.3 JSON Schema this copy was made from. */
-export declare const ADL_V03_SCHEMA_SHA256 = "da31f1972b7d048316aba51b7e0a72dc9c48254b51a7b603423384a17bdd8a10";
+export declare const ADL_V03_SCHEMA_SHA256 = "246d6995969d569447f34abccd5ac5d48f3076957be94367a9807428b1277491";
 /** The ADL v0.3 JSON Schema (draft 2020-12). */
 export declare const ADL_V03_SCHEMA: Record<string, unknown>;

@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
+## Unreleased
+
+### Added
+
+- The `decision` output unit (#1420; ADL v0.3 schema change in nissan/reddiagent-lab). A per-token price may state `outputUnit: { unit: "decision", tokensPerUnit }` for a provider that sells answers from a fixed set (yes or no, a label, a score) at one price an answer. `buildProviderAdl` takes `decision: { answerSchema, latencyBudget? }` and writes it with fields ADL already has: `model.requirements.structuredOutput: true`, a required `output-check` eval gate (`decision-answer-shape`) whose `evidence.schema` is the answer's JSON Schema, and `model.cost.latencyBudget`. `providerTermsFromAdl` returns it as `terms.decision`, so a buyer's agent reads the unit, the price of a decision (`adlPricePerUnit`) and the allowed answers from the document alone. A `reddi.receipt.v2` metered payment may state `unit: "decision"`. Documents and receipts without these check exactly as before.
+
 ## 0.5.0 — 2026-12-08
 
 ### Added

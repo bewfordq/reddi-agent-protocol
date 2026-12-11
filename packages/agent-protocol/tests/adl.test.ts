@@ -203,6 +203,27 @@ describe('providerTermsFromAdl', () => {
     const fixed = buildProviderAdl({ ...provider, price: { per: 'call', amount: '1' }, budget: { acceptedJudges: [] } });
     assert.ok(adlProblems(checkAdlConformance(fixed, { requestedLevel: 3 })).some((p) => p.includes('budget needs a per-token price settled by metered-escrow')));
   });
+  it('builds and reads back a decision provider: unit, price per decision and allowed answers (RAP-TUT-DECISION-S3)', () => {
+    const answerSchema = { type: 'object', additionalProperties: false, required: ['answer'], properties: { answer: { enum: ['spam', 'not_spam'] } } };
+    const decision: ProviderAdlInput = { ...provider, price: { per: 'token', inputPerMillion: '0', outputPerMillion: '0.2', maxPerCall: '0.0002', outputUnit: { unit: 'decision', tokensPerUnit: '1000' } }, budget: { acceptedJudges: [] }, decision: { answerSchema, latencyBudget: '300ms' } };
+    const doc = buildProviderAdl(decision);
+    assert.equal(checkAdlConformance(doc, { requestedLevel: 3 }).status, 'pass');
+    const parsed = parseAdlDocument(formatAdlDocument(doc));
+    assert.ok(parsed.ok);
+    const read = providerTermsFromAdl(parsed.document);
+    assert.ok(read.ok);
+    assert.ok(read.terms.price.per === 'token' && read.terms.price.outputUnit?.unit === 'decision');
+    assert.equal(adlPricePerUnit(read.terms.price), '0.0002');
+    assert.deepEqual(read.terms.decision, { answerSchema, latencyBudget: '300ms' });
+    // The lab's own example reads the same way.
+    const lab = providerTermsFromAdl(load('valid/live-solana-decision-provider-agent.yaml'));
+    assert.ok(lab.ok);
+    assert.equal(adlPricePerUnit(lab.terms.price), '0.0002');
+    assert.deepEqual((lab.terms.decision?.answerSchema.properties as { answer: { enum: string[] } }).answer.enum, ['spam', 'not_spam']);
+    // A provider priced by another unit states no decision terms.
+    const media = providerTermsFromAdl(load('valid/live-solana-media-provider-agent.yaml'));
+    assert.ok(media.ok && media.terms.decision === undefined);
+  });
   it('refuses a document that fails Level 3, or settles directly', () => {
     const bad = providerTermsFromAdl(load('invalid/adl-v0.3-wrong-protocol-fee.yaml'));
     assert.equal(bad.ok, false);
