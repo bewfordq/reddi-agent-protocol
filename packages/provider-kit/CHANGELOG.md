@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
+## Unreleased
+
+### Fixed
+
+- Test page: a question now shows at once with "Waiting for your provider's answer…" until the answer arrives, and the "reserving its slice" note clears once the call is paid. When a thinking model (qwen3 and the like) spends every output token thinking and returns no answer text, the page says so, says what to change, and can show the model's thinking, where it used to show a paid call with a blank answer. The page now asks for up to 800 output tokens (was 400); your `price.maxOutputTokens` still caps it.
+
 ## 0.7.0 — 2026-12-11
 
 ### Added
