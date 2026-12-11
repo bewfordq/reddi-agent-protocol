@@ -87,6 +87,7 @@ import { BUSY_MESSAGES, Capacity, CONCURRENT_RETRY_SECONDS, ConcurrencyGate, GPU
 import { createBusyProbe, type BusyProbe } from "./busy.js";
 import { MemoryHeldAnswerStore, MemoryLockLease, type HeldAnswerStore, type HeldCall, type LockLease } from "./state.js";
 import { MEDIA_PATH_PREFIX, mediaMetadata } from "./media.js";
+import { DECISION_TOKENS_PER_UNIT, DecisionInvalidError, decisionInputChars, decisionMessages, decisionMetadata, decisionResponseFormat, readDecision } from "./decision.js";
 import { BUDGET_PAYMENT_HEADER, budgetLeaseKey, budgetSweepKey, createBudgetDesk, MemoryBudgetSliceStore, type BudgetSliceStore } from "./budgets.js";
 import { reservationAddress } from "@redditech/x402-solana/budget";
 import { decodePauseState, PAUSE_STATE_LEN, PAUSED_MESSAGE, pauseAddress } from "@redditech/x402-solana/pause";
@@ -263,8 +264,8 @@ export function providerMetadata(config: ProviderConfig): Record<string, unknown
     model: config.model,
     acceptingPayments: !config.paused,
     pricing: {
-      // A SOL provider is paid only from Budgets locked in SOL.
-      settlement: sol ? "budget" : "metered-escrow",
+      // A SOL provider and a decision provider are paid only from Budgets.
+      settlement: sol || config.decision ? "budget" : "metered-escrow",
       currency: terms.price.currency,
       mint: sol ? null : terms.mint.toBase58(),
       inputPerMillion: terms.price.inputPerMillion,
@@ -277,7 +278,15 @@ export function providerMetadata(config: ProviderConfig): Record<string, unknown
     ...(budget ? { budgets: budget } : {}),
     // How to run a media job here, for a provider that sells speech, images or video.
     ...(config.media ? { media: mediaMetadata(config.media) } : {}),
+    // Decision mode: the answers this provider gives and the price of one.
+    ...(config.decision ? { decision: decisionMetadata(config.decision, pricePerDecision(config), config.terms.price.currency, config.capacity.requestsPerMinute) } : {}),
   };
+}
+
+/** The price of one decision, as a decimal in the price currency. */
+export function pricePerDecision(config: ProviderConfig): string {
+  const units = tokenCostBaseUnits(config.terms.price, { inputTokens: 0, outputTokens: DECISION_TOKENS_PER_UNIT });
+  return baseUnitsToDecimal(units, directPaymentCurrency(config.terms.price.currency)!.decimals);
 }
 
 export type ProviderHandler = ((request: Request) => Promise<Response>) & {
@@ -309,6 +318,12 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     return { ...offer, estimate, estimatedCost: quote.estimatedCost, suggestedMaxCharge: quote.maxCharge, suggestedMaxChargeBaseUnits: suggested.toString(), estimatedFee: quote.estimatedFee, minimumLockBaseUnits: minimum.toString(), webSearch: { maxSearches: webSearch!.maxUses, inputTokensPerSearch: webSearch!.inputTokensPerSearch, outputTokensPerSearch: webSearch!.outputTokensPerSearch } };
   };
   if (solProvider && deps.sessions) throw new Error("a SOL provider is paid from Budgets only: build the handler without a session ledger");
+  // Decision mode: one price an answer, paid from Budgets only, like SOL.
+  const decision = config.decision;
+  if (decision && deps.sessions) throw new Error("a decision provider is paid from Budgets only: build the handler without a session ledger");
+  const budgetOnly = solProvider || decision !== undefined;
+  const budgetOnlyWhy = decision ? "sells decisions and is paid from Budgets only" : "is paid in SOL from Budgets only";
+  const budgetOnlyHow = decision ? `a Budget in ${config.terms.price.currency}` : "a Budget locked in SOL";
   // Same rule as parseProviderConfig, for callers that build the handler themselves.
   if (deps.sessions && config.network === "solana-mainnet-beta") throw new Error("sessions are not offered on mainnet yet: build the handler without a session ledger");
   // The provider's ADL, made once from the config it runs on.
@@ -548,6 +563,41 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
   const callModel = async (request: UpstreamRequest): Promise<Record<string, unknown>> => {
     try {
       return await deps.upstream.createChatCompletion(request);
+    } finally {
+      gate.leave();
+    }
+  };
+  /**
+   * One decision, for a call that took a slot with `capacity.take`: the model
+   * is asked for the declared shape, and once more when its answer does not
+   * fit. The answer returned is the checked one, as JSON text; the usage is
+   * dropped, since a decision is one price. Throws `DecisionInvalidError`
+   * when neither answer fits. The slot is given back either way.
+   */
+  const decide = async (messages: UpstreamMessage[]): Promise<{ upstream: Record<string, unknown>; answer: unknown; attempts: number; ms: number }> => {
+    const d = decision!;
+    const started = nowMs();
+    try {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const answered = await deps.upstream.createChatCompletion({
+          model: config.upstream.model,
+          messages: decisionMessages(d, messages, attempt === 2),
+          temperature: 0,
+          max_tokens: d.maxModelTokens,
+          ...(d.constrained ? { response_format: decisionResponseFormat(d) } : {}),
+        });
+        const content = (answered.choices as { message?: { content?: unknown } }[] | undefined)?.[0]?.message?.content;
+        const read = readDecision(d, typeof content === "string" ? content : "");
+        if (read.ok) {
+          return {
+            upstream: { id: answered.id, object: "chat.completion", model: answered.model, choices: [{ index: 0, message: { role: "assistant", content: read.text }, finish_reason: "stop" }] },
+            answer: read.answer,
+            attempts: attempt,
+            ms: nowMs() - started,
+          };
+        }
+      }
+      throw new DecisionInvalidError();
     } finally {
       gate.leave();
     }
@@ -837,15 +887,25 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
       const taken = await capacity.take(nowMs());
       if (!taken.ok) return busy(taken, `Nothing was charged; call ${sequence} can be sent again in ${taken.retryAfterSeconds} seconds.`);
       let upstream: Record<string, unknown>;
+      let decided: { answer: unknown; attempts: number; ms: number } | undefined;
       try {
-        upstream = await callModel({ model: config.upstream.model, messages: c.upstreamMessages, ...(c.temperature === undefined ? {} : { temperature: c.temperature }), max_tokens: c.worstCase.outputTokens, caller: { payment: "budget", account: slice.budget, createdSlot: budget.createdSlot.toString(), payer: budget.payer.toBase58() } });
+        if (decision) {
+          const made = await decide(c.upstreamMessages);
+          upstream = made.upstream;
+          decided = made;
+        } else upstream = await callModel({ model: config.upstream.model, messages: c.upstreamMessages, ...(c.temperature === undefined ? {} : { temperature: c.temperature }), max_tokens: c.worstCase.outputTokens, caller: { payment: "budget", account: slice.budget, createdSlot: budget.createdSlot.toString(), payer: budget.payer.toBase58() } });
       } catch (error) {
+        if (error instanceof DecisionInvalidError) {
+          log({ event: "decision_invalid", requestId, budget: slice.budget, sequence });
+          return refuse(502, "decision_invalid", `The model's answer was not one of this provider's declared answers, twice. Nothing was charged; call ${sequence} can be sent again.`, { charged: false });
+        }
         await noteUpstreamFailure(error);
         if (error instanceof UpstreamRefusal) return refused(error, `Nothing was charged; call ${sequence} can be sent again.`);
         log({ event: "upstream_failed", requestId, budget: slice.budget, sequence, detail: error instanceof Error ? error.message : "unknown" });
         return refuse(502, "model_unavailable", `The model did not answer. Nothing was charged; call ${sequence} can be sent again.`, { charged: false });
       }
-      const usage = usageFrom(upstream, estimateInputTokens(c.upstreamMessages));
+      // A decision is one price: a fixed count of output tokens, input free, whatever the model used.
+      const usage = decision ? { inputTokens: 0, outputTokens: DECISION_TOKENS_PER_UNIT } : usageFrom(upstream, estimateInputTokens(c.upstreamMessages));
       const fullCost = tokenCostBaseUnits(terms.price, usage);
       let cost = fullCost;
       let bonus: Record<string, unknown> | undefined;
@@ -872,6 +932,7 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
         requestId,
         provider: config.wallet,
         model: config.model,
+        ...(decided ? { decision: { answer: decided.answer, unit: "decision", decisions: 1, attempts: decided.attempts, latencyMs: decided.ms } } : {}),
         metered: {
           inputTokens: usage.inputTokens,
           outputTokens: usage.outputTokens,
@@ -1192,10 +1253,16 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     } catch {
       return refuse(400, "invalid_request", "Send the request as a JSON object.");
     }
-    const messages = readMessages(body.messages);
-    if (!messages) return refuse(400, "invalid_request", "messages must be a list of { role, content } with text content.");
+    // A decision provider also takes the input on its own: { "input": "..." }.
+    const messages = decision && body.messages === undefined && typeof body.input === "string" && body.input.length > 0 ? [{ role: "user", content: body.input }] : readMessages(body.messages);
+    if (!messages) return refuse(400, "invalid_request", decision ? 'Send { "input": "<text>" }, or messages as a list of { role, content } with text content.' : "messages must be a list of { role, content } with text content.");
     if (body.stream === true) return refuse(400, "streaming_not_supported", "This provider does not stream. Send the request without stream.");
-    const requestedMax = typeof body.max_tokens === "number" ? body.max_tokens : typeof body.max_completion_tokens === "number" ? body.max_completion_tokens : undefined;
+    // Input is free at a price per decision, so its length is bounded, and refused before anything is asked or charged.
+    if (decision && decisionInputChars(messages) > decision.maxInputChars) {
+      return refuse(413, "input_too_long", `This provider decides on at most ${decision.maxInputChars} characters of input; this request has ${decisionInputChars(messages)}. Nothing was charged.`, { charged: false, maxInputChars: decision.maxInputChars });
+    }
+    // A decision costs the same whatever output limit the buyer names.
+    const requestedMax = decision ? undefined : typeof body.max_tokens === "number" ? body.max_tokens : typeof body.max_completion_tokens === "number" ? body.max_completion_tokens : undefined;
     const temperature = typeof body.temperature === "number" && Number.isFinite(body.temperature) ? body.temperature : undefined;
 
     // What the model will actually be sent. The quote and the minimum lock are
@@ -1203,14 +1270,14 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     const upstreamMessages = config.systemPrompt ? [{ role: "system", content: config.systemPrompt }, ...messages.filter((m) => m.role !== "system")] : messages;
     const header = readMeteredPaymentHeader(request.headers);
     const budgetCall = budgetDesk !== undefined && request.headers.has(BUDGET_PAYMENT_HEADER);
-    if (solProvider && !budgetCall) {
-      // A SOL provider is paid only from a Budget locked in SOL: it offers no lock and takes none.
-      if (!budgetDesk) return refuse(503, "budgets_off", "This provider is paid in SOL from Budgets only, and it is not taking Budgets now. Nothing was accepted.", { charged: false });
-      const budgetOffer = { budget: budgetDesk.offer(lockMinimum(upstreamMessages, requestedMax)) };
-      if (header !== undefined || request.headers.has("x402-payment") || request.headers.has("x-payment")) return refuse(402, "budget_required", "This provider is paid in SOL from Budgets only and takes no lock. Nothing was accepted; pay the call from a Budget locked in SOL.", { charged: false, ...budgetOffer });
+    if (budgetOnly && !budgetCall) {
+      // A SOL provider and a decision provider are paid only from a Budget: they offer no lock and take none.
+      if (!budgetDesk) return refuse(503, "budgets_off", `This provider ${budgetOnlyWhy}, and it is not taking Budgets now. Nothing was accepted.`, { charged: false });
+      const budgetOffer = { budget: budgetDesk.offer(lockMinimum(upstreamMessages, requestedMax)), ...(decision ? { decision: decisionMetadata(decision, pricePerDecision(config), config.terms.price.currency, config.capacity.requestsPerMinute) } : {}) };
+      if (header !== undefined || request.headers.has("x402-payment") || request.headers.has("x-payment")) return refuse(402, "budget_required", `This provider ${budgetOnlyWhy} and takes no lock. Nothing was accepted or locked; pay the call from ${budgetOnlyHow}.`, { charged: false, ...budgetOffer });
       const free = await capacity.check(nowMs());
       if (!free.ok) return busy(free, `Nothing was asked of you; try again in ${free.retryAfterSeconds} seconds.`);
-      return refuse(402, "payment_required", "This provider is paid in SOL from Budgets only. Reserve a slice of a Budget locked in SOL, then repeat the request with the budget in x402-budget.", budgetOffer);
+      return refuse(402, "payment_required", `This provider ${budgetOnlyWhy}. Reserve a slice of ${budgetOnlyHow}, then repeat the request with the budget in x402-budget.`, budgetOffer);
     }
     // Made only for a call a lock can pay: a SOL provider never gets here without a Budget.
     let lockOffer: ReturnType<typeof meteredOffer> | undefined;

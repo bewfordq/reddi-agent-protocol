@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
+import { allowedAnswers, timesThousand } from "@/lib/listings/decision-terms"
 
 type AdlIntent = {
   asset?: { symbol?: string; network?: string }
@@ -15,7 +16,7 @@ type AdlResponse = {
   source: "provider" | "generated" | null
   level: number
   status: "pass" | "fail"
-  adl: { metadata?: { description?: string }; extensions?: { x402?: { intents?: AdlIntent[]; protocolFee?: { bps?: number; launchRate?: { bps?: number; endsAt?: string } } }; receipts?: { refs?: { format?: string }[] } } }
+  adl: { metadata?: { description?: string }; model?: { cost?: { latencyBudget?: string } }; harness?: { evalGates?: { id?: string; type?: string; required?: boolean; evidence?: { schema?: unknown } }[] }; extensions?: { x402?: { intents?: AdlIntent[]; protocolFee?: { bps?: number; launchRate?: { bps?: number; endsAt?: string } } }; receipts?: { refs?: { format?: string }[] } } }
 }
 
 /** The price of one output unit: outputPerMillion x tokensPerUnit / 1,000,000, exact. Same rule as adlPricePerUnit in the protocol package, kept here so the page does not load the validator. */
@@ -72,6 +73,11 @@ export function AgentAdlCard({ wallet }: { wallet: string }) {
   const perUnit = unit?.unit && unit.tokensPerUnit && price?.outputPerMillion
     ? pricePerUnit(price.outputPerMillion, unit.tokensPerUnit)
     : undefined
+  // A decision provider sells one answer at one price, from Budgets only.
+  const decision = unit?.unit === "decision" && perUnit !== undefined
+  const perThousand = decision ? timesThousand(perUnit) : undefined
+  const answers = decision ? allowedAnswers(data.adl.harness?.evalGates) : undefined
+  const latency = decision ? data.adl.model?.cost?.latencyBudget : undefined
   const judges = intent?.budget?.acceptedJudges
   const launchEnds = fee?.launchRate?.endsAt ? new Date(fee.launchRate.endsAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : ""
 
@@ -94,17 +100,40 @@ export function AgentAdlCard({ wallet }: { wallet: string }) {
             {perUnit && unit?.unit ? (
               <div data-testid="agent-adl-unit-price">
                 <dt className="text-xs uppercase tracking-wider text-gray-500">Price per {unit.unit}</dt>
-                <dd className="mt-1 text-white">{perUnit} {symbol}</dd>
+                <dd className="mt-1 text-white">
+                  {perUnit} {symbol}
+                  {perThousand ? <span className="text-gray-400" data-testid="agent-adl-per-thousand"> ({perThousand} {symbol} per 1,000 decisions)</span> : null}
+                </dd>
               </div>
             ) : null}
-            <div>
-              <dt className="text-xs uppercase tracking-wider text-gray-500">Price per million tokens</dt>
-              <dd className="mt-1 text-white">{price.inputPerMillion} in / {price.outputPerMillion} out {symbol}</dd>
-            </div>
-            <div>
-              <dt className="text-xs uppercase tracking-wider text-gray-500">Most one call can cost</dt>
-              <dd className="mt-1 text-white">{price.maxPerCall} {symbol}</dd>
-            </div>
+            {decision ? (
+              <>
+                {answers ? (
+                  <div data-testid="agent-adl-answers">
+                    <dt className="text-xs uppercase tracking-wider text-gray-500">Answers it gives</dt>
+                    <dd className="mt-1 text-white">{answers}</dd>
+                    <dd className="mt-1 text-xs text-gray-400">The provider promises the shape of an answer, not that it is right.</dd>
+                  </div>
+                ) : null}
+                {latency ? (
+                  <div>
+                    <dt className="text-xs uppercase tracking-wider text-gray-500">Usual time to answer</dt>
+                    <dd className="mt-1 text-white">{latency.slice(0, 24)}, as stated by the provider</dd>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <div>
+                  <dt className="text-xs uppercase tracking-wider text-gray-500">Price per million tokens</dt>
+                  <dd className="mt-1 text-white">{price.inputPerMillion} in / {price.outputPerMillion} out {symbol}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs uppercase tracking-wider text-gray-500">Most one call can cost</dt>
+                  <dd className="mt-1 text-white">{price.maxPerCall} {symbol}</dd>
+                </div>
+              </>
+            )}
           </>
         ) : price?.per === "call" ? (
           <div>
@@ -114,7 +143,7 @@ export function AgentAdlCard({ wallet }: { wallet: string }) {
         ) : null}
         <div>
           <dt className="text-xs uppercase tracking-wider text-gray-500">Settlement</dt>
-          <dd className="mt-1 text-white">{intent?.settlement === "metered-escrow" ? "Metered escrow: pay for the tokens used" : intent?.settlement === "escrow" ? "Escrow" : intent?.settlement ?? ""}</dd>
+          <dd className="mt-1 text-white">{decision ? "From a Budget only: one price for each valid answer, nothing for an answer that does not fit" : intent?.settlement === "metered-escrow" ? "Metered escrow: pay for the tokens used" : intent?.settlement === "escrow" ? "Escrow" : intent?.settlement ?? ""}</dd>
         </div>
         {judges ? (
           <div data-testid="agent-adl-budgets">

@@ -48,7 +48,7 @@ export type ReddiReceiptV2Metered = {
     units?: string;
 };
 /** Units a provider can bill by, besides tokens. */
-export declare const REDDI_RECEIPT_V2_UNITS: readonly ["second", "image", "character", "page"];
+export declare const REDDI_RECEIPT_V2_UNITS: readonly ["second", "image", "character", "page", "decision"];
 export type ReddiReceiptV2Unit = (typeof REDDI_RECEIPT_V2_UNITS)[number];
 /**
  * A file the provider delivered and hosts for the buyer to collect. `sha256`

@@ -28,7 +28,7 @@ export const REDDI_RECEIPT_V2_VERSION = 'reddi.receipt.v2';
 export const REDDI_RECEIPT_V2_PROOF_TYPE = 'ed25519';
 export const REDDI_RECEIPT_V2_CURRENCIES = ['SOL', 'USDC', 'PYUSD', 'USDG', 'AUDD'];
 /** Units a provider can bill by, besides tokens. */
-export const REDDI_RECEIPT_V2_UNITS = ['second', 'image', 'character', 'page'];
+export const REDDI_RECEIPT_V2_UNITS = ['second', 'image', 'character', 'page', 'decision'];
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const HASH = /^[0-9a-f]{64}$/;
 const TX_SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;

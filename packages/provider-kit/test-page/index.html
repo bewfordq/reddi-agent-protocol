@@ -52,10 +52,11 @@
       </section>
 
       <section id="step-chat" class="card dim">
-        <h2><span class="num">4</span> <span id="step-title">Ask your provider something</span></h2>
+        <h2><span class="num">4</span> <span id="chat-title">Ask your provider something</span></h2>
         <div id="chat-form">
+          <div id="decision-info" hidden></div>
           <textarea id="prompt" rows="3" placeholder="Say hello in one sentence."></textarea>
-          <div class="row"><button id="send" disabled>Send</button></div>
+          <div class="row"><button id="send" disabled>Send</button><span id="input-count" class="muted" hidden></span></div>
           <div id="chat-note" class="note" hidden></div>
         </div>
         <div id="media-form" hidden>

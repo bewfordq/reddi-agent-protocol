@@ -55,6 +55,7 @@ pre { background: var(--well); border-radius: 8px; padding: 8px 10px; overflow-x
 .note.error { border-color: var(--red); }
 .badge { display: inline-block; border-radius: 999px; padding: 1px 10px; font-size: 0.8rem; border: 1px solid currentColor; }
 .badge.ok { color: var(--green); }
+.badge.decision { font-size: 1.1rem; font-weight: 600; padding: 4px 14px; }
 .badge.warn { color: var(--amber); }
 .badge.error { color: var(--red); }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 10px 0 0; }

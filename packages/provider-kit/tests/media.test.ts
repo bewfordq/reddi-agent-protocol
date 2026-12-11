@@ -710,3 +710,9 @@ test("a media provider asks a Budget for a slice of two worst-case calls unless 
   assert.equal(config({ ...(mediaFile("speech") as Record<string, unknown>), budgets: { enabled: true, reserveCalls: 5 } } as never).budgets.reserveCalls, 5);
   assert.equal(config({}).budgets.reserveCalls, 10);
 });
+
+test("a provider is a media provider or a decision provider, never both", () => {
+  const parsed = parseProviderConfig({ ...configFile(mediaFile("speech")), budgets: { enabled: true }, decision: { answers: ["yes", "no"] } } as never, {});
+  assert.equal(parsed.ok, false);
+  assert.match(parsed.ok ? "" : parsed.errors.join("\n"), /sells media jobs or decisions, not both/);
+});

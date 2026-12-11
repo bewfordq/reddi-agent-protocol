@@ -54,7 +54,7 @@ export type ReddiReceiptV2Metered = {
 };
 
 /** Units a provider can bill by, besides tokens. */
-export const REDDI_RECEIPT_V2_UNITS = ['second', 'image', 'character', 'page'] as const;
+export const REDDI_RECEIPT_V2_UNITS = ['second', 'image', 'character', 'page', 'decision'] as const;
 export type ReddiReceiptV2Unit = (typeof REDDI_RECEIPT_V2_UNITS)[number];
 
 /**
