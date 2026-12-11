@@ -154,6 +154,11 @@ test("an image task is billed one token per PNG, once", async () => {
   await assert.rejects(none.up.createChatCompletion(ask({ action: "collect", task: TASK })), (e: unknown) => e instanceof UpstreamError && /no image/.test(e.message));
 });
 
+test("a lip-sync is billed by the milliseconds of its clip", async () => {
+  const { up } = upstream("lipsync", { kind: "video", files: { "talk.mp4": { size: 1, sha256: "a", type: "video/mp4", hosted_until: "x" } } }, { "talk.mp4": mp4(4.8125, 0, 16_000) });
+  assert.equal(answer(await up.createChatCompletion(ask({ action: "collect", task: TASK }))).tokens, 4813);
+});
+
 test("collect before ready fails (so nothing is charged); bad input is a 400", async () => {
   const { up } = upstream("voice", { status: "running" });
   await assert.rejects(up.createChatCompletion(ask({ action: "collect", task: TASK })), (e: unknown) => e instanceof UpstreamError && /not ready/.test(e.message));
