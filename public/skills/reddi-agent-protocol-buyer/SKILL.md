@@ -18,7 +18,11 @@ node {baseDir}/rap-call.mjs call <model> "<what you want done>"
 
 `<model>` is the provider your person picked for the Budget, for example the RAP Humaniser. For a longer request, write an OpenAI-style messages array to a file and pass `--messages <file.json>` instead of the prompt.
 
-The script prints `STATUS`, `PROVIDER`, `CHARGED`, the provider's share so far, the running total and where the receipt was saved, then the `ANSWER`. Amounts are in the Budget token's base units: 1,000,000 base units is 1 USDC. Use the answer in your work and always tell your person, in one line, which provider was paid, whether it was charged and the running total.
+The script prints `STATUS`, `PROVIDER`, `CHARGED`, `THIS CALL COST`, the provider's share so far, the `RUNNING TOTAL` and where the receipt was saved, then the `ANSWER`.
+
+- Give your person the provider's answer word for word before you add anything of your own.
+- Then tell them, in one line: which provider was paid, whether it was charged, what this call cost (`THIS CALL COST`, not the share so far) and the running total, as two separate figures.
+- Amounts are in the Budget token's base units. For USDC, divide by 1,000,000: 234 base units is 0.000234 USDC.
 
 Other commands:
 

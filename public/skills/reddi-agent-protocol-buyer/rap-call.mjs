@@ -71,15 +71,42 @@ function readLedger(network) {
   return readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 }
 
-/** Running total: each provider's latest slice cost (what its share owes so far), summed. */
+/** The provider's shares (slices) seen so far, oldest first: a new one starts when its call count or cost goes back. */
+function slices(entries, provider) {
+  const out = [];
+  let last = null;
+  for (const e of entries) {
+    if (e.provider !== provider || e.sliceCost == null) continue;
+    const cost = BigInt(e.sliceCost);
+    const calls = e.sliceCalls == null ? null : Number(e.sliceCalls);
+    const fresh = !last || cost < last.cost || (calls != null && last.calls != null && calls <= last.calls);
+    if (fresh) { last = { cost, calls }; out.push(last); } else { last.cost = cost; last.calls = calls; }
+  }
+  return out;
+}
+
+/**
+ * What one call cost: the rise in the provider's share since this script's last call on it.
+ * Known only when no call was missed in between (the share's call count went up by exactly one).
+ */
+function callCost(before, provider, sliceCost, sliceCalls) {
+  if (sliceCost == null || sliceCalls == null) return null;
+  const cost = BigInt(sliceCost);
+  const calls = Number(sliceCalls);
+  if (calls === 1) return cost.toString();
+  const prev = slices(before, provider).at(-1);
+  if (prev && prev.calls === calls - 1 && cost >= prev.cost) return (cost - prev.cost).toString();
+  return null;
+}
+
+/** Running total: every share each provider has had, summed. */
 function totals(entries) {
-  const latest = new Map();
-  for (const e of entries) if (e.provider && e.sliceCost != null) latest.set(e.provider, e);
   let total = 0n;
   const perProvider = [];
-  for (const [provider, e] of latest) {
-    total += BigInt(e.sliceCost);
-    perProvider.push({ provider, owedBaseUnits: e.sliceCost, calls: e.sliceCalls });
+  for (const provider of new Set(entries.filter((e) => e.provider && e.sliceCost != null).map((e) => e.provider))) {
+    const owed = slices(entries, provider).reduce((sum, s) => sum + s.cost, 0n);
+    total += owed;
+    perProvider.push({ provider, owedBaseUnits: owed.toString(), calls: entries.filter((e) => e.provider === provider && e.charged === "true").length });
   }
   return { totalBaseUnits: total.toString(), perProvider, paidCalls: entries.filter((e) => e.charged === "true").length };
 }
@@ -149,11 +176,10 @@ async function call(model, rest, key, network) {
     let data;
     try { data = JSON.parse(text); } catch { data = null; }
     const answer = data?.choices?.[0]?.message?.content ?? text;
-    const entry = {
-      at: new Date().toISOString(), network, model, provider, charged,
-      sliceCost: h("x-rap-budget-slice-cost"), sliceCalls: h("x-rap-budget-slice-calls"),
-      usage: data?.usage ?? null, receipt,
-    };
+    const sliceCost = h("x-rap-budget-slice-cost");
+    const sliceCalls = h("x-rap-budget-slice-calls");
+    const thisCall = callCost(readLedger(network), provider, sliceCost, sliceCalls);
+    const entry = { at: new Date().toISOString(), network, model, provider, charged, callCost: thisCall, sliceCost, sliceCalls, usage: data?.usage ?? null, receipt };
     mkdirSync(configDir, { recursive: true, mode: 0o700 });
     appendFileSync(ledgerPath(network), JSON.stringify(entry) + "\n", { mode: 0o600 });
     const t = totals(readLedger(network));
@@ -161,7 +187,8 @@ async function call(model, rest, key, network) {
       "STATUS: answered",
       `PROVIDER: ${provider ?? "unknown"}`,
       `CHARGED: ${charged}`,
-      `PROVIDER SHARE OWED SO FAR (base units): ${entry.sliceCost ?? "not reported"}`,
+      `THIS CALL COST (base units): ${thisCall ?? "not known (report the running total instead)"}`,
+      `THIS PROVIDER'S SHARE SO FAR (base units): ${entry.sliceCost ?? "not reported"}`,
       `RUNNING TOTAL ON ${network.toUpperCase()} (base units, all providers): ${t.totalBaseUnits}`,
       `RECEIPT: ${receipt ? `${receipt.header} saved to ${ledgerPath(network)}` : "none returned"}`,
       "ANSWER:",

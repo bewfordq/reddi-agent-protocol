@@ -97,10 +97,24 @@ describe("rap-call", () => {
     expect(a.out).toMatch(/RECEIPT: x-reddi-provider-receipt saved/);
     expect(lastAuth).toBe(`Bearer ${KEY}`);
     const b = await run(["call", "rap-humaniser", "again"], { RAP_CONFIG_DIR: dir });
+    expect(a.out).toMatch(/THIS CALL COST \(base units\): 1500/);
+    expect(b.out).toMatch(/THIS CALL COST \(base units\): 1500/);
+    expect(b.out).toMatch(/THIS PROVIDER'S SHARE SO FAR \(base units\): 3000/);
     expect(b.out).toMatch(/RUNNING TOTAL ON DEVNET \(base units, all providers\): 3000/);
     const t = await run(["total"], { RAP_CONFIG_DIR: dir });
     expect(JSON.parse(t.out)).toMatchObject({ network: "devnet", totalBaseUnits: "3000", paidCalls: 2 });
     expect(statSync(join(dir, "receipts-devnet.jsonl")).mode & 0o077).toBe(0);
+  });
+
+  it("adds up a provider's earlier shares, and admits when one call's cost is not known", async () => {
+    const dir = configDir();
+    // An earlier share of 113 (one call), then a call this script never saw on the next share.
+    writeFileSync(join(dir, "receipts-devnet.jsonl"), JSON.stringify({ provider: "rap-humaniser", charged: "true", sliceCost: "113", sliceCalls: "1" }) + "\n" + JSON.stringify({ provider: "rap-humaniser", charged: "true", sliceCost: "50", sliceCalls: "1" }) + "\n");
+    const t = await run(["total"], { RAP_CONFIG_DIR: dir });
+    expect(JSON.parse(t.out)).toMatchObject({ totalBaseUnits: "163", paidCalls: 2 });
+    writeFileSync(join(dir, "receipts-devnet.jsonl"), JSON.stringify({ provider: "rap-humaniser", charged: "true", sliceCost: "10", sliceCalls: "7" }) + "\n");
+    const r = await run(["call", "rap-humaniser", "x"], { RAP_CONFIG_DIR: dir });
+    expect(r.out).toMatch(/THIS CALL COST \(base units\): not known/);
   });
 
   it("S3: a closed Budget stops with exit 2", async () => {
