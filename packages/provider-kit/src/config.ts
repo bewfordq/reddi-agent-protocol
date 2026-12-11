@@ -9,9 +9,12 @@
 import { ADL_V03_OUTPUT_UNITS, type AdlOutputUnit } from "@redditech/agent-protocol/adl";
 import { PublicKey } from "@solana/web3.js";
 import { DEFAULT_MAX_OUTPUT_TOKENS, directPaymentCurrency, ESCROW_DEVNET_MINTS, ESCROW_MAINNET_MINTS, providerMeteredTerms, tokenCostBaseUnits, type MeteredTerms } from "@redditech/x402-solana";
-import type { ClaudeEffort, ClaudeThinking } from "./upstream.js";
+import { MIN_ANSWER_TOKENS, type ClaudeEffort, type ClaudeThinking, type WebSearchConfig } from "./upstream.js";
 import type { CapacityLimits } from "./capacity.js";
 import { DEFAULT_BUSY_CACHE_MS, DEFAULT_BUSY_TIMEOUT_MS, type BusyCheckConfig } from "./busy.js";
+
+/** Input tokens a web search's results are counted as, for the quote, unless the config says otherwise. */
+const DEFAULT_INPUT_TOKENS_PER_SEARCH = 8_000;
 
 const CLAUDE_EFFORTS: readonly ClaudeEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -85,6 +88,17 @@ export interface ProviderConfigFile {
      * memory your other work may want.
      */
     warmUp?: { onStart?: boolean; keepWarmMinutes?: number };
+    /**
+     * Claude only, off unless set: lets the model search the web (Anthropic's
+     * web search tool) up to `maxUses` times a call, and cite what it found.
+     * Each search is billed to the buyer as `outputTokensPerSearch` output
+     * tokens (set it so it covers what Anthropic charges you for a search),
+     * reserved out of the call's output limit so the bill never passes the
+     * buyer's maximum. Search results are input the model reads: the quote
+     * and the least a lock may hold count `inputTokensPerSearch` (default
+     * 8000) more input tokens for each search the call may make.
+     */
+    webSearch?: { maxUses?: number; outputTokensPerSearch?: number; inputTokensPerSearch?: number };
   };
   price: {
     currency: string;
@@ -223,7 +237,7 @@ export interface ProviderConfig {
   wallet: string;
   publicUrl: string;
   model: string;
-  upstream: { provider: "openai-compatible" | "anthropic"; baseUrl?: string; model: string; apiKey?: string; apiKeyEnv: string; mock: boolean; timeoutMs: number; effort?: ClaudeEffort; thinking?: ClaudeThinking; warmUp?: { onStart: boolean; keepWarmMinutes?: number } };
+  upstream: { provider: "openai-compatible" | "anthropic"; baseUrl?: string; model: string; apiKey?: string; apiKeyEnv: string; mock: boolean; timeoutMs: number; effort?: ClaudeEffort; thinking?: ClaudeThinking; warmUp?: { onStart: boolean; keepWarmMinutes?: number }; webSearch?: WebSearchConfig };
   terms: ProviderTerms;
   /** What one output unit is, when the provider counts output in units of what it makes. */
   outputUnit?: AdlOutputUnit;
@@ -362,6 +376,23 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
       if (minutes !== undefined && (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1_440)) errors.push("upstream.warmUp.keepWarmMinutes: must be a whole number from 1 to 1440");
       if (mock || claude) errors.push("upstream.warmUp: only for a model you run (an OpenAI-compatible baseUrl, not mock or anthropic)");
       else if (onStart || minutes !== undefined) warmUp = { onStart, ...(minutes !== undefined ? { keepWarmMinutes: minutes } : {}) };
+    }
+  }
+
+  let webSearch: WebSearchConfig | undefined;
+  if (upstreamRaw.webSearch !== undefined) {
+    const raw = upstreamRaw.webSearch;
+    if (!isRecord(raw)) errors.push('upstream.webSearch: must be an object such as { "maxUses": 3, "outputTokensPerSearch": 1000 }');
+    else {
+      const whole = (value: unknown, fallback: number | undefined) => (value === undefined ? fallback : Number(value));
+      const maxUses = whole(raw.maxUses, undefined);
+      const outputTokensPerSearch = whole(raw.outputTokensPerSearch, undefined);
+      const inputTokensPerSearch = whole(raw.inputTokensPerSearch, DEFAULT_INPUT_TOKENS_PER_SEARCH);
+      if (!claude) errors.push("upstream.webSearch: only for the anthropic provider");
+      if (maxUses === undefined || !Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > 10) errors.push("upstream.webSearch.maxUses: must be a whole number from 1 to 10");
+      if (outputTokensPerSearch === undefined || !Number.isSafeInteger(outputTokensPerSearch) || outputTokensPerSearch < 0 || outputTokensPerSearch > 100_000) errors.push("upstream.webSearch.outputTokensPerSearch: must be a whole number from 0 to 100000 (what one search costs you, in output tokens at your price)");
+      if (inputTokensPerSearch === undefined || !Number.isSafeInteger(inputTokensPerSearch) || inputTokensPerSearch < 0 || inputTokensPerSearch > 100_000) errors.push("upstream.webSearch.inputTokensPerSearch: must be a whole number from 0 to 100000");
+      if (claude && maxUses !== undefined && outputTokensPerSearch !== undefined && inputTokensPerSearch !== undefined && Number.isSafeInteger(maxUses) && Number.isSafeInteger(outputTokensPerSearch) && Number.isSafeInteger(inputTokensPerSearch)) webSearch = { maxUses, outputTokensPerSearch, inputTokensPerSearch };
     }
   }
 
@@ -528,6 +559,8 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
       errors.push(`price: ${error instanceof Error ? error.message : "could not be read"}`);
     }
   }
+  // Every search's tokens come out of the output limit, and an answer needs room after them.
+  if (webSearch && terms && terms.maxOutputTokens < webSearch.maxUses * webSearch.outputTokensPerSearch + MIN_ANSWER_TOKENS) errors.push(`upstream.webSearch: price.maxOutputTokens must be at least maxUses x outputTokensPerSearch + ${MIN_ANSWER_TOKENS} (${webSearch.maxUses * webSearch.outputTokensPerSearch + MIN_ANSWER_TOKENS})`);
   const budgetsRaw = file.budgets === undefined ? {} : isRecord(file.budgets) ? file.budgets : undefined;
   if (!budgetsRaw) errors.push("budgets: must be an object");
   if (budgetsRaw?.enabled !== undefined && typeof budgetsRaw.enabled !== "boolean") errors.push("budgets.enabled: must be true or false");
@@ -594,6 +627,7 @@ export function parseProviderConfig(file: unknown, env: Record<string, string | 
         ...(warmUp ? { warmUp } : {}),
         ...(effort ? { effort: effort as ClaudeEffort } : {}),
         ...(thinking ? { thinking: thinking as ClaudeThinking } : {}),
+        ...(webSearch ? { webSearch } : {}),
       },
       terms,
       ...(outputUnit ? { outputUnit } : {}),

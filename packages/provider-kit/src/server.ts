@@ -52,7 +52,7 @@ export function serve(handler: (request: Request) => Promise<Response>, origin: 
 export function upstreamFor(config: ProviderConfig): Upstream {
   const u = config.upstream;
   if (u.mock) return createMockUpstream();
-  if (u.provider === "anthropic") return createAnthropicUpstream({ apiKey: u.apiKey, timeoutMs: u.timeoutMs, ...(u.effort ? { effort: u.effort } : {}), ...(u.thinking ? { thinking: u.thinking } : {}) });
+  if (u.provider === "anthropic") return createAnthropicUpstream({ apiKey: u.apiKey, timeoutMs: u.timeoutMs, ...(u.effort ? { effort: u.effort } : {}), ...(u.thinking ? { thinking: u.thinking } : {}), ...(u.webSearch ? { webSearch: u.webSearch } : {}) });
   return u.baseUrl ? createOpenAiCompatibleUpstream({ baseUrl: u.baseUrl, apiKey: u.apiKey, timeoutMs: u.timeoutMs }) : createMockUpstream();
 }
 

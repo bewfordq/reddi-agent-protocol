@@ -375,6 +375,8 @@ The "Where" column says which project: **app** is `reddi-agent-protocol`, **sign
 | `BUDGET_LINK_ORIGIN` | app, optional | Origin of dispute links, default the production app. |
 | `BUDGET_CALLS_MAX_PER_10_MIN`, `BUDGET_CALLS_MAX_PER_PAYER_PER_10_MIN`, `BUDGET_CALLS_MAX_GLOBAL_PER_10_MIN` | signer, optional | Limits on paid-call signatures, counted apart from approvals: per Budget (default 300; past it the Budget is frozen), per payer (600) and across all Budgets (6,000). The operator is alerted when a payer hits its limit, when the ceiling is first hit (its own alert marker, apart from the approval ceiling's), and when KMS fails to sign. |
 | `BUDGET_USDC_PROVIDERS` | app, optional | JSON array of RAP's own kit providers a Budget can name, in USDC, AUDD or SOL: `{ id, name, tagline?, model?, url, payee, token?, inputPerMillionUsd, outputPerMillionUsd }`, `url` the provider's https chat endpoint, `token` "USDC" (default), "AUDD" or "SOL"; an AUDD provider gives `inputPerMillionAudd` and `outputPerMillionAudd` instead, and a SOL provider `inputPerMillionSol` and `outputPerMillionSol` (up to 9 decimals), its listed price, and the page shows it in that token. A SOL kit provider is paid from SOL Budgets only. Each payee once: a provider in two tokens has a wallet for each. Empty: Budgets hold SOL only on devnet, and no mainnet Budget can name a provider. |
+| `BUDGET_LISTED_PROVIDERS` | app, optional, devnet only | `devnet` lets a devnet Budget also name independent providers read from the app's listings (#1373, "Independent providers" below). Any other value, or unset: RAP's own providers only. Ignored on a mainnet build and on a mainnet Budget network, whatever it says. |
+| `BUDGET_RAP_LISTED_WALLETS` | app, optional, devnet only | Wallets (comma or space separated) of desks RAP runs itself that are listed in the app but not named in `BUDGET_USDC_PROVIDERS`. The page then does not label them "Independent provider". Label only: they are offered, called and limited to judged Budgets like any other listing. |
 | `BUDGET_MAINNET_TOKENS` | app (mainnet), optional | Which tokens mainnet Budgets may hold now, comma separated, from `USDC`, `AUDD`, `SOL`. Unset: USDC alone. A value naming anything else is refused as a whole and leaves USDC alone. Each token opens and closes on its own; Budgets already open in a token switched off are still served (the signer does not read this switch). Caps per Budget: 1 to 100 USDC, 1.5 to 150 AUDD, 0.01 to 1 SOL (`MAINNET_BUDGET_CAPS`), checked by the page and again by the signer on every approval. Before AUDD goes on, the treasury's AUDD token account must exist; before SOL goes on, RAP's SOL providers must be listed here (`MAINNET-LAUNCH-RUNBOOK.md`). |
 
 Grant the issuer to the signer's Production only, never Preview and never the main app: any deployment it is granted
@@ -454,6 +456,39 @@ those providers' payee wallets, their slice ledger and the cron that posts and p
 only; a mainnet version must run those providers apart from the relay. The sweep reads every page of slices, stops
 within 240 s, and lets a slice go only when its Budget account is still missing five minutes later. USDC and AUDD Budgets pay
 RAP's own providers (provider kit) listed in `BUDGET_USDC_PROVIDERS`.
+
+## Independent providers (devnet, #1373)
+
+With `BUDGET_LISTED_PROVIDERS=devnet` on a devnet build, the Budget page and the relay also offer
+providers RAP does not run: any provider registered on chain and listed in the app
+(`lib/budget/listed-providers.ts`). Mainnet is not covered: it needs its own review and the owner's go,
+and the code ignores the switch there.
+
+Who can be paid does not change. A Budget pays only the wallets its payer picked and signed for; the
+signer and the on-chain allowlist hold it to them, and a listing's payee is always the wallet that
+signed in to save it. What changes is that the relay calls servers a stranger named, so:
+
+- **Who is offered.** A listing with status `listed` on devnet, whose own ADL document (Level 3 at save
+  time, not one the app made from a form) has Budget terms that accept the RAP judge
+  (`BUDGET_DEFAULT_JUDGE`), priced per token in SOL or devnet USDC, with a declared model, an https
+  address, health not `fail`, and an active agent record on chain for its wallet (one batched read). At
+  most 50, newest first; read at most once a minute per server instance, and dropped after five minutes
+  without a good read. A wallet or id RAP names in `BUDGET_USDC_PROVIDERS` stays RAP's.
+- **Judged Budgets only** (owner decision, 10 December 2026). A Budget without a judge releases each
+  post on completion, so only the judge holds an independent provider to its listed price. The page
+  disables these providers for "No judge", `prepare` and `start` refuse the mix (`judge_required`), and
+  the relay calls one only for a record whose signed terms name a judge.
+- **How it is called.** Through `fetchOutbound` (`lib/http/outbound.ts`): the name is resolved and
+  refused if any address is private, loopback, link-local, CGNAT or metadata; the connection is pinned
+  to the checked addresses; a redirect is never followed (`charged: unknown`, since the call reached the
+  provider). A refused address answers `provider_address_refused` with `charged: false`, since nothing was sent. The per-call timeout is 60 s (120 s for RAP's own), and
+  the 1 MB answer cap and `charged` reporting are the same.
+- **What comes back.** The answer is passed on as `application/json` with `x-content-type-options:
+  nosniff`, whatever the provider called it; the usual header allowlist applies.
+- **Changes after a Budget opens.** The relay looks the provider up by wallet on every call, so a new
+  address takes effect, and a provider that is paused, delisted or failing health is no longer called
+  (`provider_not_in_budget`). The judge reads the price in force from the listing's ADL.
+
 
 ## Recording paid work
 

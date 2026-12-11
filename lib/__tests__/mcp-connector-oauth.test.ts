@@ -84,8 +84,20 @@ describe("client registration", () => {
     expect(redirectAllowed("https://evil.example/cb", ENV)).toBe(false);
     expect(redirectAllowed("https://claude.ai/api/mcp/auth_callback/../x", ENV)).toBe(false);
     expect(redirectAllowed("https://evil.example/cb", { MCP_EXTRA_REDIRECT_URIS: "https://evil.example/cb" })).toBe(true);
-    const bad = registerClient({ redirect_uris: ["https://evil.example/cb"] }, { serverSecret: SERVER, env: ENV, nowSeconds: 1 });
+    const bad = registerClient({ redirect_uris: ["https://evil.example/cb?token=x"] }, { serverSecret: SERVER, env: ENV, nowSeconds: 1 });
     expect(bad.ok).toBe(false);
+    // The refused callback is reported for the log without its query.
+    expect(!bad.ok && bad.refusedRedirect).toBe("https://evil.example/cb");
+  });
+
+  it("takes Grok Bot's callbacks, exactly", () => {
+    for (const uri of ["https://grok.com/connectors-oauth-exchange-code/", "https://www.cursor.com/agents/mcp/oauth/callback", "cursor://anysphere.cursor-mcp/oauth/callback", "http://localhost:8787/callback"]) {
+      expect(redirectAllowed(uri, ENV)).toBe(true);
+    }
+    expect(redirectAllowed("https://grok.com/connectors-oauth-exchange-code", ENV)).toBe(false);
+    expect(redirectAllowed("cursor://anysphere.cursor-mcp/oauth/callback/x", ENV)).toBe(false);
+    expect(redirectAllowed("cursor://evil/oauth/callback", ENV)).toBe(false);
+    expect(redirectMatches("cursor://anysphere.cursor-mcp/oauth/callback", ["cursor://anysphere.cursor-mcp/oauth/callback"])).toBe(true);
   });
 
   it("refuses confidential clients and unknown grants", () => {

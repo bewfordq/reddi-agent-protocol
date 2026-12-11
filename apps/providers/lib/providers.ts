@@ -1,5 +1,5 @@
 /**
- * RAP's own first-party providers (#832), each on its own path of this one
+ * RAP's own first-party providers (#832; Code Review and Build Plan added 11 Dec 2026), each on its own path of this one
  * Vercel project. The configs are the reviewed files in
  * deploy/first-party-providers; what differs per deployment comes from the
  * project's environment, and the secrets only from its sensitive variables:
@@ -39,6 +39,10 @@ import writingStyleDevnet from "../../../deploy/first-party-providers/writing-st
 import writingStyleMainnet from "../../../deploy/first-party-providers/writing-style.mainnet.provider.json" with { type: "json" };
 import scriptWriterDevnet from "../../../deploy/first-party-providers/script-writer.devnet.provider.json" with { type: "json" };
 import scriptWriterMainnet from "../../../deploy/first-party-providers/script-writer.mainnet.provider.json" with { type: "json" };
+import codeReviewDevnet from "../../../deploy/first-party-providers/code-review.devnet.provider.json" with { type: "json" };
+import codeReviewMainnet from "../../../deploy/first-party-providers/code-review.mainnet.provider.json" with { type: "json" };
+import buildPlanDevnet from "../../../deploy/first-party-providers/build-plan.devnet.provider.json" with { type: "json" };
+import buildPlanMainnet from "../../../deploy/first-party-providers/build-plan.mainnet.provider.json" with { type: "json" };
 import humaniserAuddMainnet from "../../../deploy/first-party-providers/humaniser-audd.mainnet.provider.json" with { type: "json" };
 import writingStyleAuddMainnet from "../../../deploy/first-party-providers/writing-style-audd.mainnet.provider.json" with { type: "json" };
 import scriptWriterAuddMainnet from "../../../deploy/first-party-providers/script-writer-audd.mainnet.provider.json" with { type: "json" };
@@ -58,6 +62,8 @@ export const PROVIDERS = {
   "humaniser-sol": { prefix: "HUMANISER_SOL", promptPrefix: "HUMANISER", mainnet: humaniserSolMainnet },
   "writing-style-sol": { prefix: "WRITING_STYLE_SOL", promptPrefix: "WRITING_STYLE", mainnet: writingStyleSolMainnet },
   "script-writer-sol": { prefix: "SCRIPT_WRITER_SOL", promptPrefix: "SCRIPT_WRITER", mainnet: scriptWriterSolMainnet },
+  "code-review": { prefix: "CODE_REVIEW", devnet: codeReviewDevnet, mainnet: codeReviewMainnet },
+  "build-plan": { prefix: "BUILD_PLAN", devnet: buildPlanDevnet, mainnet: buildPlanMainnet },
 } as const satisfies Record<string, Entry>;
 
 export type ProviderName = keyof typeof PROVIDERS;
