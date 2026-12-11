@@ -293,3 +293,17 @@ test("a desk that is not fully set up refuses to load", () => {
   const noDb = loadDesk("voice", env("voice"), () => undefined);
   assert.ok(!noDb.ok && /PROVIDER_KIT_DATABASE_URL/.test(noDb.message));
 });
+
+test("a transcript is billed by the length of the buyer's recording and returned as text", async () => {
+  const meta = { size: 5, sha256: "a", type: "text/plain; charset=utf-8", hosted_until: "x" };
+  const { up } = upstream("transcribe", { kind: "transcript", input_seconds: 83.25, files: { "transcript.txt": meta } }, { "transcript.txt": new TextEncoder().encode("Hello there.") });
+  const got = answer(await up.createChatCompletion(ask({ action: "collect", task: TASK }, 700_000)));
+  assert.equal(got.tokens, 83_250);
+  assert.equal(got.body.billed.seconds, 83.25);
+  assert.equal(got.body.text, "Hello there.");
+  // Without the recording's length, or without a transcript file, nothing is billed.
+  const unknown = upstream("transcribe", { kind: "transcript", files: { "transcript.txt": meta } }, { "transcript.txt": new TextEncoder().encode("x") });
+  await assert.rejects(unknown.up.createChatCompletion(ask({ action: "collect", task: TASK })), (e: unknown) => e instanceof UpstreamError && /how long/.test(e.message));
+  const none = upstream("transcribe", { kind: "transcript", input_seconds: 3, files: { "out.md": { ...meta, type: "text/markdown; charset=utf-8" } } });
+  await assert.rejects(none.up.createChatCompletion(ask({ action: "collect", task: TASK })), (e: unknown) => e instanceof UpstreamError && /no transcript/.test(e.message));
+});

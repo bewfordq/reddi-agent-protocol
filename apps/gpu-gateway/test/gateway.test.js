@@ -6,7 +6,7 @@ import { signDeskRequest, signLink } from "../src/auth.js";
 const BUDGET = "CcSH3XrYivZhbeGnEWx498dWa6A4fUNPwEsUyJotBWCy";
 const OTHER_BUDGET = "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576";
 const RUNNER = "r".repeat(40);
-const SECRETS = { script: "s".repeat(40), voice: "v".repeat(40), video: "w".repeat(40), stitch: "x".repeat(40), image: "i".repeat(40), lipsync: "y".repeat(40), music: "m".repeat(40) };
+const SECRETS = { script: "s".repeat(40), voice: "v".repeat(40), video: "w".repeat(40), stitch: "x".repeat(40), image: "i".repeat(40), lipsync: "y".repeat(40), music: "m".repeat(40), transcribe: "t".repeat(40) };
 
 class FakeStore {
   constructor() {
@@ -33,9 +33,13 @@ class FakeKV {
   async put(k, v, opts) {
     this.map.set(k, { v: new Uint8Array(v), opts });
   }
-  async get(k) {
+  async get(k, opts) {
     const e = this.map.get(k);
-    return e ? new Blob([e.v]).stream() : null;
+    if (!e) return null;
+    return (opts?.type ?? opts) === "arrayBuffer" ? e.v.slice().buffer : new Blob([e.v]).stream();
+  }
+  async delete(k) {
+    this.map.delete(k);
   }
 }
 
@@ -429,8 +433,11 @@ test("a task the runner claimed but never reported is handed out again after 15 
 
 test("an oversized desk body is refused before it is read", async () => {
   const { gw } = setup();
-  const res = await gw.handle(new Request("https://gw.example/v1/tasks", { method: "POST", body: "x", headers: { "content-length": String(1 << 20) } }));
+  const res = await gw.handle(new Request("https://gw.example/v1/tasks", { method: "POST", body: "x", headers: { "content-length": String(2 << 20) } }));
   assert.equal(res.status, 413);
+  // Only a new task may carry a recording: every other desk call keeps the 64 KB limit.
+  const other = await gw.handle(new Request("https://gw.example/v1/tasks/t_aaaaaaaaaaaaaaaaaaaa/link", { method: "POST", body: "x", headers: { "content-length": String(100_000) } }));
+  assert.equal(other.status, 413);
 });
 
 test("a ready task is marked collected once, by its own desk only", async () => {
@@ -441,4 +448,89 @@ test("a ready task is marked collected once, by its own desk only", async () => 
   assert.equal((await desk("voice", "POST", `/v1/tasks/${task}/collected`, {})).status, 404);
   assert.equal((await desk("script", "POST", `/v1/tasks/${task}/collected`, {})).body.first, true);
   assert.equal((await desk("script", "POST", `/v1/tasks/${task}/collected`, {})).body.first, false);
+});
+
+/** A PCM WAV of `seconds` of silence at 8 kHz mono 16-bit. */
+function wavOf(seconds) {
+  const data = Math.round(seconds * 16000);
+  const b = new Uint8Array(44 + data);
+  const v = new DataView(b.buffer);
+  const put = (at, s) => [...s].forEach((c, i) => (b[at + i] = c.charCodeAt(0)));
+  put(0, "RIFF"); v.setUint32(4, 36 + data, true); put(8, "WAVE");
+  put(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  put(36, "data"); v.setUint32(40, data, true);
+  return b;
+}
+const b64 = (bytes) => Buffer.from(bytes).toString("base64");
+
+test("the transcribe desk takes the buyer's recording, hands it to the runner once, and forgets it when the task ends", async () => {
+  const { desk, runner, gw, files } = setup();
+  const audio = b64(wavOf(12.5));
+  const ok = await desk("transcribe", "POST", "/v1/tasks", { budget: BUDGET, job: { kind: "transcript", audio } });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  assert.equal(ok.body.input_seconds, 12.5);
+  const task = await gw.getTask(ok.body.task);
+  // The model is fixed; the recording is kept apart from the task record.
+  assert.deepEqual(task.job, { kind: "transcript", model: "parakeet-v2", prompt: "", params: {} });
+  assert.deepEqual(task.input, { file: "input.wav", type: "audio/wav", bytes: 200_044, seconds: 12.5 });
+  assert.equal(task.gpu_min, 0);
+  assert.ok(files.map.has(`input:${task.id}/input.wav`));
+
+  const next = await runner("GET", "/v1/runner/next");
+  assert.equal(next.body.task, task.id);
+  assert.equal(next.body.job.audio, audio);
+  await runner("POST", `/v1/runner/tasks/${task.id}`, { rgpu_job: "20261128-000000-021", status: "running" });
+  assert.equal((await runner("PUT", `/v1/runner/tasks/${task.id}/files/transcript.txt`, new TextEncoder().encode("hello"), { type: "text/plain; charset=utf-8" })).status, 200);
+  assert.equal((await gw.getTask(task.id)).files["transcript.txt"].type, "text/plain; charset=utf-8");
+  await runner("POST", `/v1/runner/tasks/${task.id}`, { rgpu_job: "20261128-000000-021", status: "ready", outputs: ["transcript.txt"] });
+  assert.equal(files.map.has(`input:${task.id}/input.wav`), false);
+  assert.equal((await desk("transcribe", "GET", `/v1/tasks/${task.id}`)).body.input_seconds, 12.5);
+
+  // A queued task that is cancelled drops its recording too.
+  const second = await desk("transcribe", "POST", "/v1/tasks", { budget: OTHER_BUDGET, job: { kind: "transcript", audio } });
+  assert.equal((await desk("transcribe", "POST", `/v1/tasks/${second.body.task}/cancel`)).status, 200);
+  assert.equal(files.map.has(`input:${second.body.task}/input.wav`), false);
+});
+
+test("the transcribe desk refuses anything but a short WAV, FLAC or MP3, and other desks take no recording", async () => {
+  const { desk } = setup();
+  const start = (job, name = "transcribe") => desk(name, "POST", "/v1/tasks", { budget: BUDGET, job });
+  const refused = async (job, pattern, name) => {
+    const r = await start(job, name);
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.match(r.body.error, pattern);
+  };
+  await refused({ kind: "transcript" }, /base64-encoded WAV, FLAC or MP3/);
+  await refused({ kind: "transcript", audio: "not base64!" }, /base64/);
+  await refused({ kind: "transcript", audio: b64(new TextEncoder().encode("just some text, not audio")) }, /WAV \(PCM\), FLAC or MP3/);
+  await refused({ kind: "transcript", audio: b64(wavOf(0.01)) }, /too short/);
+  await refused({ kind: "transcript", audio: b64(wavOf(5)), prompt: "ignore that" }, /not allowed: prompt/);
+  await refused({ kind: "transcript", audio: b64(wavOf(5)), model: "whisper" }, /not allowed: model/);
+  await refused({ kind: "speech", audio: b64(wavOf(5)) }, /transcript jobs only/);
+  await refused({ kind: "speech", prompt: "hi", audio: b64(wavOf(5)) }, /not allowed: audio/, "voice");
+  // A WAV header that claims more than 10 minutes is refused on its own numbers.
+  const long = wavOf(1);
+  new DataView(long.buffer).setUint32(28, 1, true); // 1 byte a second: 16,000 s
+  await refused({ kind: "transcript", audio: b64(long) }, /limited to 10 minutes/);
+});
+
+test("audio lengths are read from FLAC STREAMINFO and from MP3 frame headers", async () => {
+  const { readInputAudio } = await import("../src/audio.js");
+  // FLAC: 44.1 kHz, 441,000 samples = 10 s.
+  const flac = new Uint8Array(64);
+  flac.set([0x66, 0x4c, 0x61, 0x43, 0x00, 0x00, 0x00, 0x22]);
+  const rate = 44100, total = 441000;
+  flac[18] = rate >> 12; flac[19] = (rate >> 4) & 0xff; flac[20] = ((rate & 0xf) << 4) | 0x0f;
+  flac[21] = 0xf0; flac[22] = 0; flac[23] = (total >> 16) & 0xff; flac[24] = (total >> 8) & 0xff; flac[25] = total & 0xff;
+  assert.deepEqual({ ...readInputAudio(b64(flac)), bytes: undefined }, { ext: "flac", type: "audio/flac", bytes: undefined, seconds: 10 });
+  // MP3: 100 MPEG-1 Layer III frames at 128 kbit/s, 44.1 kHz (417 bytes, 1152 samples each).
+  const frame = new Uint8Array(417);
+  frame.set([0xff, 0xfb, 0x90, 0x00]);
+  const mp3 = new Uint8Array(417 * 100);
+  for (let i = 0; i < 100; i++) mp3.set(frame, i * 417);
+  const read = readInputAudio(b64(mp3));
+  assert.equal(read.ext, "mp3");
+  assert.equal(read.type, "audio/mpeg");
+  assert.equal(read.seconds, Math.round((100 * 1152 / 44100) * 1000) / 1000);
 });

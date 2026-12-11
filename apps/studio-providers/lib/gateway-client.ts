@@ -23,6 +23,8 @@ export interface GatewayTask {
   eta_s: number | null;
   error: string;
   files: Record<string, GatewayFile>;
+  /** Transcribe: how long the buyer's recording is, read by the gateway from the file's own headers. */
+  input_seconds?: number;
 }
 
 export class GatewayError extends Error {

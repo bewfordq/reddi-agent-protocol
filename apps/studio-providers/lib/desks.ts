@@ -22,6 +22,7 @@ import stitch from "../../../deploy/studio-providers/stitch.devnet.provider.json
 import image from "../../../deploy/studio-providers/image.devnet.provider.json" with { type: "json" };
 import lipsync from "../../../deploy/studio-providers/lipsync.devnet.provider.json" with { type: "json" };
 import music from "../../../deploy/studio-providers/music.devnet.provider.json" with { type: "json" };
+import transcribe from "../../../deploy/studio-providers/transcribe.devnet.provider.json" with { type: "json" };
 
 export const DESKS = {
   script: { prefix: "SCRIPT", file: script },
@@ -31,6 +32,7 @@ export const DESKS = {
   image: { prefix: "IMAGE", file: image },
   lipsync: { prefix: "LIPSYNC", file: lipsync },
   music: { prefix: "MUSIC", file: music },
+  transcribe: { prefix: "TRANSCRIBE", file: transcribe },
 } as const satisfies Record<Desk, unknown>;
 
 export type Loaded = { ok: true; provider: ServerlessProvider } | { ok: false; message: string };
