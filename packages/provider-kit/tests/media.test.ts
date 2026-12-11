@@ -593,9 +593,16 @@ test("through the handler: a Budget pays seconds times price once, the receipt c
   assert.equal((signed as unknown as { receipt: { responseHash: string } }).receipt.responseHash, createHash("sha256").update(text).digest("hex"));
   assert.ok(text.includes(content!.files[0].sha256));
 
+  // Zero-charge calls are signed too: the start's receipt names the Budget.
+  const startReceipt = JSON.parse(Buffer.from(started.headers.get(PROVIDER_RECEIPT_HEADER)!, "base64url").toString("utf8")) as SignedReddiReceiptV2;
+  assert.equal(verifyReddiReceiptV2(startReceipt, { providerId: provider.publicKey.toBase58(), budget: { address: budgetKey.toBase58() } }).ok, true);
+
   // The link is a plain GET on the provider: no payment header.
   const download = await handler(new Request(content!.files[0].url));
   assert.equal(download.status, 200);
+  // No page was listed in cors.allowOrigins, so none may read the file, and nothing limits where it may be embedded.
+  assert.equal(download.headers.get("access-control-allow-origin"), null);
+  assert.equal(download.headers.get("cross-origin-resource-policy"), null);
   assert.equal(createHash("sha256").update(Buffer.from(await download.arrayBuffer())).digest("hex"), content!.files[0].sha256);
   assert.equal((await handler(new Request(`${content!.files[0].url}x`))).status, 403);
 
@@ -680,4 +687,20 @@ test("over real HTTP the file arrives byte for byte, and a range is honoured", a
     await new Promise((resolve) => server.close(resolve));
     await desk.idle();
   }
+});
+
+test("a page listed in cors.allowOrigins may fetch a result file in parts and read its length; another page may not", async () => {
+  const cfg = config({ ...(mediaFile("speech") as Record<string, unknown>), cors: { allowOrigins: ["http://localhost:5173"] } } as never);
+  const desk = createMediaDesk({ media: cfg.media!, publicUrl: cfg.publicUrl });
+  const handler = createProviderHandler(cfg, { chain: {} as never, upstream: desk.upstream, media: desk, replayStore: new MemoryNonceReplayStore(), signMessage: (m) => edSign(null, m, pkcs8(provider)) });
+  const preflight = await handler(new Request("http://localhost:8787/v1/media/t_x/out-1.wav", { method: "OPTIONS", headers: { origin: "http://localhost:5173", "access-control-request-method": "GET", "access-control-request-headers": "range" } }));
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get("access-control-allow-headers")!, /\brange\b/);
+  assert.match(preflight.headers.get("access-control-allow-methods")!, /\bHEAD\b/);
+  // Even a refusal is readable by the listed page, so it can say what went wrong.
+  const listed = await handler(new Request("http://localhost:8787/v1/media/t_x/out-1.wav?exp=1&sig=x", { headers: { origin: "http://localhost:5173" } }));
+  assert.equal(listed.headers.get("access-control-allow-origin"), "http://localhost:5173");
+  assert.match(listed.headers.get("access-control-expose-headers")!, /content-range/);
+  const other = await handler(new Request("http://localhost:8787/v1/media/t_x/out-1.wav?exp=1&sig=x", { headers: { origin: "https://elsewhere.example" } }));
+  assert.equal(other.headers.get("access-control-allow-origin"), null);
 });

@@ -134,11 +134,12 @@ export const SESSION_STATE_HEADER = "x-reddi-session-state";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 /** What a listed browser page may send and read (`cors.allowOrigins`): the payment headers and the receipts. */
 const CORS_PREFLIGHT_HEADERS = {
-  "access-control-allow-methods": "GET, POST, OPTIONS",
-  "access-control-allow-headers": "content-type, x402-payment, x-payment, x402-session-sequence, x402-budget, x402-budget-signature, x402-budget-reserve",
+  "access-control-allow-methods": "GET, HEAD, POST, OPTIONS",
+  // `range` is for a media provider's result files, which a page may fetch in parts.
+  "access-control-allow-headers": "content-type, range, x402-payment, x-payment, x402-session-sequence, x402-budget, x402-budget-signature, x402-budget-reserve",
   "access-control-max-age": "600",
 };
-const CORS_EXPOSE_HEADERS = "x-reddi-provider-receipt, x-reddi-session-receipt, x-reddi-session-state, x402-request, retry-after";
+const CORS_EXPOSE_HEADERS = "x-reddi-provider-receipt, x-reddi-session-receipt, x-reddi-session-state, x402-request, retry-after, content-length, content-range, accept-ranges";
 const corsHeaders = (origin: string) => ({ "access-control-allow-origin": origin, "access-control-expose-headers": CORS_EXPOSE_HEADERS, vary: "Origin" });
 const MAX_RECEIPT_HEADER_CHARS = 4096;
 /** How long the answer of a call whose settle outcome is not known is held for the buyer to collect. */

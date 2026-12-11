@@ -156,7 +156,7 @@ A job is `{"prompt": "..."}` plus `voice` for speech, `count` and `size` for ima
 
 ### Download links
 
-Results are served at `GET <publicUrl>/v1/media/<task>/<file>?exp=...&sig=...`. The link is signed with a secret the kit makes on first start (`link-secret` in the results folder, readable by you only) and stops working at `exp`: 24 hours by default (`results.linkHours`, up to 168), and never after the file itself is deleted (`results.keepHours`). A changed, expired or made-up link gets `403`; a deleted file gets `404`. Files are sent as downloads with `nosniff` and a sandboxed content policy, so a result can never run as a page on your address. Whoever holds a link can download the file until it expires, so buyers should treat links as private. The kit stores the files, their hashes and a hash of each prompt, not the prompt itself.
+Results are served at `GET <publicUrl>/v1/media/<task>/<file>?exp=...&sig=...`. The link is signed with a secret the kit makes on first start (`link-secret` in the results folder, readable by you only) and stops working at `exp`: 24 hours by default (`results.linkHours`, up to 168), and never after the file itself is deleted (`results.keepHours`). A changed, expired or made-up link gets `403`; a deleted file gets `404`. Files are sent as downloads with `nosniff` and a sandboxed content policy, so a result can never run as a page on your address. Whoever holds a link can download the file until it expires, so buyers should treat links as private. A web page listed in `cors.allowOrigins` may fetch a result (whole or in ranges) to check its hash and play it; other pages cannot read it. The kit stores the files, their hashes and a hash of each prompt, not the prompt itself.
 
 ### Limits that protect your machine
 

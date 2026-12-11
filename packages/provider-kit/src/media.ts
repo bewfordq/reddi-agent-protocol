@@ -120,6 +120,13 @@ export function mediaMetadata(media: MediaConfig): Record<string, unknown> {
       ...(media.kind === "image" ? { count: `1 to ${media.limits.maxCount}`, ...(a.type === "openai-images" ? { size: a.sizes } : {}) } : {}),
       ...(media.kind === "video" ? { seconds: `1 to ${media.limits.maxSeconds}` } : {}),
     },
+    // What `max_tokens` must cover when a job starts. `maxUnits` always does.
+    maximum: {
+      maxUnits: media.maxUnits,
+      worstCase: media.kind === "speech" ? `ceil(prompt characters / ${media.limits.minCharsPerSecond}) seconds, in milliseconds` : media.kind === "image" ? "job.count images" : `ceil(job.seconds x ${LENGTH_TOLERANCE} x 1000) milliseconds`,
+      ...(media.kind === "speech" ? { minCharsPerSecond: media.limits.minCharsPerSecond } : {}),
+      ...(media.kind === "video" ? { lengthTolerance: LENGTH_TOLERANCE } : {}),
+    },
     limits: {
       ...(media.kind === "image" ? { maxCount: media.limits.maxCount } : { maxSeconds: media.limits.maxSeconds }),
       maxPromptChars: media.limits.maxPromptChars,
