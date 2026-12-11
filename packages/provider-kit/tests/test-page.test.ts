@@ -9,7 +9,7 @@ import { signReddiReceiptV2, type ReddiReceiptV2 } from "@redditech/agent-protoc
 import budgetProvider from "@redditech/x402-solana/budget-provider";
 import budgets from "@redditech/x402-solana/budget";
 import x402 from "@redditech/x402-solana";
-import { budgetCallHeaders, checkReceipt, closeForPayer, DEVNET_GENESIS, formatUnits, MAINNET_GENESIS, newSpender, openForProvider, parseUnits, readQuote, spenderSignedReserve, tokenAccountOf, type BudgetOffer } from "../test-page/src/protocol.js";
+import { budgetCallHeaders, checkReceipt, closeForPayer, DEVNET_GENESIS, formatUnits, MAINNET_GENESIS, newSpender, openForProvider, parseUnits, readAnswer, readQuote, spenderSignedReserve, tokenAccountOf, type BudgetOffer } from "../test-page/src/protocol.js";
 import { serveTestPage, TEST_PAGE_CSP, testPageAdvice } from "../src/test-page.js";
 import { config, PROGRAM, provider, TOKEN_PROGRAM, USDC } from "./helpers.js";
 
@@ -150,4 +150,11 @@ test("the test page server serves the page on loopback with a CSP, and nothing o
   } finally {
     server.close();
   }
+});
+
+test("an answer shows its text; an empty one from a thinking model is told apart, with the thinking kept", () => {
+  assert.deepEqual(readAnswer({ choices: [{ message: { content: " Hello. " }, finish_reason: "stop" }] }), { text: "Hello.", thinking: "", finish: "stop" });
+  assert.deepEqual(readAnswer({ choices: [{ message: { content: "", reasoning: "Let me think" }, finish_reason: "length" }] }), { text: "", thinking: "Let me think", finish: "length" });
+  assert.deepEqual(readAnswer({ choices: [{ message: { content: null, reasoning_content: "hmm" } }] }), { text: "", thinking: "hmm", finish: "" });
+  assert.deepEqual(readAnswer({}), { text: "", thinking: "", finish: "" });
 });
