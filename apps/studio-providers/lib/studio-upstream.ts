@@ -17,7 +17,7 @@ import { UpstreamError, type Upstream, type UpstreamRequest } from "@redditech/p
 import type { GatewayClient, GatewayTask } from "./gateway-client.ts";
 import { flacSeconds, mp4Seconds, wavSeconds } from "./media.ts";
 
-export type Desk = "script" | "voice" | "video" | "stitch" | "image" | "lipsync" | "music" | "transcribe";
+export type Desk = "script" | "voice" | "video" | "stitch" | "image" | "lipsync" | "music" | "transcribe" | "voiceclone";
 
 const TASK_ID = /^t_[A-Za-z0-9_-]{16,40}$/;
 
@@ -83,10 +83,14 @@ async function billable(desk: Desk, task: GatewayTask, gateway: GatewayClient): 
     const seconds = flacSeconds(await gateway.fileBytes(task.task, name));
     return { units: Math.round(seconds * 1000), unit: "millisecond", detail: { seconds: Math.round(seconds * 1000) / 1000 } };
   }
-  const name = desk === "voice" ? pick(".wav") : pick(".mp4");
+  // A voice clone is billed only with the transcript of its reference clip, the record that the consent line
+  // was heard (the gateway fails a clone without it, so this is a second check).
+  if (desk === "voiceclone" && !pick("-consent.txt")) throw new UpstreamError("the clone has no consent transcript, so it is not billed");
+  const audio = desk === "voice" || desk === "voiceclone";
+  const name = audio ? pick(".wav") : pick(".mp4");
   if (!name) throw new UpstreamError("the task has no media file");
   const bytes = await gateway.fileBytes(task.task, name);
-  const seconds = desk === "voice" ? wavSeconds(bytes) : mp4Seconds(bytes);
+  const seconds = audio ? wavSeconds(bytes) : mp4Seconds(bytes);
   return { units: Math.round(seconds * 1000), unit: "millisecond", detail: { seconds: Math.round(seconds * 1000) / 1000 } };
 }
 

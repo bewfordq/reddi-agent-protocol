@@ -1,6 +1,6 @@
 {
   "name": "RAP Studio Lip-sync",
-  "description": "Animates a start frame from the RAP Studio Image or Video desk speaking a voiceover from the RAP Studio Voice desk (Wan 2.2 S2V), up to 4.8 s at 832x480. Every job states consent: a made-up character, yourself, or a person who agreed in writing. No impersonation, public figures, fraud, political or sexual content. Priced by length: 0.05 USDC a second of video (one output token = one millisecond). Files hosted 7 days.",
+  "description": "Animates a start frame from the RAP Studio Image or Video desk speaking a voiceover from the RAP Studio Voice desk (Wan 2.2 S2V), up to 4.8 s at 832x480. Every job states consent: a made-up character, yourself, or a person who agreed in writing. No impersonation, public figures, fraud, political or sexual content; report misuse to hello@reddi.tech. Priced by length: 0.05 USDC a second of video (one output token = one millisecond). Files hosted 7 days.",
   "network": "solana-devnet",
   "wallet": "REPLACE_WITH_THE_STUDIO_LIPSYNC_WALLET",
   "publicUrl": "https://REPLACE_WITH_THE_STUDIO_ADDRESS/lipsync",
