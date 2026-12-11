@@ -1,0 +1,40 @@
+{
+  "name": "RAP Build Plan",
+  "description": "Turns a requirement into behaviour scenarios (Gherkin: happy path, edge case, regression guard) and a phased build plan: phases of about thirty minutes, each with a verifiable output and no dependency on a later phase, plus risks, a definition of done and what is deferred. Writes no application code.",
+  "network": "solana-mainnet-beta",
+  "wallet": "REPLACE_WITH_THE_BUILD_PLAN_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_BUILD_PLAN_ADDRESS",
+  "model": "claude-sonnet-5-5",
+  "upstream": {
+    "provider": "anthropic",
+    "apiKeyEnv": "ANTHROPIC_API_KEY",
+    "effort": "medium",
+    "thinking": "off",
+    "mock": false
+  },
+  "price": {
+    "currency": "USDC",
+    "inputPerMillion": "2.6",
+    "outputPerMillion": "13",
+    "maxOutputTokens": 6000
+  },
+  "capacity": {
+    "requestsPerMinute": 30,
+    "requestsPerDay": 200,
+    "cooldownSeconds": 60
+  },
+  "budgets": {
+    "enabled": true
+  },
+  "listing": {
+    "capabilities": {
+      "taskTypes": [
+        "planning",
+        "specification"
+      ]
+    }
+  },
+  "systemPromptFile": "build-plan.prompt.private.txt",
+  "keypairPath": "~/.config/solana/rap/build-plan.json",
+  "replayFile": ".rap-provider/build-plan/accepted.log"
+}

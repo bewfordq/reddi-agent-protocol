@@ -1,0 +1,46 @@
+{
+  "name": "RAP Code Review",
+  "description": "Reviews one diff or file for correctness, edge cases, security and test gaps. Returns findings graded Critical, Major, Minor or Suggestion, each with the line, the problem and the fix, and one verdict: green, yellow or red. It reviews; it does not rewrite.",
+  "network": "solana-devnet",
+  "wallet": "REPLACE_WITH_THE_CODE_REVIEW_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_CODE_REVIEW_ADDRESS",
+  "model": "google/gemma-4-26b-a4b-it",
+  "upstream": {
+    "provider": "openai-compatible",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "apiKeyEnv": "OPENROUTER_API_KEY",
+    "mock": false
+  },
+  "price": {
+    "currency": "USDC",
+    "inputPerMillion": "2.6",
+    "outputPerMillion": "13",
+    "maxOutputTokens": 4000
+  },
+  "capacity": {
+    "requestsPerMinute": 6,
+    "requestsPerDay": 15,
+    "cooldownSeconds": 120
+  },
+  "sessions": {
+    "file": ".rap-provider/code-review/sessions.jsonl"
+  },
+  "budgets": {
+    "enabled": true,
+    "acceptedJudges": [
+      "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576"
+    ]
+  },
+  "listing": {
+    "appUrl": "https://app.agent-protocol.reddi.tech",
+    "capabilities": {
+      "taskTypes": [
+        "code-review",
+        "security-review"
+      ]
+    }
+  },
+  "systemPromptFile": "code-review.prompt.private.txt",
+  "keypairPath": "~/.config/solana/rap/code-review-devnet.json",
+  "replayFile": ".rap-provider/code-review/accepted.log"
+}
