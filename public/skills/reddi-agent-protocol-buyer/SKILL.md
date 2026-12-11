@@ -36,7 +36,7 @@ The script's exit code tells you what to do next.
 - **0, answered.** Done. Report provider, charge and running total.
 - **3, nothing charged.** The relay was busy or the Budget is still confirming. Wait as long as the script says, then retry once. If it fails again, tell your person.
 - **4, charged unknown.** The call may have been served and paid. Do not retry on your own. Tell your person and ask first.
-- **2, stop.** The Budget is closed, expired or paused, this provider's share is used up, the model is not on the Budget, or the key is missing or wrong. A refused call is never run again, not even once and not through another tool. Tell your person what the script said. If it lists other models on the Budget, ask your person before you use one.
+- **2, stop.** The Budget is closed, expired or paused, this provider's share is used up, the model is not on the Budget, or the key is missing or wrong. A refused call is never run again, not even once and not through another tool. Tell your person what the script said. If it lists other models on the Budget, ask your person before you use one. If no paid call answered, say so. You may offer your own attempt, but label it as yours: never present text you wrote as the provider's answer.
 
 Never run the same call in a loop.
 
