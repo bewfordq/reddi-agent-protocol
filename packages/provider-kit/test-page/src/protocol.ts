@@ -72,6 +72,41 @@ export function readQuote(status: number, body: unknown): { ok: true; quote: Pro
   return { ok: true, quote: { offer: offer as unknown as BudgetOffer, currency, ...(maxCall ? { maxCall } : {}) } };
 }
 
+/** What a chat completion holds for the reader: the answer, any thinking the model reported, and whether it hit the token limit. */
+export interface ModelAnswer {
+  text: string;
+  /** Thinking the model reported beside its answer (`reasoning` or `reasoning_content`), when it did. */
+  thinking: string;
+  /** The model stopped at the token limit (`finish_reason: "length"`). */
+  cutOff: boolean;
+}
+
+/** Reads the first choice of an OpenAI-shaped chat completion. Never throws: a missing part reads as empty. */
+export function readAnswer(body: unknown): ModelAnswer {
+  const record = (value: unknown): Record<string, unknown> | undefined => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined);
+  const choices = record(body)?.choices;
+  const choice = record(Array.isArray(choices) ? choices[0] : undefined);
+  const message = record(choice?.message);
+  const textOf = (value: unknown): string => {
+    if (typeof value === "string") return value;
+    if (!Array.isArray(value)) return "";
+    return value.map((part) => (typeof part === "string" ? part : typeof record(part)?.text === "string" ? (record(part)?.text as string) : "")).join("");
+  };
+  const text = textOf(message?.content).trim();
+  const thinking = (textOf(message?.reasoning) || textOf(message?.reasoning_content)).trim();
+  return { text, thinking, cutOff: choice?.finish_reason === "length" };
+}
+
+/** Plain words for an answer with no text, or one cut short; empty when the answer is whole. */
+export function answerNote(answer: ModelAnswer, maxTokens: number): string {
+  if (!answer.text && answer.cutOff) {
+    return `Your provider's model wrote no answer: it used all ${maxTokens} tokens this page allows a call${answer.thinking ? " on thinking" : ""} before it got to one. The call is still paid for, as the line below shows. A thinking model (qwen3, for one) does this on open questions; ask something shorter, or turn its thinking off where the model runs.`;
+  }
+  if (!answer.text) return "Your provider's model returned an empty answer. The call is still paid for, as the line below shows.";
+  if (answer.cutOff) return `The answer stops here because it reached the ${maxTokens} tokens this page allows a call.`;
+  return "";
+}
+
 function isAddress(value: string): boolean {
   try {
     return new PublicKey(value).toBase58() === value;

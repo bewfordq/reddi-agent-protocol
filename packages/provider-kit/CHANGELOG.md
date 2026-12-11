@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. Dates are AEST.
 
+## Unreleased
+
+### Fixed
+
+- The test page shows what happened to every question (#1370). The question appears in the log as soon as it is sent, with what the page is waiting for (the provider's answer, or its on-chain reserve and then the answer), and that line is replaced by the answer; before, the "reserving its slice" note stayed up after the answer arrived. When the model returns no text, the page says so instead of showing a blank line above the token count: a thinking model (qwen3 on Ollama, for one) can spend the page's whole 400-token limit on thinking, and the call is still paid for. The page shows the model's thinking when it is reported, marks an answer cut short at the limit, and removes a failed question from the log.
+
 ## 0.7.0 — 2026-12-11
 
 ### Added

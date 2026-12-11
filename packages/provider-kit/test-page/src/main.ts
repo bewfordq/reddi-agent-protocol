@@ -7,6 +7,7 @@ import {
   DEVNET_GENESIS,
   DEVNET_RPC,
   TOKEN_PROGRAMS,
+  answerNote,
   budgetCallHeaders,
   checkReceipt,
   closeForPayer,
@@ -15,6 +16,7 @@ import {
   newSpender,
   openForProvider,
   parseUnits,
+  readAnswer,
   readQuote,
   spenderSignedReserve,
   tokenAccountOf,
@@ -25,6 +27,8 @@ import {
 import { connect, onWalletsChanged, solanaWallets, type ConnectedWallet } from "./wallet";
 
 const STORE_KEY = "rap-test-page:open-budget";
+/** The most output tokens the page asks for in one chat call. */
+const CHAT_MAX_TOKENS = 400;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const connection = new Connection(DEVNET_RPC, "confirmed");
 
@@ -272,8 +276,17 @@ async function sendPrompt() {
   if (!open || !spender || !quote || !providerUrl || !prompt) return;
   busy(button, true, "Waiting for your provider…");
   say("chat-note", "");
+  // The question shows at once, with what the page is waiting for, so a slow model never looks like nothing happened.
+  const turn = document.createElement("article");
+  turn.className = "turn pending";
+  turn.innerHTML = `<p class="you"><strong>You:</strong> ${escapeHtml(prompt)}</p><p class="waiting" role="status"></p>`;
+  const waiting = (text: string) => {
+    (turn.querySelector(".waiting") as HTMLElement).textContent = text;
+  };
+  waiting("Sent. Waiting for your provider's answer…");
+  $("log").prepend(turn);
   try {
-    const body = JSON.stringify({ messages: [{ role: "user", content: prompt }], max_tokens: 400 });
+    const body = JSON.stringify({ messages: [{ role: "user", content: prompt }], max_tokens: CHAT_MAX_TOKENS });
     const endpoint = `${providerUrl}/v1/chat/completions`;
     const post = (headers: Record<string, string>) => fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
     state.sequence += 1;
@@ -285,7 +298,7 @@ async function sendPrompt() {
       if (code !== "budget_reservation_required" && code !== "reservation_low") throw new Error(refusal?.error?.message ?? `The provider refused the call (${code ?? response.status}).`);
       const { blockhash } = await connection.getLatestBlockhash("confirmed");
       const reserve = spenderSignedReserve(refusal.budget, open, BigInt(refusal.budget.reservation), blockhash, spender);
-      say("chat-note", `Your provider is reserving its slice of ${formatUnits(refusal.budget.reservation, state.decimals)} ${escapeHtml(quote.currency)} on chain…`);
+      waiting(`Your provider is reserving its slice of ${formatUnits(refusal.budget.reservation, state.decimals)} ${quote.currency} on chain, then it will answer…`);
       // The same call again, same number (it was not served), now carrying the reserve.
       response = await post({ ...headers, [BUDGET_RESERVE_HEADER]: reserve });
     }
@@ -299,19 +312,23 @@ async function sendPrompt() {
       }
       throw new Error(`The call failed (${response.status}): ${message}`);
     }
-    const answer = JSON.parse(text);
-    const m = answer.reddi?.metered;
+    const parsed = JSON.parse(text);
+    const m = parsed.reddi?.metered;
+    const answer = readAnswer(parsed);
+    const note = answerNote(answer, CHAT_MAX_TOKENS);
     const check = await checkReceipt(response.headers.get(RECEIPT_HEADER), { provider: open.payee.toBase58(), requestBody: body, responseText: text, budget: open.budget.toBase58() });
-    const turn = document.createElement("article");
     turn.className = "turn";
     turn.innerHTML = `
       <p class="you"><strong>You:</strong> ${escapeHtml(prompt)}</p>
-      <p class="answer">${escapeHtml(String(answer.choices?.[0]?.message?.content ?? ""))}</p>
+      ${answer.text ? `<p class="answer"><strong>Provider:</strong> ${escapeHtml(answer.text)}</p>` : ""}
+      ${note ? `<p class="answer-note">${escapeHtml(note)}</p>` : ""}
+      ${answer.thinking ? `<details class="thinking"><summary>The model's thinking</summary><p>${escapeHtml(answer.thinking)}</p></details>` : ""}
       <p class="meta">${m ? `${m.inputTokens} tokens in, ${m.outputTokens} out · this call ${m.budget.cost} ${escapeHtml(m.currency)} · used ${m.budget.cumulativeCost} of the ${m.budget.reserved} slice` : ""}
       ${check.ok ? `<span class="badge ok">Receipt verified</span>` : `<span class="badge error">Receipt not verified: ${escapeHtml(check.reason)}</span>`}</p>`;
-    $("log").prepend(turn);
     $<HTMLTextAreaElement>("prompt").value = "";
   } catch (error) {
+    // The question stays in the box to send again; the failed turn is not kept as if it were answered.
+    turn.remove();
     say("chat-note", friendlyChainError(error), "error");
   } finally {
     busy(button, false);

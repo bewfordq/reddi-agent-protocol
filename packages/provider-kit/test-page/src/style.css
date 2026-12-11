@@ -63,4 +63,8 @@ dd { margin: 0; }
 .turn { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
 .turn .answer { white-space: pre-wrap; }
 .turn .meta { color: var(--ink-muted); font-size: 0.85rem; }
+.turn .waiting { color: var(--ink-muted); font-style: italic; }
+.turn .answer-note { border-left: 4px solid var(--amber); background: var(--well); border-radius: 10px; padding: 8px 12px; }
+.turn .thinking { color: var(--ink-muted); font-size: 0.9rem; }
+.turn .thinking p { white-space: pre-wrap; }
 footer { margin-top: 24px; }

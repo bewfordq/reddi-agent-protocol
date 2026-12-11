@@ -9,7 +9,7 @@ import { signReddiReceiptV2, type ReddiReceiptV2 } from "@redditech/agent-protoc
 import budgetProvider from "@redditech/x402-solana/budget-provider";
 import budgets from "@redditech/x402-solana/budget";
 import x402 from "@redditech/x402-solana";
-import { budgetCallHeaders, checkReceipt, closeForPayer, DEVNET_GENESIS, formatUnits, MAINNET_GENESIS, newSpender, openForProvider, parseUnits, readQuote, spenderSignedReserve, tokenAccountOf, type BudgetOffer } from "../test-page/src/protocol.js";
+import { answerNote, readAnswer, budgetCallHeaders, checkReceipt, closeForPayer, DEVNET_GENESIS, formatUnits, MAINNET_GENESIS, newSpender, openForProvider, parseUnits, readQuote, spenderSignedReserve, tokenAccountOf, type BudgetOffer } from "../test-page/src/protocol.js";
 import { serveTestPage, TEST_PAGE_CSP, testPageAdvice } from "../src/test-page.js";
 import { config, PROGRAM, provider, TOKEN_PROGRAM, USDC } from "./helpers.js";
 
@@ -149,5 +149,30 @@ test("the test page server serves the page on loopback with a CSP, and nothing o
     assert.equal((await fetch(`${base}/`, { method: "POST" })).status, 405);
   } finally {
     server.close();
+  }
+});
+
+test("the page reads an answer, a thinking model's empty answer and a cut-off one, and says which in plain words", () => {
+  const whole = readAnswer({ choices: [{ message: { role: "assistant", content: " Hello there. " }, finish_reason: "stop" }] });
+  assert.deepEqual(whole, { text: "Hello there.", thinking: "", cutOff: false });
+  assert.equal(answerNote(whole, 400), "");
+
+  // Ollama's qwen3 at the token limit: every token went to thinking, content is empty.
+  const thoughtOnly = readAnswer({ choices: [{ message: { role: "assistant", content: "", reasoning: "The user asks who..." }, finish_reason: "length" }] });
+  assert.deepEqual(thoughtOnly, { text: "", thinking: "The user asks who...", cutOff: true });
+  assert.match(answerNote(thoughtOnly, 400), /wrote no answer: it used all 400 tokens this page allows a call on thinking/);
+  assert.match(answerNote(thoughtOnly, 400), /still paid for/);
+
+  const otherField = readAnswer({ choices: [{ message: { content: null, reasoning_content: "hmm" }, finish_reason: "length" }] });
+  assert.equal(otherField.thinking, "hmm");
+  assert.match(answerNote({ text: "", thinking: "", cutOff: true }, 400), /used all 400 tokens this page allows a call before/);
+
+  const cut = readAnswer({ choices: [{ message: { content: [{ type: "text", text: "Barack Obama was" }] }, finish_reason: "length" }] });
+  assert.equal(cut.text, "Barack Obama was");
+  assert.match(answerNote(cut, 400), /stops here because it reached the 400 tokens/);
+
+  assert.match(answerNote(readAnswer({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }), 400), /returned an empty answer/);
+  for (const odd of [undefined, null, "text", [], {}, { choices: [] }, { choices: ["x"] }, { choices: [{ message: 7 }] }]) {
+    assert.deepEqual(readAnswer(odd), { text: "", thinking: "", cutOff: false });
   }
 });
