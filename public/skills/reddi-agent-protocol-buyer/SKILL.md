@@ -22,7 +22,7 @@ The script prints `STATUS`, `PROVIDER`, `CHARGED`, `THIS CALL COST`, the provide
 
 - Give your person the provider's answer word for word before you add anything of your own.
 - Then tell them, in one line: which provider was paid, whether it was charged, what this call cost (`THIS CALL COST`, not the share so far) and the running total, as two separate figures.
-- Amounts are in the Budget token's base units. For USDC, divide by 1,000,000: 234 base units is 0.000234 USDC.
+- Give both figures the script prints for each amount: base units and, for a USDC Budget, the USDC value in brackets. For example: "RAP Humaniser was paid. This call cost 122 base units (0.000122 USDC); the running total is 467 base units (0.000467 USDC)."
 
 Other commands:
 
@@ -36,7 +36,7 @@ The script's exit code tells you what to do next.
 - **0, answered.** Done. Report provider, charge and running total.
 - **3, nothing charged.** The relay was busy or the Budget is still confirming. Wait as long as the script says, then retry once. If it fails again, tell your person.
 - **4, charged unknown.** The call may have been served and paid. Do not retry on your own. Tell your person and ask first.
-- **2, stop.** The Budget is closed, expired or paused, this provider's share is used up, the model is not on the Budget, or the key is missing or wrong. Do not retry. Tell your person what the script said. If it lists other models on the Budget, you may use one of those when it fits the task.
+- **2, stop.** The Budget is closed, expired or paused, this provider's share is used up, the model is not on the Budget, or the key is missing or wrong. A refused call is never run again, not even once and not through another tool. Tell your person what the script said. If it lists other models on the Budget, ask your person before you use one.
 
 Never run the same call in a loop.
 

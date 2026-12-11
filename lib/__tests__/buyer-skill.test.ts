@@ -100,7 +100,7 @@ describe("rap-call", () => {
     expect(a.out).toMatch(/RECEIPT: x-reddi-provider-receipt saved/);
     expect(lastAuth).toBe(`Bearer ${KEY}`);
     const b = await run(["call", "rap-humaniser", "again"], { RAP_CONFIG_DIR: dir });
-    expect(a.out).toMatch(/THIS CALL COST \(base units\): 1500/);
+    expect(a.out).toMatch(/THIS CALL COST \(base units\): 1500 \(0\.0015 if this Budget is in USDC\)/);
     expect(b.out).toMatch(/THIS CALL COST \(base units\): 1500/);
     expect(b.out).toMatch(/THIS PROVIDER'S SHARE SO FAR \(base units\): 3000/);
     expect(b.out).toMatch(/RUNNING TOTAL FOR THIS BUDGET \(base units, all providers\): 3000/);

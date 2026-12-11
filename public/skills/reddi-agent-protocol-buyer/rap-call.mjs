@@ -119,6 +119,14 @@ function totals(entries) {
   return { totalBaseUnits: total.toString(), perProvider, paidCalls: entries.filter((e) => e.charged === "true").length };
 }
 
+/** Base units with the USDC reading beside them (6 decimals), e.g. "122 (0.000122 if this Budget is in USDC)". */
+function amount(units) {
+  if (units == null || !/^\d+$/.test(String(units))) return null;
+  const padded = String(units).padStart(7, "0");
+  const usdc = `${padded.slice(0, -6)}.${padded.slice(-6)}`.replace(/0+$/, "").replace(/\.$/, "");
+  return `${units} (${usdc} if this Budget is in USDC)`;
+}
+
 function stop(code, lines) {
   for (const l of lines) console.log(l);
   process.exit(code);
@@ -195,9 +203,9 @@ async function call(model, rest, key, network) {
       "STATUS: answered",
       `PROVIDER: ${provider ?? "unknown"}`,
       `CHARGED: ${charged}`,
-      `THIS CALL COST (base units): ${thisCall ?? "not known (report the running total instead)"}`,
-      `THIS PROVIDER'S SHARE SO FAR (base units): ${entry.sliceCost ?? "not reported"}`,
-      `RUNNING TOTAL FOR THIS BUDGET (base units, all providers): ${t.totalBaseUnits}`,
+      `THIS CALL COST (base units): ${amount(thisCall) ?? "not known (report the running total instead)"}`,
+      `THIS PROVIDER'S SHARE SO FAR (base units): ${amount(entry.sliceCost) ?? "not reported"}`,
+      `RUNNING TOTAL FOR THIS BUDGET (base units, all providers): ${amount(t.totalBaseUnits)}`,
       `RECEIPT: ${receipt ? `${receipt.header} saved to ${ledgerPath(network)}` : "none returned"}`,
       "ANSWER:",
       scrub(answer, key),
@@ -216,8 +224,8 @@ async function call(model, rest, key, network) {
     const wait = h("retry-after") || "30";
     stop(3, [...head, `Nothing was charged. Wait ${wait} seconds, then retry once. If it fails again, tell your person.`]);
   }
-  if (code === "provider_not_in_budget") stop(2, [...head, "Use one of the models the message lists. If none fits the task, tell your person."]);
-  if (code === "budget_share_used" || code === "budget_share_too_small" || code === "provider_not_reserving") stop(2, [...head, "This provider can take no more. Use another model on this Budget, or tell your person."]);
+  if (code === "provider_not_in_budget") stop(2, [...head, "Do not run this call again. Nothing was charged. If one of the models the message lists fits the task, ask your person before using it; otherwise tell your person."]);
+  if (code === "budget_share_used" || code === "budget_share_too_small" || code === "provider_not_reserving") stop(2, [...head, "Do not run this call again. This provider can take no more. Tell your person; they may pick another model on this Budget."]);
   if (code === "budget_key_required" || code === "budget_key_invalid") stop(2, [...head, `The key is missing or not valid on ${network}. Tell your person to run the installer again (it asks for the key and the network). Never ask them to paste the key into chat.`]);
   stop(2, [...head, "Stop and tell your person. Do not retry in a loop."]);
 }
