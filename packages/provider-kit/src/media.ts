@@ -117,7 +117,7 @@ export function mediaMetadata(media: MediaConfig): Record<string, unknown> {
       kind: media.kind,
       prompt: `text, up to ${media.limits.maxPromptChars} characters`,
       ...(media.kind === "speech" && a.type === "openai-speech" ? { voice: a.voices } : {}),
-      ...(media.kind === "image" ? { count: `1 to ${media.limits.maxCount}`, ...(a.type === "openai-images" ? { size: a.sizes } : {}) } : {}),
+      ...(media.kind === "image" ? { count: `1 to ${media.limits.maxCount}`, ...((a.type === "openai-images" || a.type === "comfyui") && a.sizes.length > 0 ? { size: a.sizes } : {}) } : {}),
       ...(media.kind === "video" ? { seconds: `1 to ${media.limits.maxSeconds}` } : {}),
     },
     // What `max_tokens` must cover when a job starts. `maxUnits` always does.
@@ -282,7 +282,8 @@ export function createMediaDesk(options: MediaDeskOptions): MediaDesk {
     if (media.kind === "image") {
       const count = j.count === undefined ? 1 : j.count;
       if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 || count > limits.maxCount) throw bad(`job.count must be a whole number from 1 to ${limits.maxCount}.`);
-      const sizes = media.adapter.type === "openai-images" ? media.adapter.sizes : undefined;
+      const sizes = media.adapter.type === "openai-images" || media.adapter.type === "comfyui" ? media.adapter.sizes : undefined;
+      if (j.size !== undefined && sizes && sizes.length === 0) throw bad("This provider makes one size: leave job.size out.");
       if (j.size !== undefined && (typeof j.size !== "string" || (sizes ? !sizes.includes(j.size) : !/^[1-9]\d{1,3}x[1-9]\d{1,3}$/.test(j.size)))) throw bad(sizes ? `job.size must be one of ${sizes.join(", ")}.` : "job.size must be a size such as 512x512.");
       return { job: { kind: "image", prompt, count, ...(typeof j.size === "string" ? { size: j.size } : {}) }, worstUnits: count };
     }
@@ -454,6 +455,14 @@ export function createMediaDesk(options: MediaDeskOptions): MediaDesk {
   }
 
   const upstream: Upstream = {
+    light(messages) {
+      try {
+        const action = instruction({ model: "", messages, max_tokens: 0 }).action;
+        return action === "status" || action === "collect";
+      } catch {
+        return false;
+      }
+    },
     async createChatCompletion(request) {
       sweep();
       const body = instruction(request);

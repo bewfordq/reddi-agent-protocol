@@ -15,6 +15,7 @@ export type MediaAdapterConfig =
   /** Makes a short tone, a plain image or a one-second clip without a model. Devnet only. */
   | { type: "mock" }
   /** A server with OpenAI's `POST /audio/speech`, such as a local Kokoro server. */
+  | { type: "comfyui"; baseUrl: string; workflow: Record<string, unknown>; inputs: ComfyInputs; fps?: number; sizes: string[]; outputNode?: string; pollMs: number }
   | { type: "openai-speech"; baseUrl: string; model: string; voices: string[]; format: "wav" | "flac"; apiKey?: string; apiKeyEnv: string }
   /** A server with OpenAI's `POST /images/generations` that answers with base64 images. */
   | { type: "openai-images"; baseUrl: string; model: string; sizes: string[]; sendResponseFormat: boolean; apiKey?: string; apiKeyEnv: string };
@@ -58,6 +59,23 @@ export interface MediaConfig {
   /** The most output tokens (milliseconds or images) one job can be billed. */
   maxUnits: number;
 }
+
+/** One input of one node in a ComfyUI workflow, written "<node id>.<input name>" in the config. */
+export interface ComfyNodeInput {
+  node: string;
+  input: string;
+}
+export interface ComfyInputs {
+  prompt: ComfyNodeInput;
+  seed?: ComfyNodeInput;
+  count?: ComfyNodeInput;
+  width?: ComfyNodeInput;
+  height?: ComfyNodeInput;
+  frames?: ComfyNodeInput;
+}
+const COMFY_INPUT_NAMES = ["prompt", "seed", "count", "width", "height", "frames"] as const;
+/** The workflow file is read whole and sent with every job. */
+const MAX_WORKFLOW_BYTES = 1024 * 1024;
 
 export const DEFAULT_MEDIA_DIR = ".rap-provider/media";
 const MB = 1024 * 1024;
@@ -194,7 +212,50 @@ export function parseMediaConfig(raw: unknown, context: MediaParseContext, error
       const sizes = a.sizes === undefined ? ["1024x1024"] : strings("media.adapter.sizes", a.sizes, /^[1-9]\d{1,4}x[1-9]\d{1,4}$/);
       if (a.sendResponseFormat !== undefined && typeof a.sendResponseFormat !== "boolean") errors.push("media.adapter.sendResponseFormat: must be true or false");
       adapter = { type, baseUrl, model, sizes, sendResponseFormat: a.sendResponseFormat !== false, ...(apiKey ? { apiKey } : {}), apiKeyEnv };
-    } else errors.push('media.adapter.type: must be "openai-speech", "openai-images" or "mock"');
+    } else if (type === "comfyui") {
+      known("media.adapter", a, ["type", "baseUrl", "workflow", "workflowFile", "inputs", "fps", "sizes", "outputNode", "pollSeconds"]);
+      if (kind === "speech") errors.push('media.adapter: "comfyui" makes images and video only');
+      if (!context.isServiceUrl(baseUrl)) errors.push('media.adapter.baseUrl: must be your ComfyUI address, such as "http://127.0.0.1:8188"');
+      // The CLI reads workflowFile and passes its JSON as `workflow`; a library caller passes `workflow` itself.
+      const workflow = a.workflow;
+      const nodes = isRecord(workflow) ? Object.entries(workflow) : [];
+      if (!isRecord(workflow) || nodes.length === 0 || nodes.some(([, node]) => !isRecord(node) || typeof node.class_type !== "string" || !isRecord(node.inputs))) {
+        errors.push('media.adapter.workflowFile: must name a ComfyUI workflow saved in API format ("Export (API)"), a file next to the config');
+      } else if (JSON.stringify(workflow).length > MAX_WORKFLOW_BYTES) errors.push("media.adapter.workflowFile: the workflow is over 1 MB");
+      const inputs: Partial<ComfyInputs> = {};
+      if (!isRecord(a.inputs)) errors.push('media.adapter.inputs: must name where job values go, such as { "prompt": "6.text", "seed": "3.seed" }');
+      else {
+        known("media.adapter.inputs", a.inputs, COMFY_INPUT_NAMES);
+        for (const name of COMFY_INPUT_NAMES) {
+          const spot: unknown = (a.inputs as Record<string, unknown>)[name];
+          if (spot === undefined) continue;
+          const at: number = typeof spot === "string" ? spot.indexOf(".") : -1;
+          const node = at > 0 ? (spot as string).slice(0, at) : "";
+          const input = at > 0 ? (spot as string).slice(at + 1) : "";
+          const target = isRecord(workflow) && isRecord(workflow[node]) && isRecord((workflow[node] as Record<string, unknown>).inputs) ? ((workflow[node] as Record<string, unknown>).inputs as Record<string, unknown>) : undefined;
+          if (!node || !input) errors.push(`media.adapter.inputs.${name}: must be "<node id>.<input name>", such as "6.text"`);
+          else if (!target || !Object.hasOwn(target, input)) errors.push(`media.adapter.inputs.${name}: the workflow has no node "${node}" with an input "${input}"`);
+          // A link to another node's output: writing over it would rewire the workflow.
+          else if (Array.isArray(target[input]) || isRecord(target[input])) errors.push(`media.adapter.inputs.${name}: "${spot as string}" is wired to another node; name an input that holds a plain value`);
+          else inputs[name] = { node, input };
+        }
+        if (a.inputs.prompt === undefined) errors.push('media.adapter.inputs.prompt: required, the node input that takes the buyer\'s prompt, such as "6.text"');
+      }
+      const sizes = a.sizes === undefined ? [] : strings("media.adapter.sizes", a.sizes, /^[1-9]\d{1,3}x[1-9]\d{1,3}$/);
+      if (sizes.length > 0 && (!inputs.width || !inputs.height) && isRecord(a.inputs)) errors.push("media.adapter.sizes: needs inputs.width and inputs.height, or leave sizes out to sell the workflow's own size");
+      if (kind === "image" && !inputs.count && limits.maxCount !== 1 && isRecord(a.inputs)) errors.push('media.limits.maxCount: set it to 1, or name the batch size input in media.adapter.inputs.count (such as "5.batch_size")');
+      let fps: number | undefined;
+      if (kind === "video") {
+        fps = Number(a.fps);
+        if (!Number.isSafeInteger(fps) || fps < 1 || fps > 120) errors.push("media.adapter.fps: required for video, the frames a second your workflow renders (1 to 120)");
+        if (!inputs.frames && isRecord(a.inputs)) errors.push('media.adapter.inputs.frames: required for video, the node input that takes the frame count, such as "40.length"');
+      } else if (a.fps !== undefined) errors.push("media.adapter.fps: only for video");
+      const outputNode = a.outputNode === undefined ? undefined : text(a.outputNode);
+      if (outputNode !== undefined && !(isRecord(workflow) && isRecord(workflow[outputNode]))) errors.push("media.adapter.outputNode: must be the id of a node in the workflow");
+      const pollSeconds = a.pollSeconds === undefined ? 1 : Number(a.pollSeconds);
+      if (!(pollSeconds >= 0.2 && pollSeconds <= 30)) errors.push("media.adapter.pollSeconds: must be from 0.2 to 30");
+      if (isRecord(workflow) && inputs.prompt) adapter = { type, baseUrl, workflow, inputs: inputs as ComfyInputs, ...(fps !== undefined ? { fps } : {}), sizes, ...(outputNode !== undefined ? { outputNode } : {}), pollMs: Math.round(pollSeconds * 1_000) };
+    } else errors.push('media.adapter.type: must be "openai-speech", "openai-images", "comfyui" or "mock"');
   }
 
   if (errors.length > before || !adapter) return undefined;

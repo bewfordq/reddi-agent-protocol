@@ -135,6 +135,18 @@ function loadConfig(args: string[], io: CliIo): ProviderConfig | undefined {
       return undefined;
     }
   }
+  // A ComfyUI media provider keeps its workflow in a file next to the config.
+  const comfy = (raw as { media?: { adapter?: { workflowFile?: unknown } } } | null)?.media?.adapter;
+  if (comfy && typeof comfy === "object" && typeof comfy.workflowFile === "string" && comfy.workflowFile.trim()) {
+    try {
+      const { workflowFile, ...rest } = comfy as { workflowFile: string };
+      const workflow: unknown = JSON.parse(readFileSync(resolve(dirname(path), workflowFile.trim()), "utf8"));
+      raw = { ...(raw as object), media: { ...(raw as { media: object }).media, adapter: { ...rest, workflow } } };
+    } catch {
+      io.err(`media.adapter.workflowFile: ${comfy.workflowFile} could not be read as JSON. Export the workflow from ComfyUI with "Export (API)" and put it next to ${path}.`);
+      return undefined;
+    }
+  }
   const parsed = parseProviderConfig(raw, io.env);
   if (!parsed.ok) {
     io.err(`${path} has ${parsed.errors.length} problem${parsed.errors.length === 1 ? "" : "s"}:\n${parsed.errors.map((e) => `  ${e}`).join("\n")}`);

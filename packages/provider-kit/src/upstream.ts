@@ -36,6 +36,12 @@ export interface UpstreamRequest {
 export interface Upstream {
   /** Resolves with the upstream's JSON answer. Rejects when there is no usable answer. */
   createChatCompletion(request: UpstreamRequest): Promise<Record<string, unknown>>;
+  /**
+   * True for a call that does no model work (a media job's status or collect).
+   * Such a Budget call is not turned away by `capacity.busyCheck`: the GPU is
+   * busy with the very job the buyer is asking about.
+   */
+  light?(messages: UpstreamMessage[]): boolean;
 }
 
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;

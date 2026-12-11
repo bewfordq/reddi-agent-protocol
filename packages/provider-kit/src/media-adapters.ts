@@ -8,6 +8,7 @@
 import { deflateSync } from "node:zlib";
 import { UpstreamError } from "./upstream.js";
 import type { MediaAdapterConfig, MediaConfig } from "./media-config.js";
+import { createComfyUiAdapter } from "./media-comfyui.js";
 
 /** A job after the kit's checks: only these fields ever reach an adapter. */
 export type CheckedJob =
@@ -176,5 +177,6 @@ export function mediaAdapterFor(config: MediaConfig): MediaAdapter {
   const a = config.adapter;
   if (a.type === "openai-speech") return createOpenAiSpeechAdapter(a);
   if (a.type === "openai-images") return createOpenAiImagesAdapter(a);
+  if (a.type === "comfyui") return createComfyUiAdapter(a);
   return createMockMediaAdapter();
 }

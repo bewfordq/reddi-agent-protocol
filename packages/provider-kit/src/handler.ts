@@ -529,9 +529,10 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
   };
   const capacity = {
     /** Before a quote or a lock: a free slot, a free GPU, and room in the rate limits. Takes nothing. */
-    check: async (at: number): Promise<CapacityCheck> => {
+    check: async (at: number, light = false): Promise<CapacityCheck> => {
       if (gate.full) return concurrentBusy;
-      const gpu = await gpuFree(at);
+      // A call that does no model work (`Upstream.light`) does not need the GPU.
+      const gpu = light ? ({ ok: true } as const) : await gpuFree(at);
       if (!gpu.ok) return gpu;
       return limits.check(at).catch(() => unknownCapacity);
     },
@@ -796,7 +797,7 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
    */
   async function budgetPaidCall(c: { request: Request; requestText: string; upstreamMessages: UpstreamMessage[]; temperature?: number; worstCase: TokenCounts; minimum: bigint }): Promise<Response> {
     const desk = budgetDesk!;
-    const free = await capacity.check(nowMs());
+    const free = await capacity.check(nowMs(), deps.upstream.light?.(c.upstreamMessages) === true);
     if (!free.ok) return busy(free, `Nothing was charged; send the same call again in ${free.retryAfterSeconds} seconds.`);
     // One lease per budget, whatever the call number or however the header is encoded, so two calls of one budget never run at once.
     const named = readBudgetPaymentHeader(c.request.headers.get(BUDGET_PAYMENT_HEADER) ?? undefined);

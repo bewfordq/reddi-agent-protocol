@@ -12,6 +12,7 @@ import { budgetRequestHeaders } from "@redditech/x402-solana/budget-provider";
 import { verifyReddiReceiptV2, type SignedReddiReceiptV2 } from "@redditech/agent-protocol/receipt-v2";
 import { providerAdl } from "../src/adl.js";
 import { MemoryBudgetSliceStore } from "../src/budgets.js";
+import type { BusyProbe } from "../src/busy.js";
 import { parseProviderConfig } from "../src/config.js";
 import { runDoctor } from "../src/doctor.js";
 import { createProviderHandler, PROVIDER_RECEIPT_HEADER, providerMetadata } from "../src/handler.js";
@@ -515,7 +516,7 @@ const signer = (k: Keypair) => (message: Uint8Array) => new Uint8Array(edSign(nu
 const disc = (name: string) => createHash("sha256").update(name).digest().subarray(0, 8);
 const CREATED = CURRENT_SLOT - 1_000n;
 
-function budgetSetup(kind: Kind, reserved = 1_000_000n) {
+function budgetSetup(kind: Kind, reserved = 1_000_000n, busyProbe?: BusyProbe) {
   const payer = Keypair.generate().publicKey;
   const spender = Keypair.generate();
   const budgetKey = Keypair.generate().publicKey;
@@ -544,7 +545,7 @@ function budgetSetup(kind: Kind, reserved = 1_000_000n) {
   const cfg = config({ ...(mediaFile(kind) as Record<string, unknown>), budgets: { enabled: true } } as never);
   const desk = createMediaDesk({ media: cfg.media!, publicUrl: cfg.publicUrl });
   const store = new MemoryBudgetSliceStore();
-  const handler = createProviderHandler(cfg, { chain, upstream: desk.upstream, media: desk, replayStore: new MemoryNonceReplayStore(), budgetSlices: store, signMessage: (m) => edSign(null, m, pkcs8(provider)), now: () => new Date("2026-12-05T00:00:00.000Z") });
+  const handler = createProviderHandler(cfg, { chain, upstream: desk.upstream, media: desk, replayStore: new MemoryNonceReplayStore(), budgetSlices: store, ...(busyProbe ? { busyProbe } : {}), signMessage: (m) => edSign(null, m, pkcs8(provider)), now: () => new Date("2026-12-05T00:00:00.000Z") });
   let sequence = 0;
   /** One Budget-paid call carrying a media instruction. A served call takes the next number; a refused one does not. */
   const call = async (instruction: Record<string, unknown>, maxTokens = 7_000) => {
@@ -703,4 +704,28 @@ test("a page listed in cors.allowOrigins may fetch a result file in parts and re
   assert.match(listed.headers.get("access-control-expose-headers")!, /content-range/);
   const other = await handler(new Request("http://localhost:8787/v1/media/t_x/out-1.wav?exp=1&sig=x", { headers: { origin: "https://elsewhere.example" } }));
   assert.equal(other.headers.get("access-control-allow-origin"), null);
+});
+
+test("while the GPU is busy a new job is turned away, but status and collect of a job still answer", async () => {
+  let busy = false;
+  const { call, desk } = budgetSetup("speech", 1_000_000n, { check: async () => (busy ? { busy: true, detail: "test" } : { busy: false }) });
+  const started = await call({ action: "start", job: SPEECH });
+  assert.equal(started.status, 200, await started.clone().text());
+  const task = (await answerOf(started)).content!.task as string;
+  await desk.idle();
+  // The provider's own job, or its other work, holds the GPU.
+  busy = true;
+  const second = await call({ action: "start", job: SPEECH });
+  assert.equal(second.status, 503);
+  assert.equal((await answerOf(second)).body.error!.code, "provider_busy");
+  const run = await call({ action: "run", job: SPEECH });
+  assert.equal(run.status, 503);
+  const status = await call({ action: "status", task }, 1);
+  assert.equal(status.status, 200, await status.clone().text());
+  assert.equal((await answerOf(status)).content!.status, "ready");
+  const collected = await call({ action: "collect", task });
+  assert.equal(collected.status, 200);
+  assert.equal((await answerOf(collected)).content!.billed.units, 3_733);
+  // Not a JSON instruction: treated as work, so the busy check applies.
+  assert.equal(desk.upstream.light!([{ role: "user", content: "status please" }]), false);
 });

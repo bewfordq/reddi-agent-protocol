@@ -283,6 +283,20 @@ async function mediaChecks(config: ProviderConfig, input: DoctorInput, fetchImpl
     checks.push({ name: "Media results", status: "fail", detail: `${media.results.dir} cannot be used to keep results`, fix: "Set media.results.dir to a folder this process can write, on a disk with room for the results." });
     return checks;
   }
+  if (media.adapter.type === "comfyui") {
+    // No test job here: it would take the GPU, perhaps from the provider's own renders.
+    let queue: { queue_running?: unknown; queue_pending?: unknown } | undefined;
+    try {
+      const response = await fetchImpl(`${media.adapter.baseUrl}/queue`, { method: "GET", signal: AbortSignal.timeout(5_000) });
+      if (response.status === 200) queue = (await response.json?.()) as typeof queue;
+    } catch {
+      // Said below.
+    }
+    const count = (value: unknown) => (Array.isArray(value) ? value.length : 0);
+    if (!queue || typeof queue !== "object") checks.push({ name: "Media model", status: "fail", detail: "ComfyUI did not answer at media.adapter.baseUrl", fix: "Start ComfyUI and check media.adapter.baseUrl (its address and port, such as http://127.0.0.1:8188)." });
+    else checks.push({ name: "Media model", status: "pass", detail: `ComfyUI answers (${count(queue.queue_running)} running, ${count(queue.queue_pending)} waiting). No test job was run, because it would use your GPU: try one paid job on devnet before you list` });
+    return checks;
+  }
   const tried = await desk.tryJob();
   if (!tried.ok) {
     checks.push({ name: "Media test job", status: "fail", detail: tried.detail, fix: media.adapter.type === "mock" ? "Report this: the mock adapter should always work." : `Check media.adapter.baseUrl and that the model server is running${media.adapter.apiKeyEnv ? `, and ${media.adapter.apiKeyEnv} if it needs a key` : ""}.` });

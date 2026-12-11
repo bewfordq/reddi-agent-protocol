@@ -131,9 +131,34 @@ writes a config with a `media` section and a mock model, so you can try the whol
 ```
 
 - `kind` is `speech`, `image` or `video`. One provider sells one kind; run a second provider for a second kind.
-- `adapter` is the model the kit calls. `openai-speech` posts to `<baseUrl>/audio/speech` (Kokoro-FastAPI, LocalAI, a hosted speech API). `openai-images` posts to `<baseUrl>/images/generations` and takes the image inline only (`b64_json`); an answer that carries a link instead is refused, so the kit never fetches an address a model server names. `mock` makes a tone, a flat image or a one-second clip, and is refused on mainnet. A hosted API's key is read from the environment variable `apiKeyEnv` names (default `MEDIA_API_KEY`), never from the config. ComfyUI, for images and video on your own GPU, comes in a later release.
+- `adapter` is the model the kit calls. `openai-speech` posts to `<baseUrl>/audio/speech` (Kokoro-FastAPI, LocalAI, a hosted speech API). `openai-images` posts to `<baseUrl>/images/generations` and takes the image inline only (`b64_json`); an answer that carries a link instead is refused, so the kit never fetches an address a model server names. `mock` makes a tone, a flat image or a one-second clip, and is refused on mainnet. A hosted API's key is read from the environment variable `apiKeyEnv` names (default `MEDIA_API_KEY`), never from the config. `comfyui` runs a workflow of your own for images or video; see "ComfyUI" below.
 - `price.perSecond` (speech, video) or `price.perImage` replaces the two token prices. The kit states it in your ADL as an output unit: one output token is one millisecond, or one image.
 - A media provider has no `upstream`, no `systemPrompt` and no sessions, and the serverless build refuses a `media` config, since results live on a disk.
+
+### ComfyUI
+
+For images or video from a model on your own GPU, build the workflow in ComfyUI, check it makes what you want to sell, and save it with "Export (API)" next to `provider.json`. Then name which node inputs take the buyer's values, as `"<node id>.<input name>"`:
+
+```json
+"media": {
+  "kind": "video",
+  "adapter": {
+    "type": "comfyui",
+    "baseUrl": "http://127.0.0.1:8188",
+    "workflowFile": "workflow-api.json",
+    "inputs": { "prompt": "6.text", "seed": "3.seed", "frames": "40.length" },
+    "fps": 16
+  },
+  "limits": { "maxSeconds": 5, "jobTimeoutSeconds": 900 }
+}
+```
+
+- `inputs.prompt` is required. `seed` gets a fresh random number for each job. For images, `count` is the batch size input (without it set `limits.maxCount` to 1), and `width` and `height` with a `sizes` list (`["1024x1024", "768x1344"]`) let a buyer pick a size; without `sizes` every job is the workflow's own size. For video, `frames` and `fps` are required: a job of 5 seconds at 16 frames a second sets 81 frames.
+- The kit changes those inputs and nothing else. The buyer's prompt goes in as one text value; it cannot add a node, load a file or rewire the workflow. An input that is wired to another node cannot be named.
+- Results are the PNG, JPEG or WebP files (images) or the MP4 file (video) that the job's own save nodes wrote. Set `outputNode` to a save node's id when the workflow saves more than the result, such as previews. A video workflow must save MP4 (ComfyUI's Save Video node does).
+- The job waits in ComfyUI's queue behind your own work, so set `limits.jobTimeoutSeconds` to cover the wait (up to 3600, one hour; a one-call `run` still has about four minutes). A job past its time limit fails uncharged and is taken out of the queue; the kit interrupts ComfyUI only when the running job is its own, never your other renders.
+- Keep ComfyUI on this machine or your own network and never expose its port: only the kit should reach it. `rap-provider doctor` checks ComfyUI answers and reports its queue, but runs no test job, because that would use your GPU. Try one paid job on devnet before you list.
+- While your GPU is busy (`capacity.busyCheck`), new jobs are turned away before a buyer reserves anything, but status and collect of jobs already taken still answer.
 
 ### How a buyer runs a job
 

@@ -18,4 +18,5 @@ export * from "./budgets.js";
 export * from "./media-config.js";
 export * from "./media-measure.js";
 export * from "./media-adapters.js";
+export * from "./media-comfyui.js";
 export * from "./media.js";
