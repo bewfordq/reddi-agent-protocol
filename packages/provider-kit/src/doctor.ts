@@ -17,6 +17,7 @@ import { ADL_PATH, maxPerCall, providerAdlText } from "./adl.js";
 import { createBusyProbe, loadedOllamaModels, ollamaRoot } from "./busy.js";
 import type { Upstream } from "./upstream.js";
 import { publicAddressChecks, type ReachabilityDeps } from "./reachability.js";
+import { createMediaDesk, type MediaDesk } from "./media.js";
 
 export type CheckStatus = "pass" | "warn" | "fail";
 export interface DoctorCheck {
@@ -50,6 +51,8 @@ export interface DoctorInput {
   upstream?: Upstream;
   /** Milliseconds, for timing the cold-start check. */
   clock?: () => number;
+  /** For a media provider: the desk that runs the test job. Defaults to one over the configured adapter and results folder. */
+  mediaDesk?: Pick<MediaDesk, "tryJob">;
 }
 
 /** A cold call that takes this share of `upstream.timeoutMs` or more is too close to the limit. */
@@ -97,7 +100,10 @@ export async function runDoctor(input: DoctorInput): Promise<{ ok: boolean; chec
   const add = (check: DoctorCheck) => checks.push(check);
   const done = () => ({ ok: checks.every((c) => c.status !== "fail"), checks });
 
-  add({ name: "Configuration", status: "pass", detail: `${config.name}: ${config.model}, ${terms.price.inputPerMillion} in / ${terms.price.outputPerMillion} out ${terms.price.currency} per million tokens, at most ${terms.maxOutputTokens} output tokens a call` });
+  if (config.media) {
+    const perUnit = config.media.kind === "image" ? `${terms.price.outputPerMillion} ${terms.price.currency} per million images, at most ${config.media.limits.maxCount} a job` : `${terms.price.outputPerMillion} ${terms.price.currency} per million milliseconds, at most ${config.media.limits.maxSeconds} s a job`;
+    add({ name: "Configuration", status: "pass", detail: `${config.name}: ${config.media.kind} from ${config.model}, ${perUnit}` });
+  } else add({ name: "Configuration", status: "pass", detail: `${config.name}: ${config.model}, ${terms.price.inputPerMillion} in / ${terms.price.outputPerMillion} out ${terms.price.currency} per million tokens, at most ${terms.maxOutputTokens} output tokens a call` });
 
   const adl = providerAdlText(config).report;
   add(
@@ -209,7 +215,9 @@ export async function runDoctor(input: DoctorInput): Promise<{ ok: boolean; chec
     ? { name: "Signing key", status: "pass", detail: `the key file belongs to the configured wallet${keyNote}` }
     : { name: "Signing key", status: "fail", detail: `${input.key.message}${keyNote}`, fix: input.key.message.includes("wallet protect") ? "Make the key file private with the command above, then run doctor again." : "Point keypairPath (or RAP_PROVIDER_KEYPAIR_PATH) at the wallet's keypair file, or make a new wallet with rap-provider init --new-wallet --force." });
 
-  if (config.upstream.mock) {
+  if (config.media) {
+    for (const check of await mediaChecks(config, input, fetchImpl)) add(check);
+  } else if (config.upstream.mock) {
     add({ name: "Model", status: config.network === "solana-mainnet-beta" ? "fail" : "warn", detail: "mock answers are on, so buyers would pay for canned text", fix: "Set upstream.mock to false and upstream.baseUrl to your model before you list." });
   } else if (config.upstream.provider === "anthropic") {
     const model = config.upstream.model;
@@ -245,7 +253,7 @@ export async function runDoctor(input: DoctorInput): Promise<{ ok: boolean; chec
   }
 
   const u = config.upstream;
-  if (!u.mock && u.provider === "openai-compatible" && u.baseUrl && ownModelServer(u.baseUrl)) {
+  if (!config.media && !u.mock && u.provider === "openai-compatible" && u.baseUrl && ownModelServer(u.baseUrl)) {
     add(await coldStartCheck(config, input, fetchImpl));
   }
 
@@ -257,6 +265,44 @@ export async function runDoctor(input: DoctorInput): Promise<{ ok: boolean; chec
     : { name: "Payment memory", status: "fail", detail: `${replayDirectory} cannot be written`, fix: "Set replayFile to a path this process can write, on a disk that survives restarts." });
 
   return done();
+}
+
+/**
+ * A media provider: one small unpaid job through the adapter, measured the
+ * way a paid one is, and its signed link opened through the public address.
+ */
+async function mediaChecks(config: ProviderConfig, input: DoctorInput, fetchImpl: FetchLike): Promise<DoctorCheck[]> {
+  const media = config.media!;
+  const checks: DoctorCheck[] = [];
+  if (media.adapter.type === "mock") checks.push({ name: "Media model", status: "warn", detail: "the mock adapter is on, so buyers would pay for a test tone, a plain image or a one-second clip", fix: "Set media.adapter to your model server before you list." });
+  if (!config.budgets.enabled) checks.push({ name: "Media jobs", status: "warn", detail: 'Budgets are off, so buyers can only send one-call jobs ("run") paid by a lock; start, status and collect need a Budget', fix: 'Set budgets.enabled to true (and register) to take jobs that run longer than one call.' });
+  let desk: Pick<MediaDesk, "tryJob">;
+  try {
+    desk = input.mediaDesk ?? createMediaDesk({ media, publicUrl: config.publicUrl, inspectOnly: true });
+  } catch {
+    checks.push({ name: "Media results", status: "fail", detail: `${media.results.dir} cannot be used to keep results`, fix: "Set media.results.dir to a folder this process can write, on a disk with room for the results." });
+    return checks;
+  }
+  const tried = await desk.tryJob();
+  if (!tried.ok) {
+    checks.push({ name: "Media test job", status: "fail", detail: tried.detail, fix: media.adapter.type === "mock" ? "Report this: the mock adapter should always work." : `Check media.adapter.baseUrl and that the model server is running${media.adapter.apiKeyEnv ? `, and ${media.adapter.apiKeyEnv} if it needs a key` : ""}.` });
+    return checks;
+  }
+  try {
+    checks.push({ name: "Media test job", status: "pass", detail: `${tried.detail}; nothing was charged` });
+    let status: number | undefined;
+    try {
+      status = (await fetchImpl(tried.link, { method: "GET", signal: AbortSignal.timeout(10_000) })).status;
+    } catch {
+      // Not running, or not reachable: said below.
+    }
+    if (status === 200) checks.push({ name: "Media links", status: "pass", detail: "a signed link to the test file opens through the public address" });
+    else if (status === 403) checks.push({ name: "Media links", status: "fail", detail: "the running provider refused a link this folder signed", fix: "Run doctor from the folder the provider runs in, so both use the same media.results.dir." });
+    else checks.push({ name: "Media links", status: "warn", detail: status === undefined ? "the public address did not answer, so a signed link could not be tried" : `a signed link answered with status ${status} at the public address`, fix: "Start the provider (rap-provider start) and run doctor again; if it is running, check the public address reaches it." });
+  } finally {
+    tried.cleanup();
+  }
+  return checks;
 }
 
 /**

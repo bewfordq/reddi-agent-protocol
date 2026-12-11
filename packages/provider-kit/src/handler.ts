@@ -82,10 +82,11 @@ import type { ProviderChain } from "./chain.js";
 import { MemoryPendingSettleStore, type PendingCallSettle, type PendingSettleStore } from "./pending.js";
 import { isSolTerms, MAX_BODY_BYTES, type ProviderConfig, type ProviderTerms } from "./config.js";
 import { ADL_PATH, AGENT_REGISTRATION_PATH, budgetTerms, providerAdlText, providerAgentRegistration } from "./adl.js";
-import { UpstreamError, type Upstream, type UpstreamMessage, type UpstreamRequest } from "./upstream.js";
+import { UpstreamError, UpstreamRefusal, type Upstream, type UpstreamMessage, type UpstreamRequest } from "./upstream.js";
 import { BUSY_MESSAGES, Capacity, CONCURRENT_RETRY_SECONDS, ConcurrencyGate, GPU_BUSY_RETRY_SECONDS, type CapacityCheck } from "./capacity.js";
 import { createBusyProbe, type BusyProbe } from "./busy.js";
 import { MemoryHeldAnswerStore, MemoryLockLease, type HeldAnswerStore, type HeldCall, type LockLease } from "./state.js";
+import { MEDIA_PATH_PREFIX, mediaMetadata } from "./media.js";
 import { BUDGET_PAYMENT_HEADER, budgetLeaseKey, budgetSweepKey, createBudgetDesk, MemoryBudgetSliceStore, type BudgetSliceStore } from "./budgets.js";
 import { reservationAddress } from "@redditech/x402-solana/budget";
 import { decodePauseState, PAUSE_STATE_LEN, PAUSED_MESSAGE, pauseAddress } from "@redditech/x402-solana/pause";
@@ -200,6 +201,8 @@ export interface ProviderDeps {
   budgetCallPricingVoided?: (voided: { budget: string; createdSlot: string; requestId: string }) => Promise<void>;
   /** Called by the sweep once a budget slice is settled and gone; see `BudgetDeskDeps.onBudgetDone`. */
   onBudgetDone?: (done: { budget: string; createdSlot: string }) => Promise<void>;
+  /** For a media provider: serves result files to holders of a signed link (`./media`). Without it, `/v1/media/` is not a route. */
+  media?: { serveFile(request: Request): Promise<Response> };
   /** Ed25519 signature by the provider wallet, for receipts. */
   signMessage: (message: Uint8Array) => Uint8Array | Promise<Uint8Array>;
   now?: () => Date;
@@ -271,6 +274,8 @@ export function providerMetadata(config: ProviderConfig): Record<string, unknown
     },
     // Pooled Budget terms, as the ADL states them. Absent: this provider takes no Budgets.
     ...(budget ? { budgets: budget } : {}),
+    // How to run a media job here, for a provider that sells speech, images or video.
+    ...(config.media ? { media: mediaMetadata(config.media) } : {}),
   };
 }
 
@@ -572,8 +577,13 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     refuse(503, "provider_busy", `${BUSY_MESSAGES[v.reason]} ${message}`, { charged: false, busy: { reason: v.reason, retryAfterSeconds: v.retryAfterSeconds }, ...extra }, { "retry-after": String(v.retryAfterSeconds) });
   /** A 429 from the model means it is rate limited: stop offering calls for the cooldown. */
   const noteUpstreamFailure = async (error: unknown) => {
+    // The provider's own refusal is not the model failing: it never cools the provider down.
+    if (error instanceof UpstreamRefusal) return;
     if (error instanceof UpstreamError && error.status === 429) await capacity.coolDown(nowMs()).catch(() => undefined);
   };
+  /** The provider's own "no" to a request (`UpstreamRefusal`): its code and words go to the buyer, and nothing is charged. */
+  const refused = (error: UpstreamRefusal, charge: string, extra: Record<string, unknown> = {}): Response =>
+    refuse(error.status ?? 409, error.code, `${error.message} ${charge}`, { charged: false, ...extra }, error.retryAfterSeconds === undefined ? {} : { "retry-after": String(error.retryAfterSeconds) });
   const issuedAt = () => (deps.now?.() ?? new Date()).toISOString();
   const decimals = directPaymentCurrency(terms.price.currency)!.decimals;
   const readAccount = (address: PublicKey) => deps.chain.readAccount(address);
@@ -713,10 +723,11 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     }
     let upstream: Record<string, unknown>;
     try {
-      upstream = await callModel({ model: config.upstream.model, messages: c.upstreamMessages, ...(c.temperature === undefined ? {} : { temperature: c.temperature }), max_tokens: c.worstCase.outputTokens });
+      upstream = await callModel({ model: config.upstream.model, messages: c.upstreamMessages, ...(c.temperature === undefined ? {} : { temperature: c.temperature }), max_tokens: c.worstCase.outputTokens, caller: { payment: "session", account: escrow, createdSlot: lock.createdSlot.toString(), payer: lock.payer.toBase58() } });
     } catch (error) {
       await noteUpstreamFailure(error);
       ledger.release(reservation);
+      if (error instanceof UpstreamRefusal) return refused(error, `Nothing was charged for this call; the session stays open and call ${c.sequence} can be sent again.`, { escrow });
       log({ event: "upstream_failed", requestId, escrow, sequence: c.sequence, detail: error instanceof Error ? error.message : "unknown" });
       return refuse(502, "model_unavailable", `The model did not answer. Nothing was charged for this call; the session stays open and call ${c.sequence} can be sent again.`, { charged: false, escrow });
     }
@@ -826,9 +837,10 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
       if (!taken.ok) return busy(taken, `Nothing was charged; call ${sequence} can be sent again in ${taken.retryAfterSeconds} seconds.`);
       let upstream: Record<string, unknown>;
       try {
-        upstream = await callModel({ model: config.upstream.model, messages: c.upstreamMessages, ...(c.temperature === undefined ? {} : { temperature: c.temperature }), max_tokens: c.worstCase.outputTokens });
+        upstream = await callModel({ model: config.upstream.model, messages: c.upstreamMessages, ...(c.temperature === undefined ? {} : { temperature: c.temperature }), max_tokens: c.worstCase.outputTokens, caller: { payment: "budget", account: slice.budget, createdSlot: budget.createdSlot.toString(), payer: budget.payer.toBase58() } });
       } catch (error) {
         await noteUpstreamFailure(error);
+        if (error instanceof UpstreamRefusal) return refused(error, `Nothing was charged; call ${sequence} can be sent again.`);
         log({ event: "upstream_failed", requestId, budget: slice.budget, sequence, detail: error instanceof Error ? error.message : "unknown" });
         return refuse(502, "model_unavailable", `The model did not answer. Nothing was charged; call ${sequence} can be sent again.`, { charged: false });
       }
@@ -1298,11 +1310,15 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
 
     let upstream: Record<string, unknown>;
     try {
-      upstream = await callModel({ model: config.upstream.model, messages: upstreamMessages, ...(temperature === undefined ? {} : { temperature }), max_tokens: outputTokens });
+      upstream = await callModel({ model: config.upstream.model, messages: upstreamMessages, ...(temperature === undefined ? {} : { temperature }), max_tokens: outputTokens, caller: { payment: "lock", account: escrow, createdSlot: lock.createdSlot.toString(), payer: lock.payer.toBase58() } });
     } catch (error) {
       await noteUpstreamFailure(error);
       // No work was delivered, so the provider gives the whole lock back.
       const declineSignature = await giveBack();
+      if (error instanceof UpstreamRefusal) {
+        log({ event: "request_refused", requestId, escrow, code: error.code, declined: declineSignature !== undefined });
+        return refused(error, declineSignature ? "Nothing was charged and your lock was refunded in full." : `Nothing was charged; your maximum stays locked in escrow ${escrow} and you can refund it once its refund window opens.`, { escrow, ...(declineSignature ? { refundSignature: declineSignature } : {}) });
+      }
       log({ event: "upstream_failed", requestId, escrow, declined: declineSignature !== undefined, detail: error instanceof Error ? error.message : "unknown" });
       return refuse(502, "model_unavailable", declineSignature
         ? "The model did not answer. Nothing was charged and your lock was refunded in full."
@@ -1540,6 +1556,14 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     if (request.method === "GET" && url.pathname === AGENT_REGISTRATION_PATH) {
       if (!agentRegistration.ok) return refuse(404, "no_agent_registration", `This provider has no Solana Agent Registry file: ${agentRegistration.problems.join("; ")}`);
       return new Response(`${JSON.stringify(agentRegistration.file, null, 2)}\n`, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" } });
+    }
+    if (deps.media && (request.method === "GET" || request.method === "HEAD") && url.pathname.startsWith(MEDIA_PATH_PREFIX)) {
+      try {
+        return await deps.media.serveFile(request);
+      } catch {
+        log({ event: "unexpected_error" });
+        return refuse(500, "internal_error", "The provider hit an unexpected error.");
+      }
     }
     if (request.method === "POST" && url.pathname === "/v1/chat/completions") {
       try {

@@ -657,3 +657,28 @@ test("a web-searching provider's quote and least lock count its searches' result
   const plain = ((await (await setup().call()).json()) as { metered: { minimumLockBaseUnits: string } }).metered;
   assert.equal(plain.minimumLockBaseUnits, "8724");
 });
+
+test("the handler tells the upstream which lock pays, and a provider's own refusal reaches the buyer with the lock given back", async () => {
+  const seen: unknown[] = [];
+  const telling: Upstream = { async createChatCompletion(request) { seen.push(request.caller); return { id: "c1", choices: [{ message: { role: "assistant", content: "hello" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }; } };
+  const served = setup({ upstream: telling });
+  assert.equal((await served.call(BODY, { "x402-payment": paymentHeader() })).status, 200);
+  assert.deepEqual(seen, [{ payment: "lock", account: escrowAddress().toBase58(), createdSlot: (CURRENT_SLOT - 10n).toString(), payer: buyer.toBase58() }]);
+
+  const { UpstreamRefusal } = await import("../src/upstream.js");
+  const refusing: Upstream = { createChatCompletion: async () => { throw new UpstreamRefusal(429, "too_many_jobs", "This payer already has 2 jobs waiting.", 7); } };
+  const { call, chain, events } = setup({ upstream: refusing, file: { capacity: { cooldownSeconds: 60 } } });
+  const response = await call(BODY, { "x402-payment": paymentHeader() });
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get("retry-after"), "7");
+  const body = (await response.json()) as { error: { code: string; message: string }; charged: boolean; refundSignature: string };
+  assert.equal(body.error.code, "too_many_jobs");
+  assert.equal(body.error.message, "This payer already has 2 jobs waiting. Nothing was charged and your lock was refunded in full.");
+  assert.equal(body.charged, false);
+  assert.equal(body.refundSignature, "decline-1");
+  assert.equal(chain.sent.length, 1);
+  assert.equal(events.some((e) => e.event === "upstream_failed"), false);
+  // Its 429 is the provider's own word, not the model's rate limit: the provider does not cool down.
+  const health = (await (await served.handler(new Request("http://localhost:8787/healthz"))).json()) as { available: boolean };
+  assert.equal(health.available, true);
+});

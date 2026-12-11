@@ -108,6 +108,78 @@ If the GPU behind your model also runs games, ComfyUI or other models, tell the 
 
 RAP's own first-party providers, the video script writer and the humaniser, are set up this way: see [examples/first-party](examples/first-party/README.md) for their configs, prices and an outline of their private instructions.
 
+## Sell speech, images or video
+
+A provider can sell what a media model makes rather than chat answers: speech priced per second, images priced each, or short video priced per second. The kit runs the job, keeps the result on your disk, hands the buyer a download link that expires, and bills what was actually made. There is no gateway to write.
+
+```bash
+rap-provider init --wallet <your wallet> --media speech    # or image, or video
+```
+
+writes a config with a `media` section and a mock model, so you can try the whole flow on devnet before pointing it at a real one:
+
+```json
+"model": "kokoro",
+"price": { "currency": "USDC", "perSecond": "0.02" },
+"media": {
+  "kind": "speech",
+  "adapter": { "type": "openai-speech", "baseUrl": "http://localhost:8880/v1", "model": "kokoro", "voices": ["af_heart", "bm_george"] },
+  "limits": { "maxSeconds": 60 },
+  "results": { "keepHours": 24 }
+},
+"budgets": { "enabled": true }
+```
+
+- `kind` is `speech`, `image` or `video`. One provider sells one kind; run a second provider for a second kind.
+- `adapter` is the model the kit calls. `openai-speech` posts to `<baseUrl>/audio/speech` (Kokoro-FastAPI, LocalAI, a hosted speech API). `openai-images` posts to `<baseUrl>/images/generations` and takes the image inline only (`b64_json`); an answer that carries a link instead is refused, so the kit never fetches an address a model server names. `mock` makes a tone, a flat image or a one-second clip, and is refused on mainnet. A hosted API's key is read from the environment variable `apiKeyEnv` names (default `MEDIA_API_KEY`), never from the config. ComfyUI, for images and video on your own GPU, comes in a later release.
+- `price.perSecond` (speech, video) or `price.perImage` replaces the two token prices. The kit states it in your ADL as an output unit: one output token is one millisecond, or one image.
+- A media provider has no `upstream`, no `systemPrompt` and no sessions, and the serverless build refuses a `media` config, since results live on a disk.
+
+### How a buyer runs a job
+
+A buyer sends the same paid call as for chat, to `POST /v1/chat/completions`, with one JSON instruction as the last user message. Nothing changes in how a call is paid, settled or receipted.
+
+| Instruction | What it does | Charged |
+| --- | --- | --- |
+| `{"action": "start", "job": {"prompt": "..."}}` | Checks the job and queues it. Answers with a task id. | 0 |
+| `{"action": "status", "task": "t_..."}` | `queued`, `running`, `ready` or `failed`. | 0 |
+| `{"action": "collect", "task": "t_..."}` | Download links, sizes, SHA-256 hashes and what was billed. | The measured result, once |
+| `{"action": "run", "job": {"prompt": "..."}}` | All three in one call, for a job that finishes in about four minutes. | The measured result |
+
+A job is `{"prompt": "..."}` plus `voice` for speech, `count` and `size` for images, or `seconds` for video. It takes text only: a job that names a file, a link or reference media is refused.
+
+- **Start, status and collect are paid from a pooled Budget**, because one lock pays for one call and a job is three or more. A buyer paying with a single lock sends `run`. Set `budgets.enabled` to offer the full flow; `doctor` warns when it is off.
+- **The buyer's maximum is the `max_tokens` of the call that starts the job**, in output units (milliseconds or images). It must cover the job's worst case, which the refusal states (`max_too_low`), and the bill never passes it.
+- **The bill is what the kit measured**: the length read from the WAV, FLAC or MP4 file, or the number of images that are real PNG, JPEG or WebP files. A file of another type, an empty one, one over `limits.maxFileMb` or one that runs past your limit fails the job, and a failed job is never charged.
+- **Collect is charged once.** Collecting again returns fresh links and charges nothing. A collect whose `max_tokens` is below what the result costs is refused, not discounted.
+- **A task answers only to the Budget that started it.** Another payer's status or collect gets `404 no_such_task`, the same answer as for a task that never was.
+
+### Download links
+
+Results are served at `GET <publicUrl>/v1/media/<task>/<file>?exp=...&sig=...`. The link is signed with a secret the kit makes on first start (`link-secret` in the results folder, readable by you only) and stops working at `exp`: 24 hours by default (`results.linkHours`, up to 168), and never after the file itself is deleted (`results.keepHours`). A changed, expired or made-up link gets `403`; a deleted file gets `404`. Files are sent as downloads with `nosniff` and a sandboxed content policy, so a result can never run as a page on your address. Whoever holds a link can download the file until it expires, so buyers should treat links as private. The kit stores the files, their hashes and a hash of each prompt, not the prompt itself.
+
+### Limits that protect your machine
+
+One job runs at a time and the rest wait in a short queue. Each limit can be changed under `media.limits`:
+
+| Setting | Default | What it bounds |
+| --- | --- | --- |
+| `maxSeconds` | 60 speech, 5 video | The longest result. A speech script that could run longer is refused before it starts. |
+| `maxCount` | 4 | Images in one job. |
+| `maxPromptChars` | 2000 | Prompt length. |
+| `maxFileMb` | 50 (up to 200) | One result file. |
+| `jobTimeoutSeconds` | 300 | How long a job may run before it fails, uncharged. |
+| `jobsPerBudget` | 2 | Jobs one Budget may have queued or running. |
+| `uncollectedPerBudget` | 3 | Finished results one Budget may leave uncollected before it must collect (`collect_first`). |
+| `maxQueued` | 8 | Jobs waiting in all. Past it a start gets `503 provider_busy`. |
+| `minCharsPerSecond` | 8 | Speech only: the slowest your voice reads, used for a script's worst-case length. |
+
+`media.results.maxStorageMb` (default 2000) caps the results folder; past it new jobs are refused with `503 storage_full` until old results expire. `media.refuse` is a list of phrases you do not take: a prompt containing one is refused with `422 job_refused` and nothing is charged. It is a plain phrase match for your own house rules, not a content filter.
+
+`rap-provider doctor` runs one tiny unpaid job through your model, checks the file it gets back can be measured and billed, and checks that a signed link downloads and a tampered one is refused.
+
+Good to know: free start and status calls still cost you a little work, which the per-Budget limits bound. A job in the queue does not hold a `capacity.maxConcurrent` slot. If the kit stops while a job runs, that job is marked failed on restart and is not charged.
+
 ## List your provider
 
 Buyers and the app find a provider through two records: the on-chain registry, and the app's listing with your price. One command writes both.
@@ -203,6 +275,8 @@ On mainnet, `register` and `update` also need `--mainnet`, so a real spend is ne
 | `sessions.idleSeconds` | How long a session may sit without a call before the kit settles it. 30 to 3600, default 600. |
 | `sessions.file` | Where open sessions are remembered. Default `.rap-provider/sessions.jsonl`. Keep it on a disk that survives restarts. |
 | `price.outputUnit` | Optional. `{ "unit": "second" \| "image" \| "character" \| "page", "tokensPerUnit": <whole number> }`: what one output unit is when you sell what you make rather than model tokens. Stated in your ADL and public metadata. |
+| `price.perSecond`, `price.perImage` | For a media provider, in place of the two token prices: what a second of speech or video, or one image, costs. See "Sell speech, images or video". |
+| `media` | Off unless set. Sells speech, images or video as jobs: `kind`, `adapter`, `limits`, `results` (`dir`, default `.rap-provider/media`; `keepHours`; `linkHours`; `maxStorageMb`) and `refuse`. Keep `results.dir` on a disk that survives restarts. See "Sell speech, images or video". |
 | `budgets.enabled` | `false` by default. Set `true` to take calls paid from pooled budgets, on devnet or mainnet. See "Pooled budgets". |
 | `budgets.minReservation` | The smallest slice you will reserve, in your price currency. Default `0.10`. The program also refuses a slice below 1% of the budget. |
 | `budgets.reserveCalls` | How many worst-case calls a slice is sized for. 1 to 1000, default 10. |
@@ -315,6 +389,7 @@ The page holds no keys of yours. Your wallet signs the open and the close; a fre
 - **It creates nothing at your cost for a single call by default.** If a buyer closes its account after you accepted the lock, the settle is tried once more with the buyer's associated token account; if that cannot receive either, the settle is held and the answer withheld, unless you opted in to `refundAccountSubsidy`, in which case the settle creates a new account for the buyer as above. A session's settle uses the same daily bound; see above.
 - **A settle counts only under its own signature.** The kit signs the settle and records it (`pending-settles.jsonl` beside the payment memory) before sending it. If sending reports a failure, the kit looks up that signature: landed means the buyer paid and gets the answer; failed or expired means nothing was charged by it, and the kit tries once more while the escrow is still locked. An escrow closed by anything else is never taken as paid: the answer is withheld (`escrow_closed`). If the chain cannot say, the answer is held for ten minutes (`503 settle_pending`): the buyer sends the same signed request again and gets it once the settle is known to have landed. A pending settle whose answer is no longer held is looked up by the sweep: if it landed the log says `paid_answer_lost` with `"alert": true` so you can make it right; if it cannot land the lock is declined so the buyer gets it all back.
 - **Receipts state what the chain shows.** After the settle confirms, the kit reads the transaction back and signs a receipt for what actually moved: your credit plus the treasury's fee as the amount, and the model's token counts separately. If the transaction cannot be read back, or the amounts do not add up, the buyer still gets the answer it paid for, the response says `"confirmed": false`, and no receipt is signed.
+- **A media result goes only to who paid for it.** A job belongs to the Budget that started it, its bill is the length or count the kit measured in the file, and its download links are signed and expire.
 - **Your key signs two things only**: settle (or decline) transactions for escrows payable to you, and receipts. It is read once from the key file and is never logged or sent anywhere.
 - **Run one process per payment memory file.** For several instances at once, such as a serverless host, use the Postgres stores below: every instance then shares one record of what has been paid for and settled.
 

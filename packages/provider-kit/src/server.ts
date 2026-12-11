@@ -11,6 +11,7 @@ import { FileSessionStore } from "./sessions.js";
 import { FilePendingSettleStore } from "./pending.js";
 import { dirname, join } from "node:path";
 import { MeteredSessionLedger } from "@redditech/x402-solana";
+import { createMediaDesk, type MediaDesk } from "./media.js";
 import { createAnthropicUpstream, createMockUpstream, createOpenAiCompatibleUpstream, type Upstream } from "./upstream.js";
 
 /** How often sessions are checked for an idle timeout or a refund window that is about to open. */
@@ -36,7 +37,8 @@ export function serve(handler: (request: Request) => Promise<Response>, origin: 
       // A body the handler stopped reading (too large) is not drained: the connection is closed instead.
       const unread = !req.complete;
       res.writeHead(response.status, { ...Object.fromEntries(response.headers.entries()), ...(unread ? { connection: "close" } : {}) });
-      res.end(await response.text(), () => {
+      // Bytes, not text: a media provider's result files are binary.
+      res.end(Buffer.from(await response.arrayBuffer()), () => {
         if (unread) req.destroy();
       });
     } catch {
@@ -105,7 +107,18 @@ export async function startProvider(config: ProviderConfig, options: { log?: (ev
     replayStore.close();
     return { ok: false, message: error instanceof Error ? `budgets: ${error.message}` : "the budget file could not be opened" };
   }
-  const handler = createProviderHandler(config, { chain, upstream: upstreamFor(config), replayStore, pendingSettles, ...(sessions ? { sessions } : {}), ...(budgetSlices ? { budgetSlices } : {}), signMessage: key.key.signMessage, log: options.log });
+  // A media provider: jobs stand where the chat model would, and their files are served from this machine.
+  let media: MediaDesk | undefined;
+  try {
+    if (config.media) media = createMediaDesk({ media: config.media, publicUrl: config.publicUrl, ...(options.log ? { log: options.log } : {}) });
+  } catch (error) {
+    sessionStore?.close();
+    budgetSlices?.close();
+    pendingSettles.close();
+    replayStore.close();
+    return { ok: false, message: error instanceof Error ? `media: ${error.message}` : "the media results folder could not be opened" };
+  }
+  const handler = createProviderHandler(config, { chain, upstream: media?.upstream ?? upstreamFor(config), ...(media ? { media } : {}), replayStore, pendingSettles, ...(sessions ? { sessions } : {}), ...(budgetSlices ? { budgetSlices } : {}), signMessage: key.key.signMessage, log: options.log });
   const server = serve(handler, config.publicUrl);
   // Settles idle sessions, closing ones, and any near its refund window, including those restored above,
   // and looks again at single-call settles whose outcome was not known.
@@ -118,6 +131,9 @@ export async function startProvider(config: ProviderConfig, options: { log?: (ev
     });
   }, SESSION_SWEEP_MS);
   sweep.unref();
+  // Results past media.results.keepHours are deleted even when no buyer calls.
+  const mediaSweep = media ? setInterval(() => media.sweep(), 10 * 60_000) : undefined;
+  mediaSweep?.unref();
   // Off unless upstream.warmUp is set: load the model before buyers arrive, and keep it loaded.
   const warm = config.upstream.warmUp;
   const runWarmUp = () => {
@@ -131,6 +147,7 @@ export async function startProvider(config: ProviderConfig, options: { log?: (ev
   }).catch((error: unknown) => {
     clearInterval(sweep);
     if (keepWarm) clearInterval(keepWarm);
+    if (mediaSweep) clearInterval(mediaSweep);
     sessionStore?.close();
     budgetSlices?.close();
     pendingSettles.close();
@@ -145,6 +162,7 @@ export async function startProvider(config: ProviderConfig, options: { log?: (ev
       new Promise<void>((resolve) => {
         clearInterval(sweep);
         if (keepWarm) clearInterval(keepWarm);
+        if (mediaSweep) clearInterval(mediaSweep);
         server.close(() => {
           sessionStore?.close();
           budgetSlices?.close();

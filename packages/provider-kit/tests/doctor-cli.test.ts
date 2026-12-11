@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { SOLANA_GENESIS_HASHES } from "@redditech/x402-solana";
 import { runCli } from "../src/cli.js";
+import { parseProviderConfig } from "../src/config.js";
 import { formatDoctor, runDoctor } from "../src/doctor.js";
 import { agentAddress } from "../src/registry.js";
 import { startProvider } from "../src/server.js";
@@ -199,4 +200,20 @@ test("start serves a paid call over HTTP end to end", async () => {
   } finally {
     await started.close();
   }
+});
+
+test("init --media writes a speech, image or video provider's config that parses", async () => {
+  for (const kind of ["speech", "image", "video"] as const) {
+    const path = join(mkdtempSync(join(tmpdir(), "rap-cli-")), "provider.json");
+    const a = io();
+    assert.equal(await runCli(["init", "--media", kind, "--config", path, "--wallet", provider.publicKey.toBase58()], a.io), 0, a.err.join("\n"));
+    const parsed = parseProviderConfig(JSON.parse(readFileSync(path, "utf8")), {});
+    assert.ok(parsed.ok, parsed.ok ? "" : parsed.errors.join("; "));
+    assert.equal(parsed.ok && parsed.config.media?.kind, kind);
+    assert.equal(parsed.ok && parsed.config.budgets.enabled, true);
+    assert.equal(parsed.ok && parsed.config.outputUnit?.unit, kind === "image" ? "image" : "second");
+  }
+  const bad = io();
+  assert.equal(await runCli(["init", "--media", "music", "--config", join(mkdtempSync(join(tmpdir(), "rap-cli-")), "provider.json")], bad.io), 1);
+  assert.match(bad.err[0], /--media must be speech, image or video/);
 });

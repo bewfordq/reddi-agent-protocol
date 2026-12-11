@@ -10,11 +10,27 @@ export interface UpstreamMessage {
   content: string;
 }
 
+/**
+ * Who pays for a call, as the handler verified it before the model is asked:
+ * a pooled Budget (its address and which opening of it), a session lock or a
+ * single-call lock (the escrow and the slot it was locked in).
+ */
+export interface UpstreamCaller {
+  payment: "budget" | "session" | "lock";
+  /** The Budget's address, or the lock's escrow. */
+  account: string;
+  /** The Budget's or the lock's `created_slot`: an address can be used again later. */
+  createdSlot: string;
+  payer: string;
+}
+
 export interface UpstreamRequest {
   model: string;
   messages: UpstreamMessage[];
   temperature?: number;
   max_tokens: number;
+  /** Set by the handler on every paid call. A chat model ignores it; media jobs are kept per caller. */
+  caller?: UpstreamCaller;
 }
 
 export interface Upstream {
@@ -45,9 +61,28 @@ export function openAiBody(baseUrl: string, request: UpstreamRequest): Record<st
   } catch {
     // Not a URL: send the request as it is.
   }
-  if (host !== "api.openai.com") return { ...request, stream: false };
-  const { max_tokens, ...rest } = request;
+  // Who pays is the kit's business, not the model server's.
+  const { caller: _caller, ...sent } = request;
+  if (host !== "api.openai.com") return { ...sent, stream: false };
+  const { max_tokens, ...rest } = sent;
   return { ...rest, max_completion_tokens: max_tokens, stream: false };
+}
+
+/**
+ * The provider itself turns the request down (a job over its limits, a task
+ * that is not ready), as opposed to a model that failed. The handler passes
+ * `code` and the message on to the buyer with `status`, charges nothing, and
+ * does not count it against the model.
+ */
+export class UpstreamRefusal extends UpstreamError {
+  readonly code: string;
+  readonly retryAfterSeconds?: number;
+  constructor(status: number, code: string, message: string, retryAfterSeconds?: number) {
+    super(message, status);
+    this.name = "UpstreamRefusal";
+    this.code = code;
+    if (retryAfterSeconds !== undefined) this.retryAfterSeconds = retryAfterSeconds;
+  }
 }
 
 export function createOpenAiCompatibleUpstream(options: { baseUrl: string; apiKey?: string; timeoutMs?: number; fetchImpl?: FetchLike }): Upstream {
