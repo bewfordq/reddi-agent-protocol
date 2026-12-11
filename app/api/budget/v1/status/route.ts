@@ -1,4 +1,5 @@
 import { budgetEvidence, type SliceEvidence } from "@/lib/budget/evidence";
+import { ensureListedProviders } from "@/lib/budget/listed-runtime";
 import { judgeStore } from "@/lib/budget/judge/store";
 import { budgetStatus, defaultBudgetJudge } from "@/lib/budget/page";
 import { BUDGET_NETWORK, BUDGET_PROGRAM_ID, budgetChain, budgetGate, chainUnavailableMessage } from "@/lib/budget/runtime";
@@ -17,6 +18,7 @@ export async function GET(request: Request) {
     const chain = budgetChain();
     const gated = await budgetGate(request, "read", { chain });
     if (gated) return gated;
+    await ensureListedProviders();
     const view = await budgetStatus(address, BUDGET_PROGRAM_ID, chain);
     if (!view) return tryError(404, "budget_not_found", "No Budget is open at that address. A Budget that has paid out every share is closed and gone.");
     // Beside each posted share: the calls the Budget signed and the provider's latest receipt (#1157).

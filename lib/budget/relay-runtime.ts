@@ -10,6 +10,7 @@ import "server-only";
 import { PublicKey } from "@solana/web3.js";
 import { decodeReservation, reservationAddress } from "@redditech/x402-solana/budget";
 import { BUDGET_PAYMENT_HEADER, BUDGET_RESERVE_HEADER, BUDGET_SIGNATURE_HEADER } from "@/lib/sandbox/budget-desk";
+import { fetchOutbound } from "@/lib/http/outbound";
 import { handleSandboxChatCompletion } from "@/lib/sandbox/gateway";
 import { sandboxGatewayDeps } from "@/lib/sandbox/runtime";
 import type { JudgeStore } from "./judge/store";
@@ -51,6 +52,7 @@ async function callProvider(provider: BudgetProvider, bodyText: string, headers:
     );
     return { status: answer.status, headers: answer.headers, bodyText: answer.bodyText };
   }
+  if (provider.source === "listing") return callListedProvider(provider.endpoint.url, bodyText, headers, timeoutMs);
   const response = await fetch(provider.endpoint.url, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
@@ -59,6 +61,31 @@ async function callProvider(provider: BudgetProvider, bodyText: string, headers:
     cache: "no-store",
     signal: AbortSignal.timeout(timeoutMs),
   });
+  const out: Record<string, string> = {};
+  response.headers.forEach((value, name) => {
+    out[name] = value;
+  });
+  return { status: response.status, headers: out, bodyText: await readCapped(response) };
+}
+
+/**
+ * Calls an independent provider's address (#1373), which a stranger typed into a listing: resolved and
+ * checked first, connected only to the checked addresses, never redirected (`lib/http/outbound.ts`).
+ * A refused address throws `OutboundRefusedError` before anything is sent; a redirect is never followed and throws too.
+ */
+async function callListedProvider(url: string, bodyText: string, headers: Record<string, string>, timeoutMs: number): Promise<ProviderAnswer> {
+  const response = await fetchOutbound(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: bodyText,
+    cache: "no-store",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel().catch(() => undefined);
+    // The call reached the provider, so this is not a refused address: the relay reports the charge as unknown.
+    throw new Error("The provider answered with a redirect, which the relay does not follow.");
+  }
   const out: Record<string, string> = {};
   response.headers.forEach((value, name) => {
     out[name] = value;

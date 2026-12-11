@@ -1,4 +1,5 @@
 import { judgeStore } from "@/lib/budget/judge/store";
+import { ensureListedProviders } from "@/lib/budget/listed-runtime";
 import { budgetStatus } from "@/lib/budget/page";
 import { budgetProviderDirectory } from "@/lib/budget/providers";
 import { budgetRateLimited, supabaseCounter } from "@/lib/budget/rate-limit";
@@ -67,6 +68,8 @@ export async function POST(request: Request) {
     return unauthorized(deps.origin, "invalid_token");
   }
   const key = splitBudgetKey(budgetKey)!;
+  // The Budget directory below may name independent providers (#1373): read them first.
+  await ensureListedProviders();
 
   let message: unknown;
   try {

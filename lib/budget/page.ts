@@ -265,6 +265,9 @@ export function checkTerms(input: Partial<Record<keyof BudgetTerms, unknown>>, p
   const offered = budgetProviders(env);
   const providers = ids.map((id) => offered.find((p) => p.id === id));
   if (providers.some((p) => !p)) return fail(400, "unknown_provider", "One of those providers does not take Budgets.");
+  // Independent providers are paid from judged Budgets only (#1373): without a judge a post is released as it lands.
+  const independent = providers.find((p) => p!.source === "listing");
+  if (independent && !judged) return fail(400, "judge_required", `${independent.name} is an independent provider, and those are paid only from a Budget with the RAP judge. Pick the RAP judge, or leave this provider out.`);
   const other = providers.find((p) => p!.token !== input.token);
   if (other) return fail(400, "provider_token_mismatch", `${other.name} is paid in ${other.token}, not ${input.token}. A Budget holds one token.`);
   const email = typeof input.email === "string" ? input.email.trim() : "";

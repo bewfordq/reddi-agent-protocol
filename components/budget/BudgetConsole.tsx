@@ -43,7 +43,7 @@ const budgetInUrl = () => new URLSearchParams(window.location.search).get("b");
 type TokenName = "SOL" | "USDC" | "AUDD";
 /** The order the token picker lists them in: on mainnet the stablecoins first, so USDC is the default. */
 const TOKEN_ORDER: TokenName[] = MAINNET ? ["USDC", "AUDD", "SOL"] : ["SOL", "USDC", "AUDD"];
-type Provider = { id: string; name: string; model: string; tagline: string; payTo: string; token: TokenName; pricing: { inputPerMillionUsd: string; outputPerMillionUsd: string } | { inputPerMillionAudd: string; outputPerMillionAudd: string } | { inputPerMillionSol: string; outputPerMillionSol: string } };
+type Provider = { id: string; name: string; model: string; tagline: string; payTo: string; token: TokenName; pricing: { inputPerMillionUsd: string; outputPerMillionUsd: string } | { inputPerMillionAudd: string; outputPerMillionAudd: string } | { inputPerMillionSol: string; outputPerMillionSol: string } ; independent?: boolean };
 /** "1 day", "3 days", "7 days"; hours otherwise. */
 function openPeriod(hours: number): string {
   if (hours % 24 !== 0) return `${hours} hours`;
@@ -778,12 +778,15 @@ export default function BudgetConsole() {
                   ) : null}
                   {offer.providers.filter((p) => p.token === token).map((p) => {
                     const on = picked.includes(p.id);
+                    // Independent providers are paid from judged Budgets only (#1373).
+                    const needsJudge = p.independent === true && !(judged && offer.judge !== null);
                     return (
                       <label key={p.id} className={`flex items-start gap-3 rounded-2xl border p-4 ${on ? "border-brand-green bg-brand-green/10" : "border-white/10 bg-black/20"}`} data-testid={`budget-provider-${p.id}`}>
-                        <input type="checkbox" className="mt-1" checked={on} disabled={!on && picked.length >= MAX_PROVIDERS} onChange={(e) => toggle(p.id, e.target.checked)} />
+                        <input type="checkbox" className="mt-1" checked={on} disabled={!on && (picked.length >= MAX_PROVIDERS || needsJudge)} onChange={(e) => toggle(p.id, e.target.checked)} />
                         <span>
                           <span className="font-semibold text-white">{p.name}</span>
-                          <span className="block text-sm text-gray-300">{p.tagline}</span>
+                          {p.independent ? <span className="ml-2 rounded-full border border-white/20 px-2 py-0.5 text-xs text-gray-300" data-testid={`budget-provider-independent-${p.id}`}>Independent provider</span> : null}
+                          <span className="block text-sm text-gray-300">{p.independent ? `Runs ${p.model} on its own hardware. Not run by Reddi Agent Protocol. Paid only from a Budget with the RAP judge.` : p.tagline}</span>
                           <span className="mt-1 block text-xs text-gray-400">{"inputPerMillionAudd" in p.pricing ? `${p.pricing.inputPerMillionAudd} AUDD per million tokens in, ${p.pricing.outputPerMillionAudd} AUDD out` : "inputPerMillionSol" in p.pricing ? `${p.pricing.inputPerMillionSol} SOL per million tokens in, ${p.pricing.outputPerMillionSol} SOL out` : `$${p.pricing.inputPerMillionUsd} per million tokens in, $${p.pricing.outputPerMillionUsd} out`}</span>
                         </span>
                       </label>
@@ -810,7 +813,7 @@ export default function BudgetConsole() {
                       </span>
                     </label>
                     <label className={`flex items-start gap-3 rounded-2xl border p-4 ${!judged ? "border-brand-green bg-brand-green/10" : "border-white/10 bg-black/20"}`} data-testid="budget-judge-none">
-                      <input type="radio" name="budget-judge" className="mt-1" checked={!judged} onChange={() => setJudged(false)} />
+                      <input type="radio" name="budget-judge" className="mt-1" checked={!judged} onChange={() => { setJudged(false); setPicked((ids) => ids.filter((id) => !offer.providers.find((p) => p.id === id)?.independent)); }} />
                       <span>
                         <span className="font-semibold text-white">No judge</span>
                         <span className="block text-sm text-gray-300">Each provider is paid as soon as it posts what it is owed, never more than its share. Nobody can dispute a post, so pick it only for providers you trust. Until 1 April 2027, RAP pays the protocol fee on these payouts back to the provider.</span>

@@ -1,4 +1,5 @@
 import { parseBudgetKey, relayBudgetCall, RELAY_MAX_BODY_BYTES } from "@/lib/budget/relay";
+import { ensureListedProviders } from "@/lib/budget/listed-runtime";
 import { appRelayDeps } from "@/lib/budget/relay-runtime";
 import { BUDGET_NETWORK, budgetGate, budgetStore } from "@/lib/budget/runtime";
 import { judgeStore } from "@/lib/budget/judge/store";
@@ -34,6 +35,7 @@ export async function POST(request: Request) {
     console.error(JSON.stringify({ source: "budget-relay", event: "judge_store_not_configured", network: BUDGET_NETWORK }));
     return tryError(503, "judge_store_not_configured", "Budget calls are paused on this server while its receipt store is set up. Nothing was signed or spent.");
   }
+  await ensureListedProviders();
   const result = await relayBudgetCall(
     { key: request.headers.get("authorization"), bodyText, caller: `relay:${request.headers.get("user-agent")?.slice(0, 80) ?? "agent"}` },
     appRelayDeps(new URL(request.url).origin, store, receipts),
