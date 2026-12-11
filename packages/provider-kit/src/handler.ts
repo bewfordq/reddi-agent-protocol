@@ -38,6 +38,7 @@ import {
   baseUnitsToDecimal,
   checkMeteredPayout,
   checkProviderCluster,
+  DEFAULT_MAX_CHARGE_MULTIPLE,
   confirmMeteredSettlement,
   decodeTokenEscrowAccount,
   directPaymentCurrency,
@@ -49,6 +50,7 @@ import {
   meteredSettlement,
   minimumLockBaseUnits,
   outputLimit,
+  quoteMeteredCall,
   readMeteredPaymentHeader,
   lockMatchesSession,
   readSessionHeaders,
@@ -65,6 +67,7 @@ import {
   verifySessionRequestWithTransactions,
   type ConfirmedTransactionFacts,
   type SessionAction,
+  type MeteredOffer,
   type MeteredPaymentHeader,
   type MeteredSessionLedger,
   type MeteredTerms,
@@ -284,6 +287,21 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
   // SOL: paid from Budgets only (`perCallTerms`). Its price and output limit work the same as a token's.
   const solProvider = isSolTerms(config.terms);
   const terms = perCallTerms(config.terms);
+  // A provider that searches the web reads each search's results as input: the quote and the least a lock may hold count them.
+  const webSearch = config.upstream.webSearch;
+  const searchInputTokens = webSearch ? webSearch.maxUses * webSearch.inputTokensPerSearch : 0;
+  const lockMinimum = (messages: readonly UpstreamMessage[], requestedMax?: number): bigint =>
+    searchInputTokens === 0 ? minimumLockBaseUnits(terms, messages, requestedMax) : tokenCostBaseUnits(terms.price, { inputTokens: inputTokenBound(messages) + searchInputTokens, outputTokens: outputLimit(terms, requestedMax) });
+  const withSearchInput = (offer: MeteredOffer, messages: readonly UpstreamMessage[], requestedMax?: number): MeteredOffer => {
+    if (searchInputTokens === 0) return offer;
+    const estimate = { inputTokens: offer.estimate.inputTokens + searchInputTokens, outputTokens: offer.estimate.outputTokens };
+    const decimals = directPaymentCurrency(terms.price.currency)!.decimals;
+    const minimum = lockMinimum(messages, requestedMax);
+    const twice = tokenCostBaseUnits(terms.price, estimate) * BigInt(DEFAULT_MAX_CHARGE_MULTIPLE);
+    const suggested = twice > minimum ? twice : minimum;
+    const quote = quoteMeteredCall(terms.price, estimate, baseUnitsToDecimal(suggested, decimals));
+    return { ...offer, estimate, estimatedCost: quote.estimatedCost, suggestedMaxCharge: quote.maxCharge, suggestedMaxChargeBaseUnits: suggested.toString(), estimatedFee: quote.estimatedFee, minimumLockBaseUnits: minimum.toString(), webSearch: { maxSearches: webSearch!.maxUses, inputTokensPerSearch: webSearch!.inputTokensPerSearch, outputTokensPerSearch: webSearch!.outputTokensPerSearch } };
+  };
   if (solProvider && deps.sessions) throw new Error("a SOL provider is paid from Budgets only: build the handler without a session ledger");
   // Same rule as parseProviderConfig, for callers that build the handler themselves.
   if (deps.sessions && config.network === "solana-mainnet-beta") throw new Error("sessions are not offered on mainnet yet: build the handler without a session ledger");
@@ -1175,7 +1193,7 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     if (solProvider && !budgetCall) {
       // A SOL provider is paid only from a Budget locked in SOL: it offers no lock and takes none.
       if (!budgetDesk) return refuse(503, "budgets_off", "This provider is paid in SOL from Budgets only, and it is not taking Budgets now. Nothing was accepted.", { charged: false });
-      const budgetOffer = { budget: budgetDesk.offer(minimumLockBaseUnits(terms, upstreamMessages, requestedMax)) };
+      const budgetOffer = { budget: budgetDesk.offer(lockMinimum(upstreamMessages, requestedMax)) };
       if (header !== undefined || request.headers.has("x402-payment") || request.headers.has("x-payment")) return refuse(402, "budget_required", "This provider is paid in SOL from Budgets only and takes no lock. Nothing was accepted; pay the call from a Budget locked in SOL.", { charged: false, ...budgetOffer });
       const free = await capacity.check(nowMs());
       if (!free.ok) return busy(free, `Nothing was asked of you; try again in ${free.retryAfterSeconds} seconds.`);
@@ -1183,12 +1201,12 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
     }
     // Made only for a call a lock can pay: a SOL provider never gets here without a Budget.
     let lockOffer: ReturnType<typeof meteredOffer> | undefined;
-    const offer = () => (lockOffer ??= meteredOffer(terms, upstreamMessages, requestedMax, config.network));
+    const offer = () => (lockOffer ??= withSearchInput(meteredOffer(terms, upstreamMessages, requestedMax, config.network), upstreamMessages, requestedMax));
     if (header === undefined && !budgetCall) {
       // A busy provider says so before the buyer locks anything.
       const free = await capacity.check(nowMs());
       if (!free.ok) return busy(free, `Nothing was asked of you; try again in ${free.retryAfterSeconds} seconds.`);
-      const budgetOffer = budgetDesk ? { budget: budgetDesk.offer(minimumLockBaseUnits(terms, upstreamMessages, requestedMax)) } : {};
+      const budgetOffer = budgetDesk ? { budget: budgetDesk.offer(lockMinimum(upstreamMessages, requestedMax)) } : {};
       return refuse(402, "payment_required", "Lock at least the minimum in a metered escrow payable to this provider, then repeat the request with the lock in x402-payment.", { metered: offer(), ...budgetOffer }, { "x402-request": JSON.stringify(offer()) });
     }
     if (header !== undefined && budgetCall) return refuse(400, "invalid_request", "Pay a call with a lock or a budget, not both.", { charged: false });
@@ -1207,8 +1225,8 @@ export function createProviderHandler(config: ProviderConfig, deps: ProviderDeps
 
     // The floor on payment counts one token a UTF-8 byte, so dense text cannot buy a call below list price.
     const outputTokens = outputLimit(terms, requestedMax);
-    const inputBound = inputTokenBound(upstreamMessages);
-    const minimum = minimumLockBaseUnits(terms, upstreamMessages, requestedMax);
+    const inputBound = inputTokenBound(upstreamMessages) + searchInputTokens;
+    const minimum = lockMinimum(upstreamMessages, requestedMax);
     if (budgetCall || header === undefined) return budgetPaidCall({ request, requestText, upstreamMessages, temperature, worstCase: { inputTokens: inputBound, outputTokens }, minimum });
     const sessionHeaders = readSessionHeaders(request.headers);
     if (sessionHeaders !== undefined) {
