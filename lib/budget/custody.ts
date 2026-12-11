@@ -63,7 +63,7 @@ import { budgetRequestMessage, type BudgetAction } from "@redditech/x402-solana/
 import { addHold, HOLD_LOG_FULL, signerHold } from "./holds";
 import { signApproval, type SpenderSigner } from "./kms";
 import { alertConfigProblem, contactProblem, sendBudgetAlert, type AlertSender } from "./alerts";
-import { BUDGET_NETWORK_TOKENS, budgetTokenForMint, MAINNET_BUDGET_CAPS } from "./network";
+import { BUDGET_NETWORK_TOKENS, budgetProgramIdFor, budgetTokenForMint, MAINNET_BUDGET_CAPS } from "./network";
 import { GENESIS_HASH, type BudgetContact, type BudgetCustodyStore, type BudgetNetwork, type SpenderRecord } from "./store";
 
 export const DEFAULT_MAX_USES_PER_10_MIN = 30;
@@ -199,6 +199,37 @@ export function relayAuthorizationMessage(a: RelayAuthorization): Uint8Array {
   );
 }
 
+/**
+ * The terms a phone wallet commits to when it opens a Budget from a Solana
+ * Pay QR (#1375). A transaction request can only sign a transaction, never a
+ * message, so the commitment rides in the Budget's own address instead: the
+ * nonce is `budgetCommitmentNonce`, the first 16 bytes of the SHA-256 of this
+ * text, and the address is `["budget", payer, nonce]`. Only the payer can sign
+ * `open_budget`, so a Budget at that address proves the payer agreed to these
+ * terms; a record with any line changed names an address where the payer
+ * opened nothing. Every line of `relayAuthorizationMessage` but the Budget
+ * (which this text decides), under its own first line.
+ */
+export function budgetCommitmentMessage(a: Omit<RelayAuthorization, "budget">): Uint8Array {
+  const signed = new TextDecoder().decode(relayAuthorizationMessage({ ...a, budget: "-" })).split("\n");
+  return new TextEncoder().encode(["Reddi Agent Protocol: Budget terms committed by address v1", ...signed.slice(1).filter((line) => !line.startsWith("budget: "))].join("\n"));
+}
+
+/** The 16-byte Budget nonce that commits to `a` (`budgetCommitmentMessage`). */
+export function budgetCommitmentNonce(a: Omit<RelayAuthorization, "budget">): Buffer {
+  return createHash("sha256").update(budgetCommitmentMessage(a)).digest().subarray(0, 16);
+}
+
+/** Why the address does not commit to these terms, or undefined when it does. */
+function commitmentProblem(a: RelayAuthorization): string | undefined {
+  try {
+    const want = budgetAddress(new PublicKey(a.payer), budgetCommitmentNonce(a), new PublicKey(a.terms.programId));
+    return want.toBase58() === a.budget ? undefined : "the Budget's address does not commit to the record's terms";
+  } catch {
+    return "the Budget's address does not commit to the record's terms";
+  }
+}
+
 function decodeSignature(value: string): Uint8Array | undefined {
   const bytes = /^[0-9a-fA-F]{128}$/.test(value) ? Buffer.from(value, "hex") : Buffer.from(value, "base64");
   return bytes.length === 64 ? Uint8Array.from(bytes) : undefined;
@@ -265,7 +296,15 @@ export function recordAuthorizationProblem(record: SpenderRecord): string | unde
   if (!a) return "the record lacks the payer's signed terms";
   if (record.network === "solana-mainnet-beta" && record.id !== recordIdFor(a.network, a.budget)) return "the record's id is not the one its signed Budget gives";
   if (record.status !== "pending" && (record.mint ?? null) !== a.terms.mint) return "the record's token is not the signed one";
-  const signature = decodeSignature(record.authorization!.signature);
+  if (record.authorization!.kind === "commitment") {
+    // Devnet only until the QR path's security review passes (#1375): the payer's wallet never shows
+    // the alert address or the agent key hash on this path, so mainnet keeps the signed message.
+    if (record.network !== "solana-devnet") return "a Budget bought by QR is not served on this network yet";
+    // An address is a commitment only under RAP's own program: any other program can make accounts at its own addresses.
+    if (a.terms.programId !== budgetProgramIdFor(record.network).toBase58()) return "the record names another program";
+    return commitmentProblem(a) ?? budgetTermsProblem(a);
+  }
+  const signature = decodeSignature(record.authorization!.signature ?? "");
   try {
     if (!signature || !ed25519Verify(new PublicKey(a.payer), relayAuthorizationMessage(a), signature)) return "the payer's signature does not cover the record";
   } catch {
@@ -307,7 +346,13 @@ export function budgetTermsProblem(a: Pick<RelayAuthorization, "network" | "term
  */
 export async function createSpender(
   input: RelayAuthorization & {
-    signature: string;
+    /**
+     * The payer's Ed25519 signature over `relayAuthorizationMessage`, or
+     * `{ commitment: true }` for a Budget bought from a Solana Pay QR
+     * (#1375): then the nonce must be `budgetCommitmentNonce` of these terms,
+     * and the record proves nothing until the payer opens the Budget there.
+     */
+    signature: string | { commitment: true };
     /** The Budget's 16-byte nonce (hex): the Budget must be the payer's own address for it, so nobody can claim another payer's Budget first. */
     nonce: string;
     /** The agent secret whose hash (`agentKeySha256`) the payer signed. */
@@ -347,17 +392,26 @@ export async function createSpender(
     return refuse("invalid_agent_key", "The agent key does not match the one the payer signed for.");
   }
   if (!input.terms) return refuse("terms_required", "The payer's authorization must name the Budget's terms.");
-  const signature = decodeSignature(input.signature ?? "");
   const contact = { ...(input.contact.email ? { email: input.contact.email } : {}), ...(input.contact.webhook ? { webhook: input.contact.webhook } : {}) };
-  const message = relayAuthorizationMessage({ ...input, providers, contact });
-  let signedByPayer = false;
-  try {
-    signedByPayer = signature !== undefined && ed25519Verify(new PublicKey(input.payer), message, signature);
-  } catch {
-    signedByPayer = false;
-  }
-  if (!signedByPayer || !signature) {
-    return refuse("not_the_payer", "The authorization is not signed by the payer's wallet.");
+  let authorization: NonNullable<SpenderRecord["authorization"]>;
+  if (typeof input.signature === "object" && input.signature !== null && input.signature.commitment === true) {
+    if (input.network !== "solana-devnet") return refuse("not_the_payer", "A Budget bought by QR is not offered on this network yet.");
+    // The nonce was checked to give this Budget above; it must also be the one these terms give.
+    if (commitmentProblem({ ...input, providers, contact })) return refuse("budget_mismatch", "The Budget's address does not commit to these terms.");
+    authorization = { issuedAt: input.issuedAt, kind: "commitment" };
+  } else {
+    const signature = decodeSignature(typeof input.signature === "string" ? input.signature : "");
+    const message = relayAuthorizationMessage({ ...input, providers, contact });
+    let signedByPayer = false;
+    try {
+      signedByPayer = signature !== undefined && ed25519Verify(new PublicKey(input.payer), message, signature);
+    } catch {
+      signedByPayer = false;
+    }
+    if (!signedByPayer || !signature) {
+      return refuse("not_the_payer", "The authorization is not signed by the payer's wallet.");
+    }
+    authorization = { issuedAt: input.issuedAt, signature: Buffer.from(signature).toString("base64") };
   }
   const agentSecret = input.agentSecret;
   const record: SpenderRecord = {
@@ -383,7 +437,7 @@ export async function createSpender(
       judgeSlots: input.terms.judgeSlots.toString(),
       spenderMayWaive: input.terms.spenderMayWaive,
     },
-    authorization: { issuedAt: input.issuedAt, signature: Buffer.from(signature).toString("base64") },
+    authorization,
     agentSecretSha256: sha256Hex(agentSecret),
     seen: {},
     version: 1,

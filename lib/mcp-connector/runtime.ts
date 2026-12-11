@@ -11,6 +11,7 @@ import { budgetRateLimited, supabaseCounter } from "@/lib/budget/rate-limit";
 import { rateLimited, tryError } from "@/lib/try/http";
 import { connectorConfig, connectorOrigin } from "./config";
 import type { OAuthDeps } from "./oauth";
+import type { BudgetCustodyStore } from "@/lib/budget/store";
 import { connectorStore } from "./store";
 
 const counter = supabaseCounter(BUDGET_NETWORK);
@@ -18,7 +19,7 @@ const counter = supabaseCounter(BUDGET_NETWORK);
 /** The connector's MCP address on this origin. */
 export const MCP_PATH = "/api/mcp";
 
-export type ConnectorRuntime = OAuthDeps & { origin: string; resource: string };
+export type ConnectorRuntime = Omit<OAuthDeps, "custody"> & { custody: BudgetCustodyStore; origin: string; resource: string };
 
 /** The connector's dependencies, or the response to send when it is not served here. */
 export function connectorRuntime(request: Request): { ok: true; deps: ConnectorRuntime } | { ok: false; response: Response } {
