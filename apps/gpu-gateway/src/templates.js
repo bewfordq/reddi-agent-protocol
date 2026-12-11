@@ -1,16 +1,16 @@
 // What each studio desk may ask rtwin1 to run. Anything not described here is refused before it is queued.
 // The rgpu runner on rtwin1 checks the job again (defence in depth), but these are the rules that matter.
 
-export const DESKS = ["script", "voice", "video", "stitch", "image", "lipsync"];
+export const DESKS = ["script", "voice", "video", "stitch", "image", "lipsync", "music"];
 
 const PLAIN_FILE = /^[A-Za-z0-9._-]{1,80}$/;
 const TASK_ID = /^t_[A-Za-z0-9_-]{16,40}$/;
 
 // Rough GPU minutes a task holds the card, for the daily cap. CPU kinds (speech, stitch) count 0.
-export const GPU_MINUTES = { text: 1, image: 1, video: 7, speech: 0, stitch: 0 };
+export const GPU_MINUTES = { text: 1, image: 1, video: 7, speech: 0, stitch: 0, music: 2 };
 
 // Active (queued or running) tasks one desk may hold for one Budget.
-export const ACTIVE_PER_BUDGET = { script: 1, voice: 1, video: 5, stitch: 1, image: 4, lipsync: 2 };
+export const ACTIVE_PER_BUDGET = { script: 1, voice: 1, video: 5, stitch: 1, image: 4, lipsync: 2, music: 2 };
 
 // The image desk's sizes (each within the 1024x1024 the image workflows allow) and styles (which model).
 export const IMAGE_SIZES = { square: [1024, 1024], landscape: [1024, 576], portrait: [576, 1024] };
@@ -147,6 +147,16 @@ export function checkJob(desk, job, env = {}) {
       const prompt = text(job.prompt ?? "a person speaking naturally", 1500, "prompt");
       const ref = ({ task, file }) => ({ task, file });
       return { job: { kind: "video", model: "wan22-s2v-14b", prompt, params: out, image_from: ref(image), audio_from: ref(audio) }, refs: [image, audio], consent };
+    }
+    case "music": {
+      if (job.kind !== "music") throw new Refused("the music desk runs music jobs only");
+      if (job.image_from !== undefined) throw new Refused("a music job takes no image_from");
+      onlyKeys(params, ["seconds", "bpm", "seed"], "params");
+      // Instrumental only (the workflow sets no lyrics); 120 s is about 2 GPU minutes and a ~15 MB FLAC.
+      const out = { seconds: int(params.seconds, 10, 120, "seconds", 30) };
+      if (params.bpm !== undefined) out.bpm = int(params.bpm, 60, 200, "bpm");
+      if (params.seed !== undefined) out.seed = int(params.seed, 0, 2 ** 31 - 1, "seed");
+      return { job: { kind: "music", model: "ace15-xl-turbo", prompt: text(job.prompt, 1000, "prompt"), params: out }, refs: [] };
     }
     default:
       throw new Refused("unknown desk", 403);

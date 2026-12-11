@@ -159,6 +159,31 @@ test("a lip-sync is billed by the milliseconds of its clip", async () => {
   assert.equal(answer(await up.createChatCompletion(ask({ action: "collect", task: TASK }))).tokens, 4813);
 });
 
+function flac(seconds: number, rate = 48_000): Uint8Array {
+  const out = new Uint8Array(8 + 34);
+  out.set([0x66, 0x4c, 0x61, 0x43, 0x80, 0, 0, 34]); // "fLaC", last-block STREAMINFO of 34 bytes
+  const samples = Math.round(seconds * rate);
+  const at = 18;
+  out[at] = (rate >> 12) & 0xff;
+  out[at + 1] = (rate >> 4) & 0xff;
+  out[at + 2] = ((rate & 0x0f) << 4) | (1 << 1); // stereo
+  out[at + 3] = (15 << 4) | Math.floor(samples / 2 ** 32); // 16 bits per sample, top bits of the count
+  new DataView(out.buffer).setUint32(at + 4, samples % 2 ** 32);
+  return out;
+}
+
+test("a music track is billed by the milliseconds in its FLAC", async () => {
+  const meta = { size: 1, sha256: "a", type: "audio/flac", hosted_until: "x" };
+  const { up } = upstream("music", { kind: "music", files: { "track.flac": meta } }, { "track.flac": flac(45.5) });
+  const got = answer(await up.createChatCompletion(ask({ action: "collect", task: TASK }, 200_000)));
+  assert.equal(got.tokens, 45_500);
+  assert.equal(got.body.billed.seconds, 45.5);
+  const broken = upstream("music", { kind: "music", files: { "track.flac": meta } }, { "track.flac": new Uint8Array([1, 2, 3]) });
+  await assert.rejects(broken.up.createChatCompletion(ask({ action: "collect", task: TASK })));
+  const none = upstream("music", { kind: "music", files: { "track.wav": { ...meta, type: "audio/wav" } } });
+  await assert.rejects(none.up.createChatCompletion(ask({ action: "collect", task: TASK })), (e: unknown) => e instanceof UpstreamError && /no FLAC/.test(e.message));
+});
+
 test("collect before ready fails (so nothing is charged); bad input is a 400", async () => {
   const { up } = upstream("voice", { status: "running" });
   await assert.rejects(up.createChatCompletion(ask({ action: "collect", task: TASK })), (e: unknown) => e instanceof UpstreamError && /not ready/.test(e.message));

@@ -1,6 +1,6 @@
 # Reddi Agent Protocol studio GPU gateway. Deploy (Nissan's go): npx wrangler@4 deploy --config apps/gpu-gateway/wrangler.toml
 # Secrets (wrangler secret put NAME): RUNNER_TOKEN, LINK_SECRET, DESK_SECRET_SCRIPT, DESK_SECRET_VOICE,
-# DESK_SECRET_VIDEO, DESK_SECRET_STITCH, DESK_SECRET_IMAGE, DESK_SECRET_LIPSYNC. Free plan: Workers, SQLite Durable Objects and KV.
+# DESK_SECRET_VIDEO, DESK_SECRET_STITCH, DESK_SECRET_IMAGE, DESK_SECRET_LIPSYNC, DESK_SECRET_MUSIC. Free plan: Workers, SQLite Durable Objects and KV.
 name = "rap-gpu-gateway"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
