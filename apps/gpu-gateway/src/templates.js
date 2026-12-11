@@ -1,7 +1,7 @@
 // What each studio desk may ask rtwin1 to run. Anything not described here is refused before it is queued.
 // The rgpu runner on rtwin1 checks the job again (defence in depth), but these are the rules that matter.
 
-export const DESKS = ["script", "voice", "video", "stitch"];
+export const DESKS = ["script", "voice", "video", "stitch", "image", "lipsync"];
 
 const PLAIN_FILE = /^[A-Za-z0-9._-]{1,80}$/;
 const TASK_ID = /^t_[A-Za-z0-9_-]{16,40}$/;
@@ -10,7 +10,14 @@ const TASK_ID = /^t_[A-Za-z0-9_-]{16,40}$/;
 export const GPU_MINUTES = { text: 1, image: 1, video: 7, speech: 0, stitch: 0 };
 
 // Active (queued or running) tasks one desk may hold for one Budget.
-export const ACTIVE_PER_BUDGET = { script: 1, voice: 1, video: 5, stitch: 1 };
+export const ACTIVE_PER_BUDGET = { script: 1, voice: 1, video: 5, stitch: 1, image: 4, lipsync: 2 };
+
+// The image desk's sizes (each within the 1024x1024 the image workflows allow) and styles (which model).
+export const IMAGE_SIZES = { square: [1024, 1024], landscape: [1024, 576], portrait: [576, 1024] };
+export const IMAGE_STYLES = { realistic: "z-image-turbo", painterly: "flux2-klein-4b" };
+
+// Who a lip-sync may show and voice. Every lip-sync start carries one of these, with the buyer's statement.
+export const CONSENT_SUBJECTS = ["synthetic", "self", "licensed"];
 
 export class Refused extends Error {
   constructor(message, status = 400) {
@@ -47,12 +54,22 @@ export function taskRef(value, suffix, what) {
   return { task: value.task, file: value.file };
 }
 
+function consentOf(value) {
+  onlyKeys(value, ["subject", "statement"], "consent");
+  if (!CONSENT_SUBJECTS.includes(value.subject)) throw new Refused(`consent.subject must be one of ${CONSENT_SUBJECTS.join(", ")}`);
+  const statement = text(value.statement, 500, "consent.statement");
+  if (statement.trim().length < 10) throw new Refused("consent.statement must say who agreed, in at least 10 characters");
+  return { subject: value.subject, statement };
+}
+
 /**
- * Checks a desk's job and returns { job, refs }: the job as rgpu will get it (refs still by task id) and
- * the earlier tasks it reads. Models and sizes are fixed here, not chosen by the caller.
+ * Checks a desk's job and returns { job, refs, consent? }: the job as rgpu will get it (refs still by task
+ * id), the earlier tasks it reads (a ref may name the desks it must come from) and, for a lip-sync, the
+ * buyer's consent record, which is kept with the task and never sent to the GPU. Models and sizes are
+ * fixed here, not chosen by the caller.
  */
 export function checkJob(desk, job, env = {}) {
-  onlyKeys(job, ["kind", "prompt", "params", "image_from"], "job");
+  onlyKeys(job, desk === "lipsync" ? ["kind", "prompt", "params", "image_from", "audio_from", "consent"] : ["kind", "prompt", "params", "image_from"], "job");
   const params = job.params ?? {};
   switch (desk) {
     case "script": {
@@ -103,6 +120,34 @@ export function checkJob(desk, job, env = {}) {
       const out = { clips, width: 832, height: 480, fps: 16, ...(audio ? { audio } : {}) };
       return { job: { kind: "stitch", prompt: text(job.prompt ?? "final cut", 200, "prompt"), params: out }, refs: audio ? [...clips, audio] : clips };
     }
+    case "image": {
+      if (job.kind !== "image") throw new Refused("the image desk runs image jobs only");
+      if (job.image_from !== undefined) throw new Refused("an image job takes no image_from");
+      onlyKeys(params, ["size", "style", "seed"], "params");
+      const size = params.size ?? "square";
+      if (!Object.hasOwn(IMAGE_SIZES, size)) throw new Refused(`size must be one of ${Object.keys(IMAGE_SIZES).join(", ")}`);
+      const style = params.style ?? "realistic";
+      if (!Object.hasOwn(IMAGE_STYLES, style)) throw new Refused(`style must be one of ${Object.keys(IMAGE_STYLES).join(", ")}`);
+      const [width, height] = IMAGE_SIZES[size];
+      const out = { width, height };
+      if (params.seed !== undefined) out.seed = int(params.seed, 0, 2 ** 31 - 1, "seed");
+      return { job: { kind: "image", model: IMAGE_STYLES[style], prompt: text(job.prompt, 1500, "prompt"), params: out }, refs: [] };
+    }
+    case "lipsync": {
+      if (job.kind !== "video") throw new Refused("the lip-sync desk runs video jobs only");
+      if (job.consent === undefined) throw new Refused("a lip-sync needs consent: {subject, statement}");
+      const consent = consentOf(job.consent);
+      // Inputs are RAP-made only: a start frame from the Image or Video desk and speech from the Voice desk.
+      const image = { ...taskRef(job.image_from, ".png", "image_from"), desks: ["image", "video"] };
+      const audio = { ...taskRef(job.audio_from, ".wav", "audio_from"), desks: ["voice"] };
+      onlyKeys(params, ["seed", "frames"], "params");
+      // 77 frames at 16 fps (4.8 s) is the workflow's default and the most the runner allows.
+      const out = { frames: int(params.frames, 17, 77, "frames", 77) };
+      if (params.seed !== undefined) out.seed = int(params.seed, 0, 2 ** 31 - 1, "seed");
+      const prompt = text(job.prompt ?? "a person speaking naturally", 1500, "prompt");
+      const ref = ({ task, file }) => ({ task, file });
+      return { job: { kind: "video", model: "wan22-s2v-14b", prompt, params: out, image_from: ref(image), audio_from: ref(audio) }, refs: [image, audio], consent };
+    }
     default:
       throw new Refused("unknown desk", 403);
   }
@@ -113,6 +158,7 @@ export function resolveRefs(job, rgpuJobOf) {
   const swap = (ref) => ({ job: rgpuJobOf(ref.task), file: ref.file });
   const out = structuredClone(job);
   if (out.image_from) out.image_from = swap(out.image_from);
+  if (out.audio_from) out.audio_from = swap(out.audio_from);
   if (out.kind === "stitch") {
     out.params.clips = out.params.clips.map(swap);
     if (out.params.audio) out.params.audio = swap(out.params.audio);

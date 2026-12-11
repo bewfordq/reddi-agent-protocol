@@ -64,3 +64,7 @@ dd { margin: 0; }
 .turn .answer { white-space: pre-wrap; }
 .turn .meta { color: var(--ink-muted); font-size: 0.85rem; }
 footer { margin-top: 24px; }
+.turn .answer.pending { color: var(--ink-muted); font-style: italic; }
+.turn .answer.empty { border-left: 4px solid var(--amber); background: var(--well); border-radius: 10px; padding: 10px 12px; white-space: normal; }
+.thinking { color: var(--ink-muted); font-size: 0.9rem; }
+.thinking p { white-space: pre-wrap; }

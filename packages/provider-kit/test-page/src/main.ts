@@ -14,7 +14,9 @@ import {
   formatUnits,
   newSpender,
   openForProvider,
+  PAGE_MAX_TOKENS,
   parseUnits,
+  readAnswer,
   readQuote,
   spenderSignedReserve,
   tokenAccountOf,
@@ -165,7 +167,7 @@ async function checkProvider() {
   }
   busy(button, true, "Checking…");
   try {
-    const probeBody = JSON.stringify({ messages: [{ role: "user", content: "hello" }], max_tokens: 200 });
+    const probeBody = JSON.stringify({ messages: [{ role: "user", content: "hello" }], max_tokens: PAGE_MAX_TOKENS });
     let response: Response;
     try {
       response = await fetch(`${raw}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: probeBody });
@@ -272,8 +274,13 @@ async function sendPrompt() {
   if (!open || !spender || !quote || !providerUrl || !prompt) return;
   busy(button, true, "Waiting for your provider…");
   say("chat-note", "");
+  // The question shows at once, with a line that says the answer is on its way.
+  const turn = document.createElement("article");
+  turn.className = "turn";
+  turn.innerHTML = `<p class="you"><strong>You:</strong> ${escapeHtml(prompt)}</p><p class="answer pending">Waiting for your provider's answer… a home GPU can take a minute.</p>`;
+  $("log").prepend(turn);
   try {
-    const body = JSON.stringify({ messages: [{ role: "user", content: prompt }], max_tokens: 400 });
+    const body = JSON.stringify({ messages: [{ role: "user", content: prompt }], max_tokens: PAGE_MAX_TOKENS });
     const endpoint = `${providerUrl}/v1/chat/completions`;
     const post = (headers: Record<string, string>) => fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
     state.sequence += 1;
@@ -302,16 +309,20 @@ async function sendPrompt() {
     const answer = JSON.parse(text);
     const m = answer.reddi?.metered;
     const check = await checkReceipt(response.headers.get(RECEIPT_HEADER), { provider: open.payee.toBase58(), requestBody: body, responseText: text, budget: open.budget.toBase58() });
-    const turn = document.createElement("article");
-    turn.className = "turn";
+    const shown = readAnswer(answer);
+    const thinking = shown.thinking ? `<details class="thinking"><summary>Show the model's thinking</summary><p>${escapeHtml(shown.thinking)}</p></details>` : "";
+    const answerHtml = shown.text
+      ? `<p class="answer">${escapeHtml(shown.text)}</p>${thinking}`
+      : `<p class="answer empty">Your provider answered and was paid, but the answer text is empty. ${shown.thinking || shown.finish === "length" ? `The model used all ${m?.outputTokens ?? "its"} output tokens thinking before it got to the answer.` : "The model returned no text."} Ask a shorter question, raise <code>price.maxOutputTokens</code> in provider.json, or use a model that does not think first.</p>${thinking}`;
     turn.innerHTML = `
       <p class="you"><strong>You:</strong> ${escapeHtml(prompt)}</p>
-      <p class="answer">${escapeHtml(String(answer.choices?.[0]?.message?.content ?? ""))}</p>
+      ${answerHtml}
       <p class="meta">${m ? `${m.inputTokens} tokens in, ${m.outputTokens} out · this call ${m.budget.cost} ${escapeHtml(m.currency)} · used ${m.budget.cumulativeCost} of the ${m.budget.reserved} slice` : ""}
       ${check.ok ? `<span class="badge ok">Receipt verified</span>` : `<span class="badge error">Receipt not verified: ${escapeHtml(check.reason)}</span>`}</p>`;
-    $("log").prepend(turn);
+    say("chat-note", "");
     $<HTMLTextAreaElement>("prompt").value = "";
   } catch (error) {
+    turn.remove();
     say("chat-note", friendlyChainError(error), "error");
   } finally {
     busy(button, false);

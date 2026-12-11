@@ -143,6 +143,22 @@ test("a start frame is free and a script is billed by characters / 4", async () 
   assert.equal(got.body.text, text);
 });
 
+test("an image task is billed one token per PNG, once", async () => {
+  const png = { size: 1, sha256: "a", type: "image/png", hosted_until: "x" };
+  const { up } = upstream("image", { kind: "image", files: { "out.png": png } });
+  const first = answer(await up.createChatCompletion(ask({ action: "collect", task: TASK })));
+  assert.equal(first.tokens, 1);
+  assert.deepEqual([first.body.billed.unit, first.body.billed.images], ["image", 1]);
+  assert.equal(answer(await up.createChatCompletion(ask({ action: "collect", task: TASK }))).tokens, 0);
+  const none = upstream("image", { kind: "image", files: { "notes.md": { ...png, type: "text/markdown" } } });
+  await assert.rejects(none.up.createChatCompletion(ask({ action: "collect", task: TASK })), (e: unknown) => e instanceof UpstreamError && /no image/.test(e.message));
+});
+
+test("a lip-sync is billed by the milliseconds of its clip", async () => {
+  const { up } = upstream("lipsync", { kind: "video", files: { "talk.mp4": { size: 1, sha256: "a", type: "video/mp4", hosted_until: "x" } } }, { "talk.mp4": mp4(4.8125, 0, 16_000) });
+  assert.equal(answer(await up.createChatCompletion(ask({ action: "collect", task: TASK }))).tokens, 4813);
+});
+
 test("collect before ready fails (so nothing is charged); bad input is a 400", async () => {
   const { up } = upstream("voice", { status: "running" });
   await assert.rejects(up.createChatCompletion(ask({ action: "collect", task: TASK })), (e: unknown) => e instanceof UpstreamError && /not ready/.test(e.message));

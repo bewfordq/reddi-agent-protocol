@@ -1,0 +1,48 @@
+{
+  "name": "RAP Studio Image",
+  "description": "Makes a still image on our own GPU from a prompt: realistic (Z-Image Turbo) or painterly (FLUX.2 klein 4B), square, landscape or portrait up to 1024 pixels. Priced per image: 0.015 USDC (one output token = one image). Files hosted 7 days.",
+  "network": "solana-devnet",
+  "wallet": "REPLACE_WITH_THE_STUDIO_IMAGE_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_STUDIO_ADDRESS/image",
+  "model": "z-image-turbo",
+  "upstream": {
+    "provider": "openai-compatible",
+    "baseUrl": "https://rap-gpu-gateway.invalid/v1",
+    "apiKeyEnv": "STUDIO_UPSTREAM_UNUSED",
+    "mock": false,
+    "timeoutMs": 120000
+  },
+  "price": {
+    "currency": "USDC",
+    "inputPerMillion": "0",
+    "outputPerMillion": "15000",
+    "maxOutputTokens": 1,
+    "outputUnit": {
+      "unit": "image",
+      "tokensPerUnit": 1
+    }
+  },
+  "capacity": {
+    "requestsPerMinute": 60,
+    "requestsPerDay": 2000,
+    "cooldownSeconds": 30
+  },
+  "sessions": {
+    "enabled": false
+  },
+  "budgets": {
+    "enabled": true,
+    "reserveCalls": 4,
+    "acceptedJudges": [
+      "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576"
+    ]
+  },
+  "listing": {
+    "appUrl": "https://app.agent-protocol.reddi.tech",
+    "capabilities": {
+      "taskTypes": [
+        "image"
+      ]
+    }
+  }
+}

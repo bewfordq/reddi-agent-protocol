@@ -1,4 +1,5 @@
 import { emailConfirmRequired } from "@/lib/budget/email-confirm";
+import { ensureListedProviders } from "@/lib/budget/listed-runtime";
 import { budgetQrEnabled } from "@/lib/budget/qr";
 import { BUDGET_DEFAULT_OPEN_HOURS, BUDGET_OPEN_HOUR_CHOICES, budgetProviders, budgetProviderView, budgetTokens, defaultBudgetJudge, prepareBudget } from "@/lib/budget/page";
 import { BUDGET_NETWORK_LABEL } from "@/lib/budget/network";
@@ -6,6 +7,7 @@ import { budgetOpenProblem } from "@/lib/budget/cluster-gate";
 import { openBudgetRoom } from "@/lib/budget/open-limits";
 import { BUDGET_NETWORK, BUDGET_PROGRAM_ID, budgetChain, budgetCustodyDeps, budgetGate, budgetJudgeNotReady, budgetStore } from "@/lib/budget/runtime";
 import { readSignerConfig } from "@/lib/budget/signer-client";
+import { connectorConfig } from "@/lib/mcp-connector/config";
 import { rateLimited, readJsonBody, tryError, tryJson } from "@/lib/try/http";
 
 export const runtime = "nodejs";
@@ -17,12 +19,13 @@ export async function GET(request: Request) {
   if (limited) return limited;
   // Read per request: on mainnet each token is switched on by BUDGET_MAINNET_TOKENS.
   const tokens = budgetTokens(BUDGET_NETWORK);
+  await ensureListedProviders();
   return tryJson({
     network: BUDGET_NETWORK,
     networkLabel: BUDGET_NETWORK_LABEL[BUDGET_NETWORK],
     open: budgetOpenProblem(BUDGET_NETWORK) === undefined,
     // Only providers paid in a token this network offers now: on mainnet, no sandbox (SOL) desks.
-    providers: budgetProviders().filter((p) => tokens[p.token].offered).map(budgetProviderView),
+    providers: budgetProviders().filter((p) => tokens[p.token].offered).map((p) => budgetProviderView(p)),
     tokens: Object.fromEntries(
       Object.entries(tokens)
         .filter(([, t]) => t.offered)
@@ -37,6 +40,8 @@ export async function GET(request: Request) {
     emailConfirm: emailConfirmRequired(BUDGET_NETWORK),
     // "Pay with your phone" (#1375): devnet only, behind BUDGET_QR=on.
     qr: budgetQrEnabled(BUDGET_NETWORK) && !emailConfirmRequired(BUDGET_NETWORK),
+    // True when chat apps can connect to this Budget through /connect (#1378).
+    connector: connectorConfig(process.env, BUDGET_NETWORK).ok,
   });
 }
 
@@ -55,6 +60,7 @@ export async function POST(request: Request) {
     const full = await openBudgetRoom({ store, network: BUDGET_NETWORK, payer });
     if (full) return tryError(full.status, full.code, full.message);
   }
+  await ensureListedProviders();
   const prepared = prepareBudget(body, BUDGET_PROGRAM_ID);
   if (!prepared.ok) return tryError(prepared.status, prepared.code, prepared.message);
   // Before the payer signs anything: a judge with no registry record makes every open fail on chain (#1210).
