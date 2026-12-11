@@ -1,0 +1,45 @@
+{
+  "name": "RAP Cost Estimate",
+  "description": "Estimates what a described piece of work or system will cost: a line-item table with unit prices, quantities and totals, a low, likely and high range, the assumptions behind each line, and the current public prices it looked up, cited. It estimates; it does not quote on anyone's behalf.",
+  "network": "solana-mainnet-beta",
+  "wallet": "REPLACE_WITH_THE_COST_ESTIMATE_WALLET",
+  "publicUrl": "https://REPLACE_WITH_THE_COST_ESTIMATE_ADDRESS",
+  "model": "claude-sonnet-5-5",
+  "upstream": {
+    "provider": "anthropic",
+    "apiKeyEnv": "ANTHROPIC_API_KEY",
+    "effort": "medium",
+    "thinking": "off",
+    "mock": false,
+    "webSearch": {
+      "maxUses": 3,
+      "outputTokensPerSearch": 1000,
+      "inputTokensPerSearch": 8000
+    }
+  },
+  "price": {
+    "currency": "USDC",
+    "inputPerMillion": "2.6",
+    "outputPerMillion": "13",
+    "maxOutputTokens": 6000
+  },
+  "capacity": {
+    "requestsPerMinute": 30,
+    "requestsPerDay": 200,
+    "cooldownSeconds": 60
+  },
+  "budgets": {
+    "enabled": true
+  },
+  "listing": {
+    "capabilities": {
+      "taskTypes": [
+        "cost-estimate",
+        "pricing-research"
+      ]
+    }
+  },
+  "systemPromptFile": "cost-estimate.prompt.private.txt",
+  "keypairPath": "~/.config/solana/rap/cost-estimate.json",
+  "replayFile": ".rap-provider/cost-estimate/accepted.log"
+}
