@@ -6,7 +6,7 @@ import { signDeskRequest, signLink } from "../src/auth.js";
 const BUDGET = "CcSH3XrYivZhbeGnEWx498dWa6A4fUNPwEsUyJotBWCy";
 const OTHER_BUDGET = "9Zv4HWNRt5WzSjBkbmJnGPtAT7vrcG8NxTzcd2iGF576";
 const RUNNER = "r".repeat(40);
-const SECRETS = { script: "s".repeat(40), voice: "v".repeat(40), video: "w".repeat(40), stitch: "x".repeat(40) };
+const SECRETS = { script: "s".repeat(40), voice: "v".repeat(40), video: "w".repeat(40), stitch: "x".repeat(40), image: "i".repeat(40) };
 
 class FakeStore {
   constructor() {
@@ -163,6 +163,29 @@ test("each desk may only run its own kind of job, with fixed models", async () =
   assert.deepEqual(stored.job, { kind: "image", model: "z-image-turbo", prompt: "a calm office", params: { width: 832, height: 480, seed: 7 } });
   const big = await desk("video", "POST", "/v1/tasks", { budget: BUDGET, job: { kind: "image", prompt: "x", params: { width: 4096 } } });
   assert.equal(big.status, 400);
+});
+
+test("the image desk picks the model and size from fixed styles and sizes", async () => {
+  const { desk, gw } = setup();
+  const plain = await desk("image", "POST", "/v1/tasks", { budget: BUDGET, job: { kind: "image", prompt: "a jar of coins on a desk" } });
+  assert.equal(plain.status, 201);
+  assert.deepEqual((await gw.getTask(plain.body.task)).job, { kind: "image", model: "z-image-turbo", prompt: "a jar of coins on a desk", params: { width: 1024, height: 1024 } });
+  const painted = await desk("image", "POST", "/v1/tasks", { budget: BUDGET, job: { kind: "image", prompt: "a garden", params: { size: "portrait", style: "painterly", seed: 3 } } });
+  assert.equal(painted.status, 201);
+  assert.deepEqual((await gw.getTask(painted.body.task)).job, { kind: "image", model: "flux2-klein-4b", prompt: "a garden", params: { width: 576, height: 1024, seed: 3 } });
+  for (const params of [{ size: "huge" }, { style: "sdxl" }, { width: 2048 }, { model: "flux-schnell" }, { seed: -1 }]) {
+    assert.equal((await desk("image", "POST", "/v1/tasks", { budget: OTHER_BUDGET, job: { kind: "image", prompt: "x", params } })).status, 400, JSON.stringify(params));
+  }
+  assert.equal((await desk("image", "POST", "/v1/tasks", { budget: OTHER_BUDGET, job: { kind: "image", prompt: "x", model: "sdxl" } })).status, 400);
+  assert.equal((await desk("image", "POST", "/v1/tasks", { budget: OTHER_BUDGET, job: { kind: "video", prompt: "x" } })).status, 400);
+  assert.equal((await desk("image", "POST", "/v1/tasks", { budget: OTHER_BUDGET, job: { kind: "image", prompt: "x".repeat(1501) } })).status, 400);
+});
+
+test("the image desk may hold four active tasks per Budget", async () => {
+  const { desk } = setup();
+  const job = { kind: "image", prompt: "a calm office" };
+  for (let i = 0; i < 4; i++) assert.equal((await desk("image", "POST", "/v1/tasks", { budget: BUDGET, job })).status, 201);
+  assert.equal((await desk("image", "POST", "/v1/tasks", { budget: BUDGET, job })).status, 429);
 });
 
 test("prompts and params have limits", async () => {

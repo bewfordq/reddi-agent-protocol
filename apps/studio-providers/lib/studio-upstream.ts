@@ -8,7 +8,8 @@
  *
  * Media is sold by length, not by tokens: the kit's "output token" is one millisecond of audio or video
  * here, so a price of 20 per million output tokens is 0.02 a second. The script desk sells real output
- * tokens (estimated as characters / 4 of the script). A collect before the task is ready fails, and the
+ * tokens (estimated as characters / 4 of the script), and the image desk sells images: one output token is one
+ * PNG. A collect before the task is ready fails, and the
  * kit charges nothing for a failed answer; a second collect of the same task returns the files again
  * and charges 0. Every answer says what it billed and why.
  */
@@ -16,7 +17,7 @@ import { UpstreamError, type Upstream, type UpstreamRequest } from "@redditech/p
 import type { GatewayClient, GatewayTask } from "./gateway-client.ts";
 import { mp4Seconds, wavSeconds } from "./media.ts";
 
-export type Desk = "script" | "voice" | "video" | "stitch";
+export type Desk = "script" | "voice" | "video" | "stitch" | "image";
 
 const TASK_ID = /^t_[A-Za-z0-9_-]{16,40}$/;
 
@@ -51,7 +52,7 @@ function taskOf(body: Record<string, unknown>): string {
   return body.task;
 }
 
-/** Milliseconds billed for a ready task, from the file itself; the script desk bills tokens instead. */
+/** Milliseconds billed for a ready task, from the file itself; the script desk bills tokens and the image desk images. */
 async function billable(desk: Desk, task: GatewayTask, gateway: GatewayClient): Promise<{ units: number; unit: string; detail: Record<string, unknown>; text?: string }> {
   const names = Object.keys(task.files);
   const pick = (suffix: string) => names.find((n) => n.endsWith(suffix));
@@ -60,6 +61,11 @@ async function billable(desk: Desk, task: GatewayTask, gateway: GatewayClient): 
     if (!name) throw new UpstreamError("the script has no text file");
     const text = new TextDecoder().decode(await gateway.fileBytes(task.task, name));
     return { units: Math.ceil(text.length / 4), unit: "output token", detail: { characters: text.length }, text };
+  }
+  if (desk === "image") {
+    const images = names.filter((n) => n.endsWith(".png")).length;
+    if (!images) throw new UpstreamError("the task has no image file");
+    return { units: images, unit: "image", detail: { images } };
   }
   if (desk === "video" && task.kind === "image") return { units: 0, unit: "millisecond", detail: { note: "start frames are included in the clip price" } };
   const name = desk === "voice" ? pick(".wav") : pick(".mp4");
